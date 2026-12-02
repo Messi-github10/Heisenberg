@@ -1,13 +1,10 @@
 #include "D3D11VulkanInterop.hpp"
-
 #include <Utiles/Logger.hpp>
 #include <MultiMedia/Video/Renderer/ColorSpaceUtils.hpp>
-
 #include <windows.h>
 #include <d3d11.h>
 #include <d3d11_4.h>
 #include <dxgi1_2.h>
-
 #include <volk.h>
 #include <Platform/Vulkan/VulkanQueueSync.hpp>
 
@@ -17,6 +14,7 @@ extern "C" {
 #include <libplacebo/gpu.h>
 #include <libplacebo/renderer.h>
 }
+
 extern "C" {
 #include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
@@ -38,6 +36,7 @@ void logTextureDesc(const char* name, ID3D11Texture2D* texture) {
         LOG_ERROR("D3D11VulkanInterop: {} texture is null", name);
         return;
     }
+
     D3D11_TEXTURE2D_DESC desc{};
     texture->GetDesc(&desc);
     LOG_INFO("D3D11VulkanInterop: {} desc: {}x{} format={} mip={} array={} "
@@ -47,44 +46,39 @@ void logTextureDesc(const char* name, ID3D11Texture2D* texture) {
              static_cast<int>(desc.Usage), desc.SampleDesc.Count);
 }
 
-uint32_t findMemoryType(VkPhysicalDevice physicalDevice,
-                        uint32_t typeBits,
-                        VkMemoryPropertyFlags preferred) {
+uint32_t findMemoryType(VkPhysicalDevice physicalDevice, uint32_t typeBits, VkMemoryPropertyFlags preferred) {
     VkPhysicalDeviceMemoryProperties properties{};
     vkGetPhysicalDeviceMemoryProperties(physicalDevice, &properties);
+    
     for (uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
-        if ((typeBits & (1u << i)) != 0
-            && (properties.memoryTypes[i].propertyFlags & preferred)
-                   == preferred) {
+        if ((typeBits & (1u << i)) != 0 && (properties.memoryTypes[i].propertyFlags & preferred) == preferred) {
             return i;
         }
     }
+
     for (uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
         if ((typeBits & (1u << i)) != 0) return i;
     }
+
     return UINT32_MAX;
 }
 
-bool createTimelineSemaphore(VkDevice device, VkSemaphore* out,
-                             VkExternalSemaphoreHandleTypeFlags exportTypes = 0) {
-    VkSemaphoreTypeCreateInfo typeInfo{
-        VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+bool createTimelineSemaphore(VkDevice device, VkSemaphore* out, VkExternalSemaphoreHandleTypeFlags exportTypes = 0) {
+    VkSemaphoreTypeCreateInfo typeInfo{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
     typeInfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
     typeInfo.initialValue = 0;
 
-    VkExportSemaphoreCreateInfo exportInfo{
-        VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO};
+    VkExportSemaphoreCreateInfo exportInfo{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO};
     exportInfo.handleTypes = exportTypes;
-    if (exportTypes != 0) typeInfo.pNext = &exportInfo;
+    if (exportTypes != 0) 
+        typeInfo.pNext = &exportInfo;
 
-    VkSemaphoreCreateInfo createInfo{
-        VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    VkSemaphoreCreateInfo createInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     createInfo.pNext = &typeInfo;
     return vkCreateSemaphore(device, &createInfo, nullptr, out) == VK_SUCCESS;
 }
 
-void signalD3D11Fence(ID3D11DeviceContext* context, ID3D11Fence* fence,
-                      uint64_t value) {
+void signalD3D11Fence(ID3D11DeviceContext* context, ID3D11Fence* fence, uint64_t value) {
     ID3D11DeviceContext4* context4 = nullptr;
     if (context && SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(&context4)))) {
         context4->Signal(fence, value);
@@ -140,7 +134,9 @@ struct D3D11VulkanInterop::Impl {
     uint64_t readyValue = 0;
 
     FrameResource* acquireSlot() {
-        if (frames.empty()) return nullptr;
+        if (frames.empty()) 
+            return nullptr;
+        
         FrameResource& frame = frames[nextSlot];
         nextSlot = (nextSlot + 1) % frames.size();
         currentSlot = static_cast<int>(&frame - frames.data());
@@ -156,9 +152,10 @@ struct D3D11VulkanInterop::Impl {
         return &frame;
     }
 
-    bool exportToVulkan(FrameResource& frame, filtergraph::VulkanImageRef& out) {
+    bool exportToVulkan(FrameResource& frame, filtergraph::VulkanImageRef& outputImage) {
         ++frame.fenceValue;
         signalD3D11Fence(d3dContext, frame.d3dFence, frame.fenceValue);
+
         if (!importVulkanImage(frame)) {
             LOG_ERROR("D3D11VulkanInterop: failed to import shared RGBA texture into Vulkan");
             return false;
@@ -168,13 +165,16 @@ struct D3D11VulkanInterop::Impl {
             != VK_SUCCESS) {
             return false;
         }
+
         vkResetFences(vkDevice, 1, &acquireFence);
         vkResetCommandBuffer(acquireCommand, 0);
         VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        
         if (vkBeginCommandBuffer(acquireCommand, &beginInfo) != VK_SUCCESS) {
             return false;
         }
+        
         VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         barrier.srcAccessMask = 0;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
@@ -188,16 +188,19 @@ struct D3D11VulkanInterop::Impl {
         vkCmdPipelineBarrier(acquireCommand, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr,
                              0, nullptr, 1, &barrier);
-        if (vkEndCommandBuffer(acquireCommand) != VK_SUCCESS) return false;
+
+        if (vkEndCommandBuffer(acquireCommand) != VK_SUCCESS)
+            return false;
 
         const uint64_t fenceValue = frame.fenceValue;
         const uint64_t nextReady = ++readyValue;
-        VkTimelineSemaphoreSubmitInfo timelineInfo{
-            VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+
+        VkTimelineSemaphoreSubmitInfo timelineInfo{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
         timelineInfo.waitSemaphoreValueCount = 1;
         timelineInfo.pWaitSemaphoreValues = &fenceValue;
         timelineInfo.signalSemaphoreValueCount = 1;
         timelineInfo.pSignalSemaphoreValues = &nextReady;
+
         VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
         VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         submitInfo.pNext = &timelineInfo;
@@ -208,25 +211,23 @@ struct D3D11VulkanInterop::Impl {
         submitInfo.pCommandBuffers = &acquireCommand;
         submitInfo.signalSemaphoreCount = 1;
         submitInfo.pSignalSemaphores = &readySemaphore;
-        if (synchronizedQueueSubmit(graphicsQueue, 1, &submitInfo, acquireFence)
-            != VK_SUCCESS) {
+        
+        if (synchronizedQueueSubmit(graphicsQueue, 1, &submitInfo, acquireFence) != VK_SUCCESS)
             return false;
-        }
 
-        out = {};
-        out.image = frame.image;
-        out.view = frame.view;
-        out.vkFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-        out.extent = {static_cast<uint32_t>(width),
-                      static_cast<uint32_t>(height)};
-        out.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
-        out.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        out.queueFamilyIndex = graphicsQueueFamily;
-        out.ready = {readySemaphore, nextReady};
-        // This is encoded source RGB, not ACEScg. Metadata/IDT is applied by Color.
-        out.contract = {filtergraph::toFormatId(filtergraph::ImageType::rgba16f),
+        outputImage = {};
+        outputImage.image = frame.image;
+        outputImage.view = frame.view;
+        outputImage.vkFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+        outputImage.extent = {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
+        outputImage.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+        outputImage.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        outputImage.queueFamilyIndex = graphicsQueueFamily;
+        outputImage.ready = {readySemaphore, nextReady};
+        outputImage.contract = {filtergraph::toFormatId(filtergraph::ImageType::rgba16f),
             filtergraph::ColorPrimaries::unknown, filtergraph::ColorTransfer::unknown,
             filtergraph::AlphaMode::straight};
+
         return true;
     }
 
@@ -257,43 +258,44 @@ struct D3D11VulkanInterop::Impl {
     bool createFence(FrameResource& frame) {
         const auto importSemaphore =
             reinterpret_cast<PFN_vkImportSemaphoreWin32HandleKHR>(
-                vkGetDeviceProcAddr(vkDevice,
-                                    "vkImportSemaphoreWin32HandleKHR"));
-        if (!importSemaphore) return false;
+                vkGetDeviceProcAddr(vkDevice, "vkImportSemaphoreWin32HandleKHR"));
+
+        if (!importSemaphore) 
+            return false;
+
         ID3D11Device5* device5 = nullptr;
         if (FAILED(d3dDevice->QueryInterface(IID_PPV_ARGS(&device5)))) {
             return false;
         }
-        const HRESULT fenceResult = device5->CreateFence(
-            0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&frame.d3dFence));
-        device5->Release();
-        if (FAILED(fenceResult)) return false;
 
-        if (FAILED(frame.d3dFence->CreateSharedHandle(
-                nullptr, GENERIC_ALL, nullptr, &frame.fenceHandle))) {
+        const HRESULT fenceResult = device5->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&frame.d3dFence));
+        device5->Release();
+        if (FAILED(fenceResult))
+            return false;
+
+        if (FAILED(frame.d3dFence->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &frame.fenceHandle))) {
             return false;
         }
-        // This semaphore only imports a D3D-created fence. Requesting export
-        // capability is unnecessary and unsupported on import-only adapters.
+
         if (!createTimelineSemaphore(vkDevice, &frame.d3dDoneSemaphore)) {
             return false;
         }
 
-        VkImportSemaphoreWin32HandleInfoKHR importInfo{
-            VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR};
+        VkImportSemaphoreWin32HandleInfoKHR importInfo{VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR};
         importInfo.semaphore = frame.d3dDoneSemaphore;
         importInfo.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE_BIT;
         importInfo.handle = frame.fenceHandle;
         if (importSemaphore(vkDevice, &importInfo) != VK_SUCCESS) {
             return false;
         }
-        // Successful import transfers ownership of the NT handle to Vulkan.
+
         frame.fenceHandle = nullptr;
         return createTimelineSemaphore(vkDevice, &frame.reuseSemaphore);
     }
 
     bool importVulkanImage(FrameResource& frame) {
-        if (frame.image != VK_NULL_HANDLE) return true;
+        if (frame.image != VK_NULL_HANDLE)
+            return true;
 
         LOG_INFO("D3D11VulkanInterop: importing shared texture (handle={})",
                  static_cast<const void*>(frame.sharedHandle));
@@ -320,18 +322,12 @@ struct D3D11VulkanInterop::Impl {
                  static_cast<const void*>(frame.sharedHandle),
                  handleInfoOk ? 1 : 0, handleFlags);
 
-        // Ask the Vulkan driver which memory types are compatible with this
-        // exact Win32 handle.  The image memory requirements alone are not
-        // sufficient for imported allocations; using a type accepted for a
-        // normal image can produce VK_ERROR_OUT_OF_DEVICE_MEMORY here.
         uint32_t handleMemoryTypeBits = 0;
         const auto getHandleProperties =
             reinterpret_cast<PFN_vkGetMemoryWin32HandlePropertiesKHR>(
-                vkGetDeviceProcAddr(vkDevice,
-                                    "vkGetMemoryWin32HandlePropertiesKHR"));
+                vkGetDeviceProcAddr(vkDevice, "vkGetMemoryWin32HandlePropertiesKHR"));
         if (getHandleProperties) {
-            VkMemoryWin32HandlePropertiesKHR handleProperties{
-                VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR};
+            VkMemoryWin32HandlePropertiesKHR handleProperties{VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR};
             const VkResult propertiesResult = getHandleProperties(
                 vkDevice, VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT,
                 frame.sharedHandle, &handleProperties);
@@ -346,8 +342,7 @@ struct D3D11VulkanInterop::Impl {
                      "is unavailable");
         }
 
-        VkExternalMemoryImageCreateInfo externalInfo{
-            VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
+        VkExternalMemoryImageCreateInfo externalInfo{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
         externalInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
 
         VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -408,11 +403,7 @@ struct D3D11VulkanInterop::Impl {
         importInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
         importInfo.handle = frame.sharedHandle;
 
-        // D3D11 texture handles are dedicated external allocations.  The
-        // image must be attached to VkMemoryDedicatedAllocateInfo; omitting
-        // it causes NVIDIA's driver to reject the import as out of memory.
-        VkMemoryDedicatedAllocateInfo dedicatedInfo{
-            VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+        VkMemoryDedicatedAllocateInfo dedicatedInfo{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
         dedicatedInfo.image = frame.image;
         dedicatedInfo.pNext = &importInfo;
 
@@ -420,8 +411,7 @@ struct D3D11VulkanInterop::Impl {
         allocation.pNext = &dedicatedInfo;
         allocation.allocationSize = requirements.size;
         allocation.memoryTypeIndex = memoryType;
-        const VkResult allocateResult =
-            vkAllocateMemory(vkDevice, &allocation, nullptr, &frame.memory);
+        const VkResult allocateResult = vkAllocateMemory(vkDevice, &allocation, nullptr, &frame.memory);
         if (allocateResult != VK_SUCCESS) {
             LOG_ERROR("D3D11VulkanInterop: vkAllocateMemory failed ({})",
                       static_cast<int>(allocateResult));
@@ -436,7 +426,7 @@ struct D3D11VulkanInterop::Impl {
             destroyVulkan(frame);
             return false;
         }
-        // Successful import transfers ownership of the NT handle to Vulkan.
+
         frame.sharedHandle = nullptr;
 
         VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -446,8 +436,7 @@ struct D3D11VulkanInterop::Impl {
         viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         viewInfo.subresourceRange.levelCount = 1;
         viewInfo.subresourceRange.layerCount = 1;
-        const VkResult viewResult =
-            vkCreateImageView(vkDevice, &viewInfo, nullptr, &frame.view);
+        const VkResult viewResult = vkCreateImageView(vkDevice, &viewInfo, nullptr, &frame.view);
         if (viewResult != VK_SUCCESS) {
             LOG_ERROR("D3D11VulkanInterop: vkCreateImageView failed ({})",
                       static_cast<int>(viewResult));
@@ -459,13 +448,22 @@ struct D3D11VulkanInterop::Impl {
     }
 
     void destroyVulkan(FrameResource& frame) {
-        if (frame.view) vkDestroyImageView(vkDevice, frame.view, nullptr);
-        if (frame.image) vkDestroyImage(vkDevice, frame.image, nullptr);
-        if (frame.memory) vkFreeMemory(vkDevice, frame.memory, nullptr);
+        if (frame.view) 
+            vkDestroyImageView(vkDevice, frame.view, nullptr);
+
+        if (frame.image) 
+            vkDestroyImage(vkDevice, frame.image, nullptr);
+
+        if (frame.memory) 
+            vkFreeMemory(vkDevice, frame.memory, nullptr);
+
         frame.view = VK_NULL_HANDLE;
         frame.image = VK_NULL_HANDLE;
         frame.memory = VK_NULL_HANDLE;
-        if (frame.sharedHandle) CloseHandle(frame.sharedHandle);
+
+        if (frame.sharedHandle)
+            CloseHandle(frame.sharedHandle);
+
         frame.sharedHandle = nullptr;
     }
 
@@ -475,15 +473,25 @@ struct D3D11VulkanInterop::Impl {
             vkDestroySemaphore(vkDevice, frame.reuseSemaphore, nullptr);
             frame.reuseSemaphore = VK_NULL_HANDLE;
         }
+
         if (frame.d3dDoneSemaphore) {
             vkDestroySemaphore(vkDevice, frame.d3dDoneSemaphore, nullptr);
             frame.d3dDoneSemaphore = VK_NULL_HANDLE;
         }
-        if (frame.fenceHandle) CloseHandle(frame.fenceHandle);
+
+        if (frame.fenceHandle)
+            CloseHandle(frame.fenceHandle);
+        
         frame.fenceHandle = nullptr;
-        if (frame.d3dFence) frame.d3dFence->Release();
+        
+        if (frame.d3dFence) 
+            frame.d3dFence->Release();
+        
         frame.d3dFence = nullptr;
-        if (frame.sharedTexture) frame.sharedTexture->Release();
+        
+        if (frame.sharedTexture)
+            frame.sharedTexture->Release();
+        
         frame.sharedTexture = nullptr;
     }
 };
@@ -504,7 +512,9 @@ bool D3D11VulkanInterop::init(ID3D11Device* device,
                               int width, int height) {
     if (!device || !context || !vkDevice || !vkPhysicalDevice ||
         !graphicsQueue || width <= 0 || height <= 0) return false;
+
     shutdown();
+
     impl_->d3dDevice = device;
     impl_->d3dContext = context;
     impl_->vkDevice = vkDevice;
@@ -514,8 +524,6 @@ bool D3D11VulkanInterop::init(ID3D11Device* device,
     impl_->width = width;
     impl_->height = height;
 
-    // External memory sharing is only defined when both APIs address the
-    // same physical adapter. Refuse a mismatched device pair early.
     IDXGIDevice* dxgiDevice = nullptr;
     IDXGIAdapter* adapter = nullptr;
     DXGI_ADAPTER_DESC adapterDesc{};
@@ -525,8 +533,13 @@ bool D3D11VulkanInterop::init(ID3D11Device* device,
         && SUCCEEDED(adapter->GetDesc(&adapterDesc))) {
         adapterLuidValid = true;
     }
-    if (adapter) adapter->Release();
-    if (dxgiDevice) dxgiDevice->Release();
+
+    if (adapter) 
+        adapter->Release();
+
+    if (dxgiDevice) 
+        dxgiDevice->Release();
+
     VkPhysicalDeviceIDProperties idProperties{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
     VkPhysicalDeviceProperties2 properties2{
@@ -546,7 +559,8 @@ bool D3D11VulkanInterop::init(ID3D11Device* device,
     }
 
     impl_->log = Logger::CreateLibplaceboLog();
-    if (!impl_->log) return false;
+    if (!impl_->log) 
+        return false;
 
     struct pl_d3d11_params d3dParams = pl_d3d11_default_params;
     d3dParams.device = device;
@@ -571,6 +585,7 @@ bool D3D11VulkanInterop::init(ID3D11Device* device,
         shutdown();
         return false;
     }
+
     VkCommandBufferAllocateInfo allocInfo{
         VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     allocInfo.commandPool = impl_->commandPool;
@@ -582,6 +597,7 @@ bool D3D11VulkanInterop::init(ID3D11Device* device,
         shutdown();
         return false;
     }
+
     impl_->acquireCommand = commands[0];
     impl_->releaseCommand = commands[1];
     VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
@@ -602,34 +618,47 @@ bool D3D11VulkanInterop::init(ID3D11Device* device,
             return false;
         }
     }
+
     LOG_INFO("D3D11VulkanInterop: initialized {}x{} (pool {})",
              width, height, kFramePoolSize);
     return true;
 }
 
 void D3D11VulkanInterop::shutdown() {
-    if (!impl_) return;
+    if (!impl_) 
+        return;
     if (impl_->vkDevice) {
-        if (impl_->graphicsQueue) synchronizedQueueWaitIdle(impl_->graphicsQueue);
+        if (impl_->graphicsQueue) 
+            synchronizedQueueWaitIdle(impl_->graphicsQueue);
+        
         synchronizedDeviceWaitIdle(impl_->vkDevice);
     }
-    for (auto& frame : impl_->frames) impl_->destroyFrame(frame);
+
+    for (auto& frame : impl_->frames) { 
+        impl_->destroyFrame(frame);
+    }
+
     impl_->frames.clear();
+    
     if (impl_->readySemaphore) {
         vkDestroySemaphore(impl_->vkDevice, impl_->readySemaphore, nullptr);
         impl_->readySemaphore = VK_NULL_HANDLE;
     }
+
     if (impl_->acquireFence) vkDestroyFence(impl_->vkDevice, impl_->acquireFence, nullptr);
     if (impl_->releaseFence) vkDestroyFence(impl_->vkDevice, impl_->releaseFence, nullptr);
     if (impl_->commandPool) vkDestroyCommandPool(impl_->vkDevice, impl_->commandPool, nullptr);
+    
     impl_->acquireFence = VK_NULL_HANDLE;
     impl_->releaseFence = VK_NULL_HANDLE;
     impl_->commandPool = VK_NULL_HANDLE;
     impl_->acquireCommand = VK_NULL_HANDLE;
     impl_->releaseCommand = VK_NULL_HANDLE;
+
     if (impl_->renderer) pl_renderer_destroy(&impl_->renderer);
     if (impl_->d3d) pl_d3d11_destroy(&impl_->d3d);
     if (impl_->log) pl_log_destroy(&impl_->log);
+
     impl_->gpu = nullptr;
     impl_->d3dDevice = nullptr;
     impl_->d3dContext = nullptr;
@@ -647,13 +676,16 @@ void D3D11VulkanInterop::shutdown() {
 bool D3D11VulkanInterop::resize(int width, int height) {
     if (!impl_ || width <= 0 || height <= 0) return false;
     if (impl_->width == width && impl_->height == height) return true;
+
     ID3D11Device* device = impl_->d3dDevice;
     ID3D11DeviceContext* context = impl_->d3dContext;
     VkDevice vkDevice = impl_->vkDevice;
     VkPhysicalDevice physicalDevice = impl_->vkPhysicalDevice;
     VkQueue queue = impl_->graphicsQueue;
     uint32_t queueFamily = impl_->graphicsQueueFamily;
+    
     shutdown();
+
     return init(device, context, vkDevice, physicalDevice, queue, queueFamily,
                 width, height);
 }
@@ -692,7 +724,8 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame,
     }
 
     Impl::FrameResource* slot = impl_->acquireSlot();
-    if (!slot) return false;
+    if (!slot) 
+        return false;
     Impl::FrameResource& frame = *slot;
 
     const int uvWidth = (impl_->width + 1) / 2;
@@ -748,6 +781,7 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame,
         default: break;
     }
     pl_frame_set_chroma_location(&source, chroma);
+
     if (is10Bit) {
         source.repr.bits.sample_depth = 16;
         source.repr.bits.color_depth = 10;
@@ -771,19 +805,12 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame,
     pl_frame target{};
     target.num_planes = 1;
     target.planes[0].texture = destination;
-    // The conversion target is RGB; alpha is not part of the decoded video
-    // signal.  Keeping this as a 3-component frame matches libplacebo's D3D11
-    // interop path and the reference implementation.
     target.planes[0].components = 3;
     target.planes[0].component_mapping[0] = 0;
     target.planes[0].component_mapping[1] = 1;
     target.planes[0].component_mapping[2] = 2;
     target.repr.sys = PL_COLOR_SYSTEM_RGB;
     target.repr.levels = PL_COLOR_LEVELS_FULL;
-    // Keep the imported image in the same scene-linear working space used by
-    // the software upload path. Display conversion is deferred until the
-    // final swapchain render.
-    // Only unpack matrix/range/chroma: OCIO owns transfer/gamut conversion.
     source.color = workingColorSpace();
     target.color = source.color;
     target.crop = {0, 0, static_cast<float>(impl_->width),
@@ -840,10 +867,13 @@ bool D3D11VulkanInterop::processRgbFrame(const AVFrame* hwFrame,
     }
 
     Impl::FrameResource* slot = impl_->acquireSlot();
+    
     if (!slot) return false;
+    
     Impl::FrameResource& frame = *slot;
     impl_->d3dContext->CopyResource(frame.sharedTexture, sourceTexture);
     impl_->d3dContext->Flush();
+
     if (++impl_->diagnosticFrames <= 3 || impl_->diagnosticFrames % 60 == 0) {
         LOG_INFO("D3D11VulkanInterop: frame#{} Profile canvas {}x{} rgba16f",
                  impl_->diagnosticFrames, impl_->width, impl_->height);
@@ -851,12 +881,15 @@ bool D3D11VulkanInterop::processRgbFrame(const AVFrame* hwFrame,
     return impl_->exportToVulkan(frame, out);
 }
 
-void D3D11VulkanInterop::releaseFrame(
-    const filtergraph::VulkanSyncPoint& done) {
-    if (!impl_ || impl_->currentSlot < 0 || !done.valid()) return;
+void D3D11VulkanInterop::releaseFrame(const filtergraph::VulkanSyncPoint& done) {
+    if (!impl_ || impl_->currentSlot < 0 || !done.valid()) 
+        return;
+    
     Impl::FrameResource& frame = impl_->frames[static_cast<size_t>(impl_->currentSlot)];
-    if (vkWaitForFences(impl_->vkDevice, 1, &impl_->releaseFence, VK_TRUE,
-                        UINT64_MAX) != VK_SUCCESS) return;
+
+    if (vkWaitForFences(impl_->vkDevice, 1, &impl_->releaseFence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+        return;
+
     vkResetFences(impl_->vkDevice, 1, &impl_->releaseFence);
     vkResetCommandBuffer(impl_->releaseCommand, 0);
     VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -875,7 +908,8 @@ void D3D11VulkanInterop::releaseFrame(
     vkCmdPipelineBarrier(impl_->releaseCommand, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                          VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr,
                          0, nullptr, 1, &barrier);
-    if (vkEndCommandBuffer(impl_->releaseCommand) != VK_SUCCESS) return;
+    if (vkEndCommandBuffer(impl_->releaseCommand) != VK_SUCCESS)
+        return;
 
     const uint64_t doneValue = done.value;
     const uint64_t reuseValue = ++frame.reuseValue;
@@ -895,8 +929,8 @@ void D3D11VulkanInterop::releaseFrame(
     submitInfo.pCommandBuffers = &impl_->releaseCommand;
     submitInfo.signalSemaphoreCount = 1;
     submitInfo.pSignalSemaphores = &frame.reuseSemaphore;
-    if (synchronizedQueueSubmit(impl_->graphicsQueue, 1, &submitInfo,
-                      impl_->releaseFence) == VK_SUCCESS) {
+    
+    if (synchronizedQueueSubmit(impl_->graphicsQueue, 1, &submitInfo, impl_->releaseFence) == VK_SUCCESS) {
         impl_->currentSlot = -1;
     }
 }
