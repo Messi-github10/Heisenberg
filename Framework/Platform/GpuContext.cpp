@@ -5,7 +5,6 @@
 #include "GpuContext.hpp"
 #include <Platform/Vulkan/VulkanQueueSync.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
-#include <libplacebo/log.h>
 #include <libplacebo/vulkan.h>
 #include <volk.h>
 #include <Utiles/Logger.hpp>
@@ -36,40 +35,7 @@ GpuContext::~GpuContext() {
 }
 
 void GpuContext::createLog() {
-    static const auto logCallback = [](void* /*priv*/, enum pl_log_level level, const char* msg) {
-        switch (level) {
-            case PL_LOG_FATAL:
-                LOG_CRITICAL("[libplacebo] {}", msg);
-                break;
-            case PL_LOG_ERR:
-                LOG_ERROR(   "[libplacebo] {}", msg);
-                break;
-            case PL_LOG_WARN:
-                LOG_WARN(    "[libplacebo] {}", msg);
-                break;
-            case PL_LOG_INFO:
-                LOG_INFO(    "[libplacebo] {}", msg);
-                break;
-            case PL_LOG_DEBUG:
-                LOG_DEBUG(   "[libplacebo] {}", msg);
-                break;
-            case PL_LOG_TRACE:
-                LOG_TRACE(   "[libplacebo] {}", msg);
-                break;
-            default:
-                break;
-        }
-    };
-
-    struct pl_log_params params = {};
-    params.log_cb = logCallback;
-#ifndef NDEBUG
-    params.log_level = PL_LOG_DEBUG;
-#else
-    params.log_level = PL_LOG_INFO;
-#endif
-
-    impl_->pl_logger = pl_log_create(PL_API_VER, &params);
+    impl_->pl_logger = Logger::CreateLibplaceboLog();
     if (!impl_->pl_logger) {
         throw std::runtime_error("pl_log_create() failed");
     }

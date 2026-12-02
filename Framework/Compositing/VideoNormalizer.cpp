@@ -20,7 +20,6 @@ extern "C" {
 #include <libavutil/pixfmt.h>
 #include <libplacebo/d3d11.h>
 #include <libplacebo/gpu.h>
-#include <libplacebo/log.h>
 #include <libplacebo/renderer.h>
 #include <libplacebo/utils/upload.h>
 }
@@ -515,18 +514,7 @@ bool VideoNormalizer::initialize(const TimelineSettings& profile, std::string* e
         return false;
     }
 
-    static const auto logCallback = [](void*, enum pl_log_level level, const char* msg) {
-        switch (level) {
-            case PL_LOG_FATAL: LOG_CRITICAL("[libplacebo] {}", msg); break;
-            case PL_LOG_ERR: LOG_ERROR("[libplacebo] {}", msg); break;
-            case PL_LOG_WARN: LOG_WARN("[libplacebo] {}", msg); break;
-            default: break;
-        }
-    };
-    pl_log_params logParams{};
-    logParams.log_cb = logCallback;
-    logParams.log_level = PL_LOG_WARN;
-    impl_->log = pl_log_create(PL_API_VER, &logParams);
+    impl_->log = Logger::CreateLibplaceboLog();
     if (!impl_->log) {
         setError(error, "Failed to create libplacebo log");
         return false;

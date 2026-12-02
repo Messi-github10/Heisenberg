@@ -8,7 +8,7 @@ target_include_directories(HeisenbergUtiles PUBLIC
     ${CMAKE_SOURCE_DIR}
 )
 
-target_link_libraries(HeisenbergUtiles PUBLIC spdlog)
+target_link_libraries(HeisenbergUtiles PUBLIC spdlog libplacebo)
 
 target_compile_definitions(HeisenbergUtiles PUBLIC
     HEISENBERG_SOURCE_DIR="${CMAKE_SOURCE_DIR}"

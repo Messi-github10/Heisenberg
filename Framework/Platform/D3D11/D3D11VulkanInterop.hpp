@@ -3,7 +3,6 @@
 #include <Common/NonCopy.hpp>
 #include <MultiMedia/Video/Renderer/FilterGraph/Common/FilterCommon.hpp>
 #include <vulkan/vulkan.h>
-
 #include <memory>
 
 struct AVFrame;
@@ -12,8 +11,6 @@ struct ID3D11DeviceContext;
 
 namespace heisenberg::renderer {
 
-/// D3D11VA frame -> D3D11 shared RGBA16F -> imported Vulkan image.
-/// The exported image follows filtergraph::kWorkingImageContract.
 class D3D11VulkanInterop final : public NonCopy {
 public:
     D3D11VulkanInterop();

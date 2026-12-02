@@ -15,7 +15,6 @@ extern "C" {
 #include <libplacebo/d3d11.h>
 #include <libplacebo/colorspace.h>
 #include <libplacebo/gpu.h>
-#include <libplacebo/log.h>
 #include <libplacebo/renderer.h>
 }
 extern "C" {
@@ -33,25 +32,6 @@ namespace heisenberg::renderer {
 namespace {
 
 constexpr size_t kFramePoolSize = 6;
-
-const char* plLogLevelName(enum pl_log_level level) {
-    switch (level) {
-    case PL_LOG_FATAL: return "fatal";
-    case PL_LOG_ERR: return "error";
-    case PL_LOG_WARN: return "warn";
-    case PL_LOG_INFO: return "info";
-    case PL_LOG_DEBUG: return "debug";
-    case PL_LOG_TRACE: return "trace";
-    default: return "none";
-    }
-}
-
-void d3d11LibplaceboLog(void*, enum pl_log_level level, const char* message) {
-    if (!message) return;
-    // Keep the callback independent of libplacebo's stderr logger so every
-    // message appears in the application's timestamped log.
-    LOG_INFO("[libplacebo:d3d11:{}] {}", plLogLevelName(level), message);
-}
 
 void logTextureDesc(const char* name, ID3D11Texture2D* texture) {
     if (!texture) {
@@ -565,10 +545,7 @@ bool D3D11VulkanInterop::init(ID3D11Device* device,
         }
     }
 
-    struct pl_log_params logParams{};
-    logParams.log_cb = d3d11LibplaceboLog;
-    logParams.log_level = PL_LOG_WARN;
-    impl_->log = pl_log_create(PL_API_VER, &logParams);
+    impl_->log = Logger::CreateLibplaceboLog();
     if (!impl_->log) return false;
 
     struct pl_d3d11_params d3dParams = pl_d3d11_default_params;
