@@ -170,7 +170,7 @@ Precompiled SDKs are managed under `Dependence/`, including
 [shaderc](Dependence/Shaderc/README.md), with separate Debug/Release libraries and
 runtime files. No external vcpkg installation is required for those dependencies.
 Fetch binary contents with Git LFS after cloning, and verify the snapshots with
-`python scripts/verify_dependency_snapshots.py`. Qt, MSVC and Vulkan shader build
+`python Scripts/verify_dependency_snapshots.py`. Qt, MSVC and Vulkan shader build
 tools remain development prerequisites.
 
 ## Verification
