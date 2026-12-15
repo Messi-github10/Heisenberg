@@ -1,0 +1,13 @@
+string(RANDOM LENGTH 10 suffix)
+set(trace "Captures/${MODE}-${suffix}.tracy")
+execute_process(COMMAND "${TEST}" --PerformanceAnalyze "--${MODE}" "--out=${trace}"
+    RESULT_VARIABLE status)
+if(status STREQUAL "77" AND NOT MODE STREQUAL "cpu")
+    message("GPU unavailable")
+    return()
+endif()
+if(NOT status STREQUAL "0")
+    message(FATAL_ERROR "Capture failed: ${status}")
+endif()
+message(STATUS "Checking ${trace}")
+execute_process(COMMAND "${VERIFY}" "${trace}" "${MODE}" COMMAND_ERROR_IS_FATAL ANY)

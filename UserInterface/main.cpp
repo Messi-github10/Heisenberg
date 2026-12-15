@@ -7,7 +7,7 @@
 #include <Backend/EditorSession.hpp>
 #include <Backend/QtExportController.hpp>
 #include <Preview/IPreviewer.hpp>
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 
 int main(int argc, char* argv[]) {
     heisenberg::IPreviewer::initLoader();

@@ -3,7 +3,7 @@
 //
 
 #include "SwapChain.hpp"
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 #include <volk.h>
 
 namespace heisenberg {

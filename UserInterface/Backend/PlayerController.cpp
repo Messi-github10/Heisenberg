@@ -3,7 +3,7 @@
 
 #include <Compositing/CompositionBuilder.hpp>
 #include <MainWidget/VideoWidget.hpp>
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 
 #include <QMetaObject>
 

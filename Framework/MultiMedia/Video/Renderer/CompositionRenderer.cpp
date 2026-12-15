@@ -14,7 +14,7 @@
 #include <Platform/Software/SoftwareContext.hpp>
 #include <Platform/D3D11/D3D11VulkanInterop.hpp>
 #include <Platform/Vulkan/VulkanQueueSync.hpp>
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 #include <volk.h>
 
 extern "C" {

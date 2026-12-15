@@ -1,7 +1,8 @@
-file(GLOB UTILES_SOURCES *.cpp *.hpp)
+add_subdirectory(Performance)
 
 add_library(HeisenbergUtiles STATIC
-    ${UTILES_SOURCES}
+    Logger/Logger.cpp
+    Logger/Logger.hpp
 )
 
 target_include_directories(HeisenbergUtiles PUBLIC

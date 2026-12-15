@@ -1,6 +1,6 @@
 #include "VulkanManifestComputeNode.hpp"
 #include <MultiMedia/Video/Renderer/FilterGraph/Vulkan/Graph/ResourceManager.hpp>
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 
 #include <volk.h>
 #include <bit>

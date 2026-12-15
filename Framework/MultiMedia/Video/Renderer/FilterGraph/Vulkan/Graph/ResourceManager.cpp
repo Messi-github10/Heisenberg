@@ -1,6 +1,6 @@
 #include "ResourceManager.hpp"
 #include <MultiMedia/Video/Renderer/FilterGraph/Vulkan/Resources/VulkanImageResource.hpp>
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 
 namespace heisenberg::filtergraph {
 

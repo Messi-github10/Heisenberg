@@ -1,7 +1,7 @@
 #include "VideoPresenter.hpp"
 #include "SwapChain.hpp"
 #include "RenderEngine.hpp"
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 #include <utility>
 
 namespace heisenberg::renderer {

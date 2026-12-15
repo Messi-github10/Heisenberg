@@ -4,7 +4,7 @@
 #include <Common/Packet.hpp>
 #include <Common/Stream.hpp>
 #include <Platform/D3D11/D3D11Context.hpp>
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 
 #include <windows.h>
 #include <d3d11.h>

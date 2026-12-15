@@ -1,4 +1,4 @@
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 #include <gtest/gtest.h>
 #include <array>
 #include <barrier>

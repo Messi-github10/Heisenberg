@@ -4,7 +4,7 @@
 #include <Models/MediaManifest.hpp>
 #include <MultiMedia/Video/Renderer/RenderThread.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 #include <spdlog/sinks/base_sink.h>
 
 #include <gtest/gtest.h>

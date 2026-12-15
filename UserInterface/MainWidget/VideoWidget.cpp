@@ -5,7 +5,7 @@
 #include "MainWidget/VideoWidget.hpp"
 #include <QResizeEvent>
 #include <windows.h>
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 
 static const wchar_t* kVideoWindowClass = L"HeisenbergVideoChild";
 

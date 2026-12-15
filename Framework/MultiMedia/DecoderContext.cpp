@@ -5,7 +5,7 @@
 #include <Common/Stream.hpp>
 #include <Common/VideoFrame.hpp>
 #include <MultiMedia/Video/Decoder/IDecoder.hpp>
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 
 extern "C" {
 #include <libavutil/channel_layout.h>

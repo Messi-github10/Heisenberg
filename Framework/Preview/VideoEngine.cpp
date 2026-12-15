@@ -3,7 +3,7 @@
 #include <Models/ProjectCodec.hpp>
 #include <Models/ProjectFile.hpp>
 #include <MultiMedia/Audio/Output/AudioDevice.hpp>
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 #include <algorithm>
 #include <atomic>
 #include <chrono>

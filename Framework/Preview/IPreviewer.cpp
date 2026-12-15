@@ -11,7 +11,7 @@
 #include "MultiMedia/Video/Renderer/FilterGraph/Vulkan/Graph/VulkanFilterGraph.hpp"
 #include "MultiMedia/Video/Renderer/SwapChain.hpp"
 #include "MultiMedia/Video/Renderer/VideoPresenter.hpp"
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 #include <chrono>
 #include <cstdint>
 #include <map>

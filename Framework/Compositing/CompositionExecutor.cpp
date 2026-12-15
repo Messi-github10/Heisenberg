@@ -8,7 +8,7 @@
 #include <MultiMedia/Audio/AudioResampler.hpp>
 #include <MultiMedia/DecoderContext.hpp>
 #include <MultiMedia/DemuxContext.hpp>
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>

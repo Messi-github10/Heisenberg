@@ -7,7 +7,7 @@
 #include <Platform/D3D11/D3D11Context.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 #include <spdlog/sinks/base_sink.h>
 #include <d3d11.h>
 #include <array>

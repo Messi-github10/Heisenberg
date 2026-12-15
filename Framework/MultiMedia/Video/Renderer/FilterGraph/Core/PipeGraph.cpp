@@ -1,6 +1,6 @@
 #include "PipeGraph.hpp"
 #include "BaseNode.hpp"
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 #include <algorithm>
 #include <queue>
 

@@ -1,5 +1,5 @@
 #include "VulkanImageResource.hpp"
-#include <Utiles/Logger.hpp>
+#include <Utiles/Logger/Logger.hpp>
 #include <volk.h>
 
 #include <limits>
