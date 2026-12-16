@@ -4,6 +4,7 @@
 #include <MainWidget/MediaPoolWidget.hpp>
 #include <MainWidget/TimelineWidget.hpp>
 #include <MainWidget/MainWindow.hpp>
+#include <MainWidget/VideoWidget.hpp>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QTimer>
@@ -21,6 +22,11 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QButtonGroup>
+#include <QSlider>
+#include <QScreen>
+#include <QSplitter>
+#include <QToolButton>
 #include <QTemporaryDir>
 #include <QThread>
 #include <functional>
@@ -410,8 +416,100 @@ TEST(MediaPoolUiTest, AudioSourceOpensPausedAuditionsAndReturnsToMixedTimeline) 
     EXPECT_NEAR(player.duration(), 3.0, 0.02);
 }
 
+TEST(MediaPoolUiTest, WorkspaceFiltersZoomAndExpandedPreviewStayInSync) {
+    EditorSession session;
+    MainWindow window(&session);
+    window.resize(1440, 880);
+    window.show();
+    ASSERT_TRUE(session.importFiles({HEISENBERG_TEST_MEDIA, HEISENBERG_TEST_MP3}).isEmpty());
+    auto* list = window.findChild<MediaListWidget*>();
+    auto* categories = window.findChild<QButtonGroup*>("mediaCategory");
+    auto* usage = window.findChild<QButtonGroup*>("mediaUsage");
+    auto* expand = window.findChild<QToolButton*>("expandPreview");
+    auto* zoom = window.findChild<QSlider*>("timelineZoom");
+    auto* workspace = window.findChild<QSplitter*>("workspace");
+    ASSERT_TRUE(list && categories && usage && expand && zoom && workspace);
+    ASSERT_EQ(list->count(), 2);
+    categories->button(1)->click();
+    auto* video = list->item(0)->isHidden() ? list->item(1) : list->item(0);
+    ASSERT_FALSE(video->isHidden());
+    ASSERT_TRUE(waitFor([&] { return !video->icon().isNull(); }));
+    categories->button(2)->click();
+    EXPECT_TRUE(video->isHidden());
+    categories->button(0)->click();
+    const auto ref = video->data(Qt::UserRole).toString();
+    usage->button(1)->click();
+    EXPECT_TRUE(video->isHidden());
+    ASSERT_TRUE(session.placeMedia(ref, 0).changed());
+    ASSERT_EQ(list->count(), 2);
+    EXPECT_NE(list->item(0)->isHidden(), list->item(1)->isHidden());
+    usage->button(0)->click();
+
+    auto* timeline = window.timelineWidget();
+    zoom->setValue(50);
+    EXPECT_EQ(timeline->zoomPercent(), 50);
+    timeline->zoomIn();
+    EXPECT_EQ(zoom->value(), timeline->zoomPercent());
+    ASSERT_GT(zoom->value(), 50);
+    const auto sizes = workspace->sizes();
+    expand->click();
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(timeline->isVisible());
+    EXPECT_FALSE(list->isVisible());
+    expand->click();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(timeline->isVisible());
+    EXPECT_TRUE(list->isVisible());
+    EXPECT_EQ(workspace->sizes(), sizes);
+
+    const auto screenshot = qEnvironmentVariable("HEISENBERG_WORKSPACE_SCREENSHOT");
+    if (!screenshot.isEmpty()) {
+        heisenberg::IPreviewer::initLoader();
+        heisenberg::ui::PlayerController player(&session);
+        player.bindVideoOutput(window.videoWidget());
+        player.showTimeline(0);
+        ASSERT_TRUE(waitFor([&] { return player.duration() > 0; }));
+        timeline->setZoomPercent(88);
+        window.setDuration(player.duration());
+        window.setFrameCount(player.frameCount());
+        window.setCurrentTime(0);
+        const QPointF point(220, 68);
+        for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            QMouseEvent click(type, point, timeline->mapToGlobal(point.toPoint()), Qt::LeftButton,
+                              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(timeline, &click);
+        }
+        QCoreApplication::processEvents();
+        // Duration arrives before the native Vulkan surface displays its first frame.
+        const auto* videoOutput = window.videoWidget();
+        const auto center = videoOutput->mapTo(&window, videoOutput->rect().center());
+        window.raise();
+        window.activateWindow();
+        QPixmap view;
+        ASSERT_TRUE(waitFor([&] {
+            if (!window.isActiveWindow()) return false;
+            // Grab just the editor client area after desktop composition. The HWND
+            // backing store alone does not include the child Vulkan swapchain.
+            auto* screen = window.screen();
+            const auto origin = window.mapToGlobal(QPoint()) - screen->geometry().topLeft();
+            view = screen->grabWindow(0, origin.x(), origin.y(), window.width(), window.height());
+            if (view.isNull()) return false;
+            const auto image = view.toImage();
+            // The testsrc fixture has saturated color bars on both sides of center.
+            for (int i = -3; i <= 3; ++i) {
+                const auto offset = QPoint(i * videoOutput->width() / 12, 0);
+                const auto point = (center + offset) * view.devicePixelRatio();
+                if (image.valid(point) && image.pixelColor(point).saturation() > 150) return true;
+            }
+            return false;
+        })) << "The preview did not display the color bars";
+        EXPECT_TRUE(view.save(screenshot));
+    }
+}
+
 int main(int argc, char** argv) {
-    qputenv("QT_QPA_PLATFORM", "offscreen");
+    if (qEnvironmentVariableIsEmpty("HEISENBERG_WORKSPACE_SCREENSHOT"))
+        qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

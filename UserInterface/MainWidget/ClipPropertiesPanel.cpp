@@ -17,6 +17,7 @@
 #include <QPointer>
 #include <QScopedValueRollback>
 #include <QScrollArea>
+#include <QSlider>
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QToolButton>
@@ -49,6 +50,13 @@ protected:
         if ((event->key() == Qt::Key_Up || event->key() == Qt::Key_Down) &&
             !event->isAutoRepeat() && finished) finished();
     }
+};
+
+class PropertySlider final : public QSlider {
+public:
+    explicit PropertySlider(QWidget* parent) : QSlider(Qt::Horizontal, parent) {}
+protected:
+    void wheelEvent(QWheelEvent* event) override { event->ignore(); }
 };
 
 class ScrubHandle final : public QToolButton {
@@ -101,6 +109,7 @@ struct ClipPropertiesPanel::Impl {
         double units, minimum, maximum;
         double displayed = 0, original = 0;
         int group = -1;
+        QSlider* slider = nullptr;
     };
     struct Group {
         AppearanceProperty property;
@@ -224,13 +233,33 @@ struct ClipPropertiesPanel::Impl {
         spin->setKeyboardTracking(false);
         spin->setSuffix(units == 100 ? panel->tr(" %") : panel->tr(" °"));
         spin->setMinimumWidth(100);
-        layout->addWidget(spin, 1);
+        PropertySlider* slider = nullptr;
+        if (group == 1 || group == 4) {
+            slider = new PropertySlider(row);
+            slider->setObjectName(QString::fromLatin1(name) + "Slider");
+            slider->setAccessibleName(label);
+            slider->setRange(group == 1 ? 1 : 0, group == 1 ? 500 : 100);
+            slider->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            slider->setMinimumWidth(36);
+            layout->addWidget(slider, 1);
+            spin->setFixedWidth(106);
+            QObject::connect(slider, &QSlider::valueChanged, panel, [this, spin, slider](int value) {
+                spin->setValue(value);
+                if (!slider->isSliderDown()) deferFinish();
+            });
+            QObject::connect(slider, &QSlider::sliderReleased, panel, [this] { deferFinish(); });
+            QObject::connect(spin, &QDoubleSpinBox::valueChanged, panel, [slider](double value) {
+                QSignalBlocker guard(slider);
+                slider->setValue(qRound(value));
+            });
+        }
+        layout->addWidget(spin, slider ? 0 : 1);
         auto* handle = new ScrubHandle(spin, row);
         handle->setObjectName(QString::fromLatin1(name) + "Scrub");
         layout->addWidget(handle);
         form->addRow(label, row);
         const auto index = scalars.size();
-        scalars.push_back({spin, row, field, units, minimum, maximum, 0, 0, group});
+        scalars.push_back({spin, row, field, units, minimum, maximum, 0, 0, group, slider});
         QObject::connect(spin, &QDoubleSpinBox::valueChanged, panel, [this, index] { scalarChanged(index); });
         spin->finished = [this] { deferFinish(); };
         QObject::connect(spin, &QDoubleSpinBox::editingFinished, panel, [this] { deferFinish(); });
@@ -307,6 +336,10 @@ struct ClipPropertiesPanel::Impl {
         scalar.spin->setValue(displayed);
         scalar.original = value;
         scalar.displayed = scalar.spin->value();
+        if (scalar.slider) {
+            QSignalBlocker guard(scalar.slider);
+            scalar.slider->setValue(qRound(std::clamp(scalar.displayed, 0.0, 500.0)));
+        }
         scalar.row->setEnabled(enabled);
         scalar.spin->setToolTip(panel->tr("Stored/sample value: %1. Drag the adjacent handle to adjust.")
             .arg(QString::number(value, 'g', 17)));
@@ -366,7 +399,7 @@ struct ClipPropertiesPanel::Impl {
             group.key->setEnabled(group.valid && inRange);
             group.key->setChecked(group.valid && group.state.exactKey);
             group.key->setText(group.valid && group.state.exactKey ? QString::fromUtf8("◆") : QString::fromUtf8("◇"));
-            group.key->setStyleSheet(group.valid && group.state.animated && !group.state.exactKey ? "color: #ebad58;" : QString());
+            group.key->setStyleSheet(group.valid && group.state.animated && !group.state.exactKey ? "color: #00c7cf;" : QString());
             group.key->setToolTip(!group.valid ? group.error : group.state.exactKey ?
                 panel->tr("Remove the keyframe at this frame") : group.state.animated ?
                 panel->tr("Animated property: add a keyframe using the sampled value") :
@@ -421,6 +454,7 @@ ClipPropertiesPanel::ClipPropertiesPanel(ui::EditorSession* session, QWidget* pa
     d->title = new QLabel(tr("Clip Properties"), this);
     d->title->setObjectName("clipPropertiesClipName");
     d->title->setWordWrap(true);
+    layout->setAlignment(Qt::AlignTop);
     d->title->setStyleSheet("font-weight: 600; font-size: 13px;");
     d->hint = new QLabel(this);
     d->hint->setObjectName("clipPropertiesSelectionHint");
@@ -431,6 +465,8 @@ ClipPropertiesPanel::ClipPropertiesPanel(ui::EditorSession* session, QWidget* pa
     layout->addWidget(d->title);
     layout->addWidget(d->hint);
     layout->addWidget(d->time);
+    d->hint->setStyleSheet("color: #aaa; font-size: 11px;");
+    d->time->setStyleSheet("color: #00cbd2; font-size: 11px;");
     d->scroll = new QScrollArea(this);
     d->scroll->setWidgetResizable(true);
     d->scroll->setFrameShape(QFrame::NoFrame);
@@ -474,13 +510,19 @@ ClipPropertiesPanel::ClipPropertiesPanel(ui::EditorSession* session, QWidget* pa
     d->scroll->setWidget(d->controls);
     layout->addWidget(d->scroll, 1);
     setStyleSheet(R"(
-        QWidget#clipPropertiesPanel { background: #1e1f23; color: #ececef; }
-        QWidget#clipPropertiesPanel QLabel, QCheckBox, QGroupBox { color: #d8d9df; }
+        QWidget#clipPropertiesPanel { background: #252525; color: #ececef; }
+        QWidget#clipPropertiesPanel QLabel, QCheckBox, QGroupBox { color: #dedede; }
         QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: 0; }
-        QDoubleSpinBox, QComboBox, QToolButton { background: #18191c; color: #ececef; border: 1px solid #41434a; border-radius: 3px; padding: 4px; }
+        QDoubleSpinBox, QComboBox, QToolButton { background: #1a1a1a; color: #ececef; border: 1px solid #383838; border-radius: 3px; padding: 4px; }
+        QSlider::groove:horizontal { background: #494949; height: 2px; }
+        QSlider::sub-page:horizontal { background: #f4f4f4; }
+        QSlider::handle:horizontal { background: white; width: 8px; margin: -5px 0; border-radius: 3px; }
         QDoubleSpinBox:disabled, QComboBox:disabled, QToolButton:disabled { color: #696b74; }
-        QToolButton:checked { color: #ebad58; border-color: #ebad58; }
-        QGroupBox { border: 1px solid #37383e; border-radius: 5px; margin-top: 9px; padding-top: 9px; }
+        QToolButton:checked { color: #00c7cf; border-color: #00c7cf; }
+        QGroupBox { border: none; border-top: 1px solid #393939; margin-top: 5px; padding-top: 18px; }
+        QGroupBox::title { subcontrol-origin: margin; left: 6px; top: 6px; color: white; }
+        QDoubleSpinBox:focus, QComboBox:focus { border-color: #00bec5; }
+        QToolButton { padding: 2px; min-width: 18px; min-height: 18px; }
     )");
     connect(d->flipHorizontal, &QCheckBox::toggled, this, [this](bool value) {
         if (d->updating) return;

@@ -1,6 +1,9 @@
 #include "MediaPoolWidget.hpp"
 #include "Backend/EditorSession.hpp"
 
+#include "EditorIcons.hpp"
+#include <QButtonGroup>
+#include <QToolButton>
 #include <QApplication>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -15,6 +18,7 @@
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPainter>
+#include <QPainterPath>
 #include <QProcess>
 #include <QPushButton>
 #include <QStyledItemDelegate>
@@ -33,40 +37,48 @@ class MediaTileDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override {
-        return {150, 126};
+        return {136, 104};
     }
     void paint(QPainter* painter, const QStyleOptionViewItem& option,
                const QModelIndex& index) const override {
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
-        const QRect tile = option.rect.adjusted(4, 4, -4, -4);
+        const QRect tile = option.rect.adjusted(5, 4, -5, -4);
         const bool selected = option.state.testFlag(QStyle::State_Selected);
         const bool offline = index.data(kOfflineRole).toBool();
-        painter->setBrush(QColor(selected ? "#30343c" : "#26272c"));
-        painter->setPen(selected ? QColor("#8abbd6") : QColor("#33343a"));
-        painter->drawRoundedRect(tile, 5, 5);
-        const QRect imageRect(tile.left() + 3, tile.top() + 3, tile.width() - 6, 72);
-        painter->fillRect(imageRect, QColor("#111216"));
+        const QRect imageRect(tile.left(), tile.top(), tile.width(), 70);
+        QPainterPath clip;
+        clip.addRoundedRect(imageRect, 6, 6);
+        painter->save();
+        painter->setClipPath(clip, Qt::IntersectClip);
+        painter->fillRect(imageRect, QColor("#151515"));
         const QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
         if (!icon.isNull()) icon.paint(painter, imageRect, Qt::AlignCenter);
         else {
-            painter->setPen(QColor(offline ? "#e57a7a" : "#77848e"));
+            painter->setPen(QColor(offline ? "#ff8585" : "#b0b0b0"));
             painter->drawText(imageRect, Qt::AlignCenter,
                               offline ? tr("OFFLINE") : index.data(kTypeRole).toString());
         }
         QFont titleFont = option.font;
+        titleFont.setPixelSize(10);
+        painter->setFont(titleFont);
+        const auto details = index.data(kDetailsRole).toString();
+        const QRect badge = imageRect.adjusted(0, 51, 0, 0);
+        painter->fillRect(badge, QColor(0, 0, 0, 144));
+        painter->setPen(Qt::white);
+        painter->drawText(badge.adjusted(4, 0, -4, 0), Qt::AlignCenter,
+                          painter->fontMetrics().elidedText(details, Qt::ElideRight, badge.width()-8));
+        painter->restore();
+        if (selected || option.state.testFlag(QStyle::State_MouseOver)) {
+            painter->setPen(QPen(QColor(selected ? "#00d3da" : "#909090"), 2));
+            painter->drawPath(clip);
+        }
         titleFont.setPixelSize(11);
         painter->setFont(titleFont);
-        painter->setPen(QColor("#e9eaed"));
-        painter->drawText(QRect(tile.left() + 7, tile.top() + 79, tile.width() - 14, 15),
-            Qt::AlignVCenter, painter->fontMetrics().elidedText(
-                index.data(Qt::DisplayRole).toString(), Qt::ElideRight, tile.width() - 14));
-        titleFont.setPixelSize(9);
-        painter->setFont(titleFont);
-        painter->setPen(QColor(offline ? "#e57a7a" : "#999da8"));
-        painter->drawText(QRect(tile.left() + 7, tile.top() + 96, tile.width() - 14, 14),
-            Qt::AlignVCenter, painter->fontMetrics().elidedText(
-                index.data(kDetailsRole).toString(), Qt::ElideRight, tile.width() - 14));
+        painter->setPen(QColor(selected ? "#00d3da" : "#dddddd"));
+        painter->drawText(tile.adjusted(1, 73, -1, 0), Qt::AlignVCenter,
+            painter->fontMetrics().elidedText(index.data(Qt::DisplayRole).toString(),
+                                               Qt::ElideMiddle, tile.width() - 2));
         painter->restore();
     }
 };
@@ -77,7 +89,7 @@ MediaListWidget::MediaListWidget(heisenberg::ui::EditorSession* session, QWidget
     setViewMode(QListView::IconMode);
     setResizeMode(QListView::Adjust);
     setMovement(QListView::Static);
-    setGridSize(QSize(150, 126));
+    setGridSize(QSize(136, 104));
     setSelectionMode(QAbstractItemView::SingleSelection);
     setDragDropMode(QAbstractItemView::DragDrop);
     setDefaultDropAction(Qt::CopyAction);
@@ -128,41 +140,106 @@ void MediaListWidget::dropEvent(QDropEvent* event) {
 MediaPoolWidget::MediaPoolWidget(heisenberg::ui::EditorSession* session, QWidget* parent)
     : QWidget(parent), session_(session) {
     setObjectName("mediaPool");
-    setMinimumWidth(196);
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(8, 8, 8, 8);
-    layout->setSpacing(8);
-    auto* header = new QHBoxLayout;
-    auto* title = new QLabel(tr("Media Pool"), this);
-    title->setStyleSheet("font-weight: 600;");
-    auto* importButton = new QPushButton(tr("Import..."), this);
+    setMinimumWidth(250);
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    auto* header = new QWidget(this);
+    header->setObjectName("mediaHeader");
+    header->setFixedHeight(42);
+    auto* tabs = new QHBoxLayout(header);
+    tabs->setContentsMargins(6, 1, 6, 1);
+    category_ = new QButtonGroup(this);
+    category_->setObjectName("mediaCategory");
+    auto category = [&](QString label, char16_t icon, int id) {
+        auto* button = new QToolButton(header);
+        button->setText(label);
+        button->setIcon(editor_icons::glyph(icon));
+        button->setIconSize(QSize(18, 18));
+        button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        button->setCheckable(true);
+        button->setFixedSize(56, 40);
+        category_->addButton(button, id);
+        tabs->addWidget(button);
+    };
+    category(tr("Media"), 0xe8b7, 0);
+    category(tr("Video"), 0xe8b2, 1);
+    category(tr("Audio"), 0xe8d6, 2);
+    category_->button(0)->setChecked(true);
+    tabs->addStretch();
+    outer->addWidget(header);
+    auto* body = new QHBoxLayout;
+    body->setSpacing(0);
+    outer->addLayout(body, 1);
+    auto* rail = new QWidget(this);
+    rail->setObjectName("mediaRail");
+    rail->setFixedWidth(82);
+    auto* filters = new QVBoxLayout(rail);
+    filters->setContentsMargins(6, 12, 6, 6);
+    filters->setSpacing(5);
+    usage_ = new QButtonGroup(this);
+    usage_->setObjectName("mediaUsage");
+    for (const auto& text : {tr("All"), tr("Used"), tr("Unused")}) {
+        auto* button = new QPushButton(text, rail);
+        button->setCheckable(true);
+        usage_->addButton(button, usage_->buttons().size());
+        filters->addWidget(button);
+    }
+    usage_->button(0)->setChecked(true);
+    filters->addStretch();
+    body->addWidget(rail);
+    auto* layout = new QVBoxLayout;
+    layout->setContentsMargins(6, 11, 6, 9);
+    layout->setSpacing(6);
+    body->addLayout(layout, 1);
+    auto* actions = new QHBoxLayout;
+    auto* importButton = new QPushButton(editor_icons::glyph(0xe710), tr("Import"), this);
     importButton->setObjectName("importMedia");
-    header->addWidget(title);
-    header->addStretch();
-    header->addWidget(importButton);
-    layout->addLayout(header);
+    actions->addWidget(importButton);
     search_ = new QLineEdit(this);
     search_->setObjectName("mediaSearch");
-    search_->setPlaceholderText(tr("Search media"));
+    search_->setPlaceholderText(tr("Search files"));
     search_->setClearButtonEnabled(true);
-    layout->addWidget(search_);
-    list_ = new MediaListWidget(session, this);
-    layout->addWidget(list_, 1);
-    empty_ = new QLabel(tr("Import video/audio or drop files here.\nDrag media onto its timeline lane to edit."), this);
-    empty_->setWordWrap(true);
-    empty_->setStyleSheet("color: #999da8; padding: 4px;");
-    layout->addWidget(empty_);
+    search_->setMinimumWidth(42);
+    actions->addWidget(search_, 1);
+    layout->addLayout(actions);
     count_ = new QLabel(this);
-    count_->setStyleSheet("color: #999da8; font-size: 10px;");
+    count_->setStyleSheet("color: #aaa; font-size: 11px;");
     layout->addWidget(count_);
-    auto* addButton = new QPushButton(tr("Overwrite at Playhead"), this);
+    list_ = new MediaListWidget(session, this);
+    list_->setMouseTracking(true);
+    layout->addWidget(list_, 1);
+    empty_ = new QLabel(list_->viewport());
+    empty_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    empty_->setAlignment(Qt::AlignCenter);
+    empty_->setWordWrap(true);
+    empty_->setStyleSheet("color: #aaa; padding: 8px;");
+    auto* emptyLayout = new QVBoxLayout(list_->viewport());
+    emptyLayout->addWidget(empty_);
+    auto* place = new QHBoxLayout;
+    auto* addButton = new QPushButton(tr("Overwrite"), this);
+    addButton->setToolTip(tr("Overwrite at playhead"));
     addButton->setObjectName("addSelectedMedia");
     addButton->setEnabled(false);
-    layout->addWidget(addButton);
-    auto* insertButton = new QPushButton(tr("Insert at Playhead"), this);
+    place->addWidget(addButton);
+    auto* insertButton = new QPushButton(tr("Insert"), this);
     insertButton->setObjectName("insertSelectedMedia");
+    insertButton->setToolTip(tr("Insert at playhead"));
     insertButton->setEnabled(false);
-    layout->addWidget(insertButton);
+    place->addWidget(insertButton);
+    layout->addLayout(place);
+    setStyleSheet(R"(
+        QPushButton { padding: 5px 6px; }
+        QWidget#mediaHeader QToolButton { font-size: 11px; padding: 1px; }
+        QWidget#mediaHeader QToolButton:checked { color: #00d3da; background: transparent; }
+        QWidget#mediaRail { border-right: 1px solid #161616; }
+        QWidget#mediaRail QPushButton { text-align: left; background: transparent; }
+        QWidget#mediaRail QPushButton:hover { background: #333; }
+        QWidget#mediaRail QPushButton:checked { background: #3b3b3b; color: #00d3da; }
+    )");
+    connect(category_, &QButtonGroup::idClicked, this, &MediaPoolWidget::filterMedia);
+    connect(usage_, &QButtonGroup::idClicked, this, &MediaPoolWidget::filterMedia);
+    connect(session, &heisenberg::ui::EditorSession::timelineChanged, this, &MediaPoolWidget::filterMedia);
 
     thumbnailProcess_ = new QProcess(this);
     thumbnailTimer_ = new QTimer(this);
@@ -202,7 +279,10 @@ MediaPoolWidget::MediaPoolWidget(heisenberg::ui::EditorSession* session, QWidget
         thumbnailProcess_->waitForFinished(1000);
         attemptedThumbnails_.clear();
         thumbnails_.clear();
+        category_->button(0)->setChecked(true);
+        usage_->button(0)->setChecked(true);
         search_->clear();
+        filterMedia();
     });
     refreshMedia();
 }
@@ -267,14 +347,23 @@ void MediaPoolWidget::refreshMedia() {
 }
 
 void MediaPoolWidget::filterMedia() {
+    QSet<QString> used;
+    if (const auto* timeline = session_->editor().activeTimeline(); timeline && usage_->checkedId() != 0)
+        for (const auto& track : timeline->tracks)
+            for (const auto& clip : track.clips) used.insert(QString::fromStdString(clip.mediaRef));
     int visible = 0;
     for (int i = 0; i < list_->count(); ++i) {
         auto* item = list_->item(i);
-        const bool match = item->text().contains(search_->text(), Qt::CaseInsensitive);
+        const auto type = item->data(kTypeRole).toString();
+        const bool inTimeline = used.contains(item->data(kRefRole).toString());
+        const bool match = (category_->checkedId() == 0 || type == (category_->checkedId() == 1 ? "VIDEO" : "AUDIO"))
+            && (usage_->checkedId() == 0 || inTimeline == (usage_->checkedId() == 1))
+            && item->text().contains(search_->text(), Qt::CaseInsensitive);
         item->setHidden(!match);
         if (match) ++visible;
     }
-    empty_->setVisible(list_->count() == 0);
+    empty_->setText(list_->count() ? tr("No matching media") : tr("Import or drop media here"));
+    empty_->setVisible(visible == 0);
     if (list_->currentItem() && list_->currentItem()->isHidden()) list_->setCurrentRow(-1);
     count_->setText(tr("%1 of %2 assets").arg(visible).arg(list_->count()));
 }
@@ -299,6 +388,7 @@ void MediaPoolWidget::finishThumbnail(bool success) {
     thumbnailProcess_->readAllStandardError();
     if (success && !thumbnailId_.isEmpty() && thumbnail.loadFromData(bytes, "PNG")) {
         thumbnails_.insert(thumbnailId_, thumbnail);
+        emit thumbnailReady(thumbnailId_, thumbnail);
         for (int i = 0; i < list_->count(); ++i)
             if (list_->item(i)->data(kRefRole).toString() == thumbnailId_)
                 list_->item(i)->setIcon(QIcon(thumbnail));

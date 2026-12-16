@@ -54,17 +54,17 @@ constexpr double kMinZoom = 0.05;
 constexpr double kMaxZoom = 40.0;
 constexpr double kTrimHandleWidth = 6.0;
 
-const QColor kBase(30, 31, 35);
-const QColor kSurface(30, 31, 35);
-const QColor kRaised(38, 39, 44);
-const QColor kProminent(48, 49, 55);
+const QColor kBase(37, 37, 37);
+const QColor kSurface(37, 37, 37);
+const QColor kRaised(42, 42, 42);
+const QColor kProminent(55, 55, 55);
 const QColor kBorder(255, 255, 255, 24);
 const QColor kSubtleBorder(255, 255, 255, 15);
 const QColor kPrimaryText(255, 255, 255, 246);
 const QColor kSecondaryText(255, 255, 255, 210);
 const QColor kTertiaryText(255, 255, 255, 165);
 const QColor kMutedText(255, 255, 255, 110);
-const QColor kPlayhead(255, 82, 77);
+const QColor kPlayhead(246, 246, 246);
 
 double boundedTrackHeight(double height) {
     if (!std::isfinite(height)) return kDefaultTrackHeight;
@@ -122,6 +122,7 @@ void TimelineWidget::setSession(heisenberg::ui::EditorSession* session) {
         selectedTrackId_.clear();
         videoTargetTrackId_.clear();
         audioTargetTrackId_.clear();
+        thumbnails_.clear();
         verticalScrollBar_->setValue(0);
         setSelectedClipId({});
         hoveredClipId_.clear();
@@ -139,6 +140,7 @@ void TimelineWidget::setSession(heisenberg::ui::EditorSession* session) {
         }
         storeCurrentFrame(0);
         refreshProject();
+        emit zoomChanged(zoomPercent());
     });
     connect(session_, &heisenberg::ui::EditorSession::mediaChanged, this, &TimelineWidget::refreshProject);
     connect(session_, &heisenberg::ui::EditorSession::sourceRangeChanged, this, [this](const QString&) { update(); });
@@ -704,7 +706,21 @@ void TimelineWidget::fitToContent() {
         ? std::clamp(available / static_cast<double>(frames), kMinZoom, kMaxZoom)
         : 4.0;
     scrollOffset_ = 0.0;
+    emit zoomChanged(zoomPercent());
     update();
+}
+
+void TimelineWidget::setThumbnail(const QString& id, const QPixmap& thumbnail) {
+    thumbnails_.insert(id, thumbnail);
+    update();
+}
+
+int TimelineWidget::zoomPercent() const {
+    return qRound(100 * std::log(pixelsPerFrame_ / kMinZoom) / std::log(kMaxZoom / kMinZoom));
+}
+
+void TimelineWidget::setZoomPercent(int percent) {
+    setZoom(kMinZoom * std::pow(kMaxZoom / kMinZoom, percent / 100.0), width() * 0.6);
 }
 
 void TimelineWidget::zoomIn() {
@@ -790,6 +806,7 @@ void TimelineWidget::setZoom(double zoom, double anchorX) {
     const double boundedAnchor = std::clamp(anchorX, kHeaderWidth, std::max(kHeaderWidth, static_cast<double>(contentRight())));
     const double anchorFrame = (boundedAnchor - kHeaderWidth + scrollOffset_) / pixelsPerFrame_;
     pixelsPerFrame_ = std::clamp(zoom, kMinZoom, kMaxZoom);
+    emit zoomChanged(zoomPercent());
     scrollOffset_ = anchorFrame * pixelsPerFrame_ - (boundedAnchor - kHeaderWidth);
     clampView();
     if (clipMove_ && clipMove_->dragging) updateClipMove(clipMove_->lastPosition, clipMove_->modifiers);
@@ -812,15 +829,15 @@ QString TimelineWidget::formatTimecode(qint64 frame) const {
 QColor TimelineWidget::clipColor(heisenberg::ClipType type, bool missing) const {
     if (missing) return QColor(126, 47, 49);
     switch (type) {
-    case heisenberg::ClipType::Video: return QColor(0x1d, 0x58, 0x78);
-    case heisenberg::ClipType::Audio: return QColor(0x2e, 0x77, 0x65);
+    case heisenberg::ClipType::Video: return QColor(0, 78, 84);
+    case heisenberg::ClipType::Audio: return QColor(27, 91, 103);
     case heisenberg::ClipType::Image: return QColor(0x71, 0x54, 0x86);
     case heisenberg::ClipType::Text:
     case heisenberg::ClipType::Subtitle: return QColor(0x71, 0x54, 0x86);
     case heisenberg::ClipType::Lottie: return QColor(0xa0, 0x78, 0x22);
     case heisenberg::ClipType::Sequence: return QColor(0xb9, 0xb2, 0x9a);
     }
-    return QColor(0x1d, 0x58, 0x78);
+    return QColor(0, 78, 84);
 }
 
 QString TimelineWidget::clipName(const heisenberg::Clip& clip) const {
@@ -845,7 +862,7 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
     QFont smallFont = font();
     smallFont.setPixelSize(10);
     painter.setFont(smallFont);
-    painter.setPen(QColor(245, 153, 51));
+    painter.setPen(QColor(0, 210, 215));
     painter.drawText(QRectF(10, 0, kHeaderWidth - 20, kRulerHeight),
                      Qt::AlignVCenter | Qt::AlignLeft, formatTimecode(currentFrame_));
 
@@ -917,7 +934,7 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
             const QRectF headerRect(0, y, kHeaderWidth, trackHeight);
             const QRectF laneRect(kHeaderWidth, y, width() - kHeaderWidth, trackHeight);
             painter.fillRect(headerRect, kSurface);
-            painter.fillRect(laneRect, QColor(20, 21, 24));
+            painter.fillRect(laneRect, QColor(40, 40, 40));
             painter.setPen(kMutedText);
             painter.drawText(headerRect.adjusted(12, 0, -8, 0), Qt::AlignVCenter | Qt::AlignLeft,
                              lane.type == heisenberg::ClipType::Audio ? tr("AUDIO 1") : tr("VIDEO 1"));
@@ -930,7 +947,7 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
             const QRectF headerRect(0, y, kHeaderWidth, trackHeight);
             const QRectF laneRect(kHeaderWidth, y, width() - kHeaderWidth, trackHeight);
             painter.fillRect(headerRect, selectedTrackId_ == track.id ? kProminent : kSurface);
-            painter.fillRect(laneRect, QColor(20, 21, 24));
+            painter.fillRect(laneRect, QColor(40, 40, 40));
             painter.fillRect(QRectF(0, y, 3, trackHeight), clipColor(track.type, false));
             painter.setPen(kSubtleBorder);
             painter.drawLine(QPointF(0, y + trackHeight - 0.5), QPointF(width(), y + trackHeight - 0.5));
@@ -952,14 +969,22 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
                 painter.setPen(kBorder);
                 painter.drawRoundedRect(hiddenRect, 3, 3);
                 painter.setPen(kPrimaryText);
-                painter.drawText(hiddenRect, Qt::AlignCenter, tr("H"));
+                painter.save();
+                QFont icons("Segoe MDL2 Assets");
+                icons.setPixelSize(13);
+                painter.setFont(icons);
+                painter.drawText(hiddenRect, Qt::AlignCenter, QString(QChar(track.hidden ? 0xed1a : 0xe7b3)));
+                painter.restore();
             }
             const QRectF muteRect(kHeaderWidth - 32, y + 8, 24, 22);
             painter.setBrush(track.muted ? QColor(169, 103, 44) : kRaised);
             painter.setPen(kBorder);
             painter.drawRoundedRect(muteRect, 3, 3);
             painter.setPen(kPrimaryText);
-            painter.drawText(muteRect, Qt::AlignCenter, tr("M"));
+            QFont audioIcon("Segoe MDL2 Assets");
+            audioIcon.setPixelSize(13);
+            painter.setFont(audioIcon);
+            painter.drawText(muteRect, Qt::AlignCenter, QString(QChar(track.muted ? 0xe74f : 0xe995)));
 
             QFont statusFont = font();
             statusFont.setPixelSize(9);
@@ -974,6 +999,7 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
 
             painter.save();
             painter.setClipRect(laneRect, Qt::IntersectClip);
+            painter.setBrush(Qt::NoBrush);
             for (const auto& clip : track.clips) {
                 const bool moving = clipMove_ && clipMove_->dragging && std::any_of(
                     clipMove_->members.begin(), clipMove_->members.end(), [&](const auto& member) { return member.clipId == clip.id; });
@@ -985,6 +1011,21 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
                 QPainterPath path;
                 path.addRoundedRect(clipRect, 4, 4);
                 painter.fillPath(path, color);
+                const auto poster = thumbnails_.constFind(QString::fromStdString(clip.mediaRef));
+                const bool filmstrip = !missing && track.type == heisenberg::ClipType::Video &&
+                    poster != thumbnails_.cend() && clipRect.height() > 23;
+                if (filmstrip) {
+                    painter.save();
+                    painter.setClipPath(path, Qt::IntersectClip);
+                    const double h = clipRect.height() - 18;
+                    const double w = h * poster->width() / poster->height();
+                    // Keep the tile origin anchored to the clip, even when scrolled far offscreen.
+                    const double skip = std::max(0.0, std::floor((kHeaderWidth - clipRect.left()) / w));
+                    const double end = std::min<double>(clipRect.right(), width());
+                    for (double x = clipRect.left() + skip * w; x < end; x += w)
+                        painter.drawPixmap(QRectF(x, clipRect.top() + 16, w, h), *poster, poster->rect());
+                    painter.restore();
+                }
                 painter.fillRect(QRectF(clipRect.left(), clipRect.top(), clipRect.width(),
                                         std::min(16.0, clipRect.height())), color.lighter(112));
                 const bool selected = marquee_ && marquee_->dragging ? marquee_->hits.contains(clip.id) : selectedClipIds_.contains(clip.id);
@@ -1017,9 +1058,9 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
                     painter.setPen(QColor(255, 255, 255, 235));
                     const QRectF labelRect = clipRect.adjusted(6, 1, -5, -1);
                     painter.drawText(labelRect, Qt::AlignTop | Qt::AlignLeft,
-                                     painter.fontMetrics().elidedText(clipName(clip), Qt::ElideRight,
+                                     painter.fontMetrics().elidedText(filmstrip ? clipName(clip) + "   " + formatTimecode(clip.durationFrames) : clipName(clip), Qt::ElideMiddle,
                                                                        static_cast<int>(labelRect.width())));
-                    if (clipRect.width() >= 92) {
+                    if (clipRect.width() >= 92 && !filmstrip) {
                         QFont detailFont = labelFont;
                         detailFont.setBold(false);
                         detailFont.setPixelSize(9);
@@ -1177,7 +1218,7 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
     const double playheadX = xForFrame(currentFrame_);
     if (playheadX >= kHeaderWidth && playheadX <= width()) {
         painter.save();
-        painter.setPen(QPen(kPlayhead, 1.5));
+        painter.setPen(QPen(kPlayhead, 1.0));
         painter.drawLine(QPointF(playheadX, 0), QPointF(playheadX, height()));
         QPainterPath handle;
         handle.moveTo(playheadX - 5, 0);
@@ -1186,7 +1227,9 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
         handle.lineTo(playheadX, 12);
         handle.lineTo(playheadX - 5, 7);
         handle.closeSubpath();
-        painter.fillPath(handle, kPlayhead);
+        painter.fillPath(handle, kSurface);
+        painter.setPen(QPen(kPlayhead, 2));
+        painter.drawPath(handle);
         painter.restore();
     }
 }

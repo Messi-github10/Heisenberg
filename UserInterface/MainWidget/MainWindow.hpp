@@ -76,12 +76,16 @@ private:
     void finishInspectorEditing();
     bool confirmDiscardChanges();
     void updateProjectTitle();
+    void updatePlayerCanvas();
     void updateSourceRange();
 
+    class PlayerCanvas;
+    PlayerCanvas* canvas_ = nullptr;
     VideoWidget* videoWidget_ = nullptr;
     TimelineWidget* timelineWidget_ = nullptr;
     QAction* playPauseAction_ = nullptr;
     QAction* hardwareDecodeAction_ = nullptr;
+    QLabel* playerTitle_ = nullptr;
     QLabel* currentTimeLabel_ = nullptr;
     QLabel* durationLabel_ = nullptr;
     QWidget* sourceControls_ = nullptr;

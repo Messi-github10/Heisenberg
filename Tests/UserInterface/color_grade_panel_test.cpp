@@ -181,12 +181,15 @@ TEST_F(ColorGradePanelTest, TimelineSelectionUsesPersistentInspectorAndNeverOpen
             QCoreApplication::processEvents();
             EXPECT_TRUE(window.grab().save(screenshot + QString(".tab-%1.png").arg(i)));
         }
+        const auto originalSize = window.size();
         window.resize(900, 600);
         controls->setCurrentTab(0);
         QCoreApplication::processEvents();
         EXPECT_GT(panel->width(), 0);
         EXPECT_GT(panel->height(), 0);
         EXPECT_TRUE(window.grab().save(screenshot + ".small.png"));
+        window.resize(originalSize);
+        QCoreApplication::processEvents();
     }
 
     selectClip(*window.timelineWidget(), QPointF(900, 68));

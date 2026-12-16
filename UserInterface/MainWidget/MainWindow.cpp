@@ -10,6 +10,9 @@
 #include "MainWidget/ColorGradePanel.hpp"
 #include "MainWidget/ClipPropertiesPanel.hpp"
 #include <QTabWidget>
+#include <QTabBar>
+#include <QSignalBlocker>
+#include "EditorIcons.hpp"
 #include "MainWidget/RoundedPanel.hpp"
 #include "Backend/EditorSession.hpp"
 #include "Backend/MediaInfoProbe.hpp"
@@ -35,6 +38,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QSlider>
 #include <QSplitter>
 #include <QStatusBar>
@@ -47,10 +51,70 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+class EditorMenuBar final : public QMenuBar {
+public:
+    explicit EditorMenuBar(QWidget* parent) : QMenuBar(parent), project_(new QLabel(this)) {
+        project_->setAlignment(Qt::AlignCenter);
+        project_->setStyleSheet("color: #eee; font-size: 12px; font-weight: 600;");
+    }
+
+    void setProjectTitle(const QString& title) {
+        project_->setToolTip(title);
+        layoutTitle();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QMenuBar::resizeEvent(event);
+        layoutTitle();
+    }
+
+private:
+    void layoutTitle() {
+        const auto items = actions();
+        const int edge = items.isEmpty() ? 0 : actionGeometry(items.last()).right() + 12;
+        const int available = width() - 2 * edge;
+        project_->setVisible(available >= 90);
+        if (available < 90) return;
+        project_->setGeometry(edge, 0, available, height());
+        project_->setText(project_->fontMetrics().elidedText(project_->toolTip(), Qt::ElideMiddle, available));
+    }
+    QLabel* project_;
+};
+}
+
+// Center the native Vulkan surface without stretching the video to fill the panel.
+class MainWindow::PlayerCanvas final : public QWidget {
+public:
+    explicit PlayerCanvas(QWidget* parent) : QWidget(parent), video(new VideoWidget(this)) {
+        setMinimumHeight(70);
+    }
+
+    void setFrameSize(QSize size) {
+        frameSize_ = size;
+        fit();
+    }
+
+    VideoWidget* const video;
+
+protected:
+    void resizeEvent(QResizeEvent*) override { fit(); }
+
+private:
+    void fit() {
+        if (size().isEmpty()) return;
+        const QSize target = frameSize_.isEmpty() ? size() : frameSize_.scaled(size(), Qt::KeepAspectRatio);
+        video->setGeometry((width() - target.width()) / 2, (height() - target.height()) / 2,
+                           std::max(1, target.width()), std::max(1, target.height()));
+    }
+    QSize frameSize_;
+};
+
 MainWindow::MainWindow(heisenberg::ui::EditorSession* session, QWidget* parent)
     : QMainWindow(parent), session_(session) {
     setWindowTitle("Heisenberg");
-    resize(1200, 760);
+    resize(1440, 880);
     setMinimumSize(760, 500);
     setupUi();
     setupConnections();
@@ -64,31 +128,53 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 }
 
 void MainWindow::setupUi() {
+    using editor_icons::glyph;
     setStyleSheet(R"(
-        QMainWindow, QMenuBar, QMenu, QToolBar, QStatusBar {
-            background: #18191c;
-            color: rgba(255, 255, 255, 0.90);
-        }
-        QMenuBar::item:selected, QMenu::item:selected { background: #303137; }
-        QToolBar { border: 0; border-bottom: 1px solid #08090a; spacing: 3px; padding: 3px 6px; }
-        QToolButton { border: 0; padding: 5px; min-width: 24px; min-height: 24px; }
-        QToolButton:hover { background: #303137; }
-        QToolButton:pressed, QToolButton:checked { background: #26272c; }
-        QSplitter::handle { background: #121316; }
-        QStatusBar { border-top: 1px solid rgba(255, 255, 255, 0.08); }
-        QWidget#workspace, QWidget#editorSplit { background: #121316; }
-        QWidget#mediaPool, QWidget#mediaInfo, QWidget#previewPanel { background: transparent; color: #ececef; }
-        QWidget#mediaPool QLabel, QWidget#previewPanel QLabel, QWidget#mediaInfo QLabel { color: #d8d9df; }
+        QMainWindow, QMenuBar, QStatusBar, QWidget#workspace, QWidget#editorSplit,
+        QSplitter::handle { background: #151515; color: #ededed; }
+        QMenuBar { padding: 3px 6px; spacing: 2px; }
+        QMenuBar::item { padding: 5px 9px; border-radius: 4px; }
+        QMenuBar::item:selected, QMenu::item:selected { background: #3b3b3b; }
+        QMenu { background: #292929; color: #eee; padding: 4px; border: 1px solid #444; }
+        QMenu::item { padding: 6px 26px; }
+        QMenu::item:disabled { color: #777; }
+        QMenu::separator { height: 1px; background: #414141; margin: 3px; }
+        QLabel#brand { font-size: 14px; font-weight: 700; padding: 0 16px 0 8px; color: white; }
+        QToolButton { color: #eee; background: transparent; border: 0; border-radius: 4px; padding: 4px; }
+        QToolButton:hover { background: #414141; }
+        QToolButton:checked { color: #00d3da; background: #183839; }
+        QToolButton:disabled, QPushButton:disabled { color: #767676; }
+        QToolButton#exportButton { background: #00bfc7; padding: 4px 14px; margin-right: 6px;
+                                    color: white; font-weight: 600; }
+        QToolButton#exportButton:hover { background: #00a9b0; }
+        QToolBar { background: #252525; border: 0; border-bottom: 1px solid #191919; spacing: 5px; padding: 0 8px; }
+        QToolBar::separator { width: 1px; background: #424242; margin: 5px; }
+        QToolBar QComboBox { color: #eee; background: #343434; border: 0; border-radius: 3px; padding: 4px 8px; }
+        QToolBar QComboBox QAbstractItemView { color: white; background: #303030; selection-background-color: #006467; }
+        QWidget#mediaPool, QWidget#mediaInfo, QWidget#previewPanel { background: transparent; color: #ececec; }
+        QWidget#mediaPool QLabel, QWidget#previewPanel QLabel, QWidget#mediaInfo QLabel { color: #ddd; }
+        QWidget#previewPanel QLabel#playerTitle, QWidget#mediaHeader {
+            background: #303030; border-bottom: 1px solid #191919; font-weight: 600; padding-left: 12px; }
         QListWidget { background: transparent; border: 0; outline: 0; }
-        QLineEdit { background: #18191c; border: 1px solid #37383e; border-radius: 4px;
-                    padding: 6px; color: #ececef; }
-        QPushButton { background: #303137; border: 1px solid #41434a; border-radius: 4px;
-                      padding: 5px 8px; color: #ececef; }
-        QPushButton:hover { background: #3b3d44; }
-        QScrollBar:vertical { background: transparent; width: 10px; }
-        QScrollBar::handle:vertical { background: #494b53; min-height: 24px; border-radius: 4px; }
+        QLineEdit { background: #1c1c1c; border: 1px solid #393939; border-radius: 4px;
+                    padding: 5px; color: #eee; selection-background-color: #007a82; }
+        QLineEdit:focus { border-color: #00bbc2; }
+        QPushButton { background: #393939; border: none; border-radius: 4px; padding: 5px 9px; color: #eee; }
+        QPushButton:hover { background: #474747; }
+        QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
+        QScrollBar::handle:vertical { background: #505050; min-height: 24px; border-radius: 4px; }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+        QSlider#timelineZoom::groove:horizontal, QSlider#sourceSeek::groove:horizontal {
+            background: #505050; height: 3px; }
+        QSlider#timelineZoom::handle:horizontal, QSlider#sourceSeek::handle:horizontal {
+            background: #fff; width: 8px; margin: -4px 0; border-radius: 3px; }
+        QSlider#timelineZoom::sub-page:horizontal, QSlider#sourceSeek::sub-page:horizontal { background: #00c5cb; }
     )");
 
+    setMenuBar(new EditorMenuBar(this));
+    auto* brand = new QLabel("Heisenberg", this);
+    brand->setObjectName("brand");
+    menuBar()->setCornerWidget(brand, Qt::TopLeftCorner);
     auto* fileMenu = menuBar()->addMenu(tr("File"));
     auto* openProjectAction = fileMenu->addAction(
         style()->standardIcon(QStyle::SP_DirOpenIcon), tr("Open Berg Project..."));
@@ -118,6 +204,13 @@ void MainWindow::setupUi() {
 
     auto* exportAction = fileMenu->addAction(tr("Export Timeline..."));
     exportAction->setObjectName("exportTimeline");
+    auto* exportButton = new QToolButton(this);
+    exportButton->setObjectName("exportButton");
+    exportButton->setDefaultAction(exportAction);
+    exportButton->setText(tr("Export"));
+    exportButton->setIcon(glyph(0xe898));
+    exportButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    menuBar()->setCornerWidget(exportButton, Qt::TopRightCorner);
     auto* colorAction = editMenu->addAction(tr("Color Settings..."));
     colorAction->setObjectName("colorSettings");
     connect(colorAction, &QAction::triggered, this, &MainWindow::showColorSettings);
@@ -163,14 +256,38 @@ void MainWindow::setupUi() {
     overwriteMode->setChecked(true);
     insertMode->setToolTip(tr("New media shifts subsequent clips on its track. Existing clip dragging is unchanged."));
 
-    auto* toolbar = addToolBar(tr("Editor"));
-    toolbar->setMovable(false);
-    toolbar->setFloatable(false);
+    auto* timelinePanel = new QWidget;
+    timelinePanel->setMinimumHeight(182);
+    auto* timelineLayout = new QVBoxLayout(timelinePanel);
+    timelineLayout->setContentsMargins(0, 0, 0, 0);
+    timelineLayout->setSpacing(0);
+    auto* toolbar = new QToolBar(timelinePanel);
+    toolbar->setObjectName("timelineTools");
     toolbar->setIconSize(QSize(18, 18));
-    toolbar->addAction(openProjectAction);
-    toolbar->addAction(openVideoAction);
-    toolbar->addAction(saveAction);
-    toolbar->addAction(splitAction);
+    toolbar->setFixedHeight(36);
+    toolbar->setStyleSheet("QToolButton { padding: 1px 4px; }");
+    timelineLayout->addWidget(toolbar);
+    auto* addTrack = new QToolButton(toolbar);
+    addTrack->setIcon(glyph(0xe710));
+    addTrack->setToolTip(tr("Add track"));
+    addTrack->setPopupMode(QToolButton::InstantPopup);
+    auto* tracks = new QMenu(addTrack);
+    tracks->addActions({addVideoTrack, addAudioTrack});
+    addTrack->setMenu(tracks);
+    toolbar->addWidget(addTrack);
+    auto tool = [toolbar](QAction* action, char16_t icon) {
+        action->setIcon(editor_icons::glyph(icon));
+        toolbar->addAction(action);
+    };
+    toolbar->addSeparator();
+    tool(undoAction, 0xe7a7);
+    tool(redoAction, 0xe7a6);
+    toolbar->addSeparator();
+    tool(splitAction, 0xe8c6);
+    auto* deleteAction = editMenu->addAction(tr("Delete selected clips"));
+    tool(deleteAction, 0xe74d);
+    tool(rippleAction, 0xe751);
+    toolbar->addSeparator();
     auto* placementMode = new QComboBox(toolbar);
     placementMode->setObjectName("mediaPlacementMode");
     placementMode->addItems({tr("Overwrite"), tr("Insert")});
@@ -185,13 +302,17 @@ void MainWindow::setupUi() {
     auto* toolSpacer = new QWidget(toolbar);
     toolSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     toolbar->addWidget(toolSpacer);
-    auto* toolbarZoomOut = toolbar->addAction("-");
-    toolbarZoomOut->setToolTip(tr("Zoom Out"));
-    auto* toolbarFit = toolbar->addAction(tr("Fit"));
-    toolbarFit->setToolTip(tr("Fit Timeline"));
-    auto* toolbarZoomIn = toolbar->addAction("+");
-    toolbarZoomIn->setToolTip(tr("Zoom In"));
-    toolbar->addAction(snapAction);
+    tool(snapAction, 0xe71b);
+    toolbar->addSeparator();
+    tool(fitAction, 0xe9a6);
+    tool(zoomOutAction, 0xe71f);
+    auto* zoom = new QSlider(Qt::Horizontal, toolbar);
+    zoom->setObjectName("timelineZoom");
+    zoom->setToolTip(tr("Timeline zoom"));
+    zoom->setRange(0, 100);
+    zoom->setFixedWidth(100);
+    toolbar->addWidget(zoom);
+    tool(zoomInAction, 0xe8a3);
 
     auto* splitter = new QSplitter(Qt::Vertical, this);
     splitter->setObjectName("editorSplit");
@@ -208,16 +329,22 @@ void MainWindow::setupUi() {
     auto* previewLayout = new QVBoxLayout(previewPanel);
     previewLayout->setContentsMargins(0, 0, 0, 0);
     previewLayout->setSpacing(0);
-    videoWidget_ = new VideoWidget(previewPanel);
+    playerTitle_ = new QLabel(tr("Player"), previewPanel);
+    playerTitle_->setObjectName("playerTitle");
+    playerTitle_->setFixedHeight(42);
+    playerTitle_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    previewLayout->addWidget(playerTitle_);
+    canvas_ = new PlayerCanvas(previewPanel);
+    videoWidget_ = canvas_->video;
     videoWidget_->setFocusPolicy(Qt::StrongFocus);
-    videoWidget_->setMinimumSize(320, 180);
-    previewLayout->addWidget(videoWidget_, 1);
+    previewLayout->addWidget(canvas_, 1);
 
     sourceControls_ = new QWidget(previewPanel);
     auto* sourceLayout = new QVBoxLayout(sourceControls_);
-    sourceLayout->setContentsMargins(12, 8, 12, 8);
+    sourceLayout->setContentsMargins(9, 7, 9, 7);
     sourceLayout->setSpacing(4);
     sourceSlider_ = new QSlider(Qt::Horizontal, sourceControls_);
+    sourceSlider_->setObjectName("sourceSeek");
     sourceSlider_->setRange(0, 1000);
     sourceSlider_->setEnabled(false);
     sourceSlider_->hide();
@@ -258,23 +385,43 @@ void MainWindow::setupUi() {
         connect(shortcut, &QShortcut::activated, binding.second, &QAction::trigger);
     }
 
-    auto* transport = new QHBoxLayout;
+    auto* transport = new QGridLayout;
+    transport->setColumnStretch(0, 1);
+    transport->setColumnStretch(2, 1);
     transport->setContentsMargins(0, 0, 0, 0);
-    currentTimeLabel_ = new QLabel("00:00", sourceControls_);
-    durationLabel_ = new QLabel("00:00", sourceControls_);
-    const QString timeStyle = "font-family: Consolas, monospace; color: rgba(255,255,255,0.82);";
-    currentTimeLabel_->setStyleSheet(timeStyle);
-    durationLabel_->setStyleSheet(timeStyle);
-    durationLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    currentTimeLabel_ = new QLabel("00:00:00:00", sourceControls_);
+    durationLabel_ = new QLabel("00:00:00:00", sourceControls_);
+    currentTimeLabel_->setStyleSheet("font: 11px Consolas; color: #00d3da;");
+    durationLabel_->setStyleSheet("font: 11px Consolas; color: #ddd;");
     auto* playButton = new QToolButton(sourceControls_);
+    playPauseAction_->setIcon(glyph(0xe768));
     playButton->setDefaultAction(playPauseAction_);
-    playButton->setAutoRaise(true);
-    playButton->setIconSize(QSize(18, 18));
-    transport->addWidget(currentTimeLabel_);
-    transport->addStretch(1);
-    transport->addWidget(playButton);
-    transport->addStretch(1);
-    transport->addWidget(durationLabel_);
+    playButton->setIconSize(QSize(20, 20));
+    auto* timecodes = new QHBoxLayout;
+    timecodes->setSpacing(8);
+    timecodes->addWidget(currentTimeLabel_);
+    timecodes->addWidget(durationLabel_);
+    timecodes->addStretch();
+    transport->addLayout(timecodes, 0, 0);
+    transport->addWidget(playButton, 0, 1);
+    auto* back = new QToolButton(sourceControls_);
+    back->setDefaultAction(timelinePreviewAction);
+    back->setIcon(glyph(0xe72b));
+    back->setFixedWidth(26);
+    // Balance the two timecodes with an equal right-hand control area when space allows.
+    auto* rightControls = new QWidget(sourceControls_);
+    auto* rightLayout = new QHBoxLayout(rightControls);
+    rightLayout->setContentsMargins(0, 0, 0, 0);
+    rightLayout->addStretch();
+    rightLayout->addWidget(back);
+    rightControls->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    auto* expand = new QToolButton(sourceControls_);
+    expand->setObjectName("expandPreview");
+    expand->setIcon(glyph(0xe740));
+    expand->setToolTip(tr("Expand or restore player"));
+    expand->setCheckable(true);
+    rightLayout->addWidget(expand);
+    transport->addWidget(rightControls, 0, 2);
     sourceLayout->addLayout(transport);
     previewLayout->addWidget(sourceControls_);
     connect(sourceSlider_, &QSlider::sliderPressed, this, [this]() {
@@ -293,29 +440,57 @@ void MainWindow::setupUi() {
     inspector_->addTab(clipProperties_, tr("Clip Properties"));
     inspector_->addTab(colorGrade_, tr("Color Grade"));
     inspector_->addTab(mediaInfo_, tr("Media Info"));
+    inspector_->setMinimumWidth(340);
+    inspector_->tabBar()->setDrawBase(false);
+    inspector_->tabBar()->setExpanding(false);
     inspector_->setStyleSheet(R"(
-        QTabWidget#previewInspector::pane { border: 0; }
-        QTabBar::tab { background: #25262b; color: #b8bac4; padding: 8px 12px; }
-        QTabBar::tab:selected { background: #303137; color: #ffffff; }
+        QTabWidget#previewInspector::pane { border: 0; background: #252525; }
+        QTabWidget#previewInspector > QTabBar { background: #303030; }
+        QTabWidget#previewInspector > QTabBar::tab { color: #ddd; background: #303030;
+            padding: 0 12px; height: 40px; border-bottom: 2px solid transparent; }
+        QTabWidget#previewInspector > QTabBar::tab:selected { color: #00d3da; border-color: #00c4ca; }
+        QTabWidget#previewInspector > QTabBar::tab:hover { background: #383838; }
     )");
-    workspace->addWidget(new RoundedPanel(mediaPool_, workspace));
-    workspace->addWidget(new RoundedPanel(previewPanel, workspace));
-    workspace->addWidget(new RoundedPanel(inspector_, workspace));
-    workspace->setSizes({260, 560, 400});
-    workspace->setStretchFactor(0, 0);
-    workspace->setStretchFactor(1, 1);
-    workspace->setStretchFactor(2, 0);
-    timelineWidget_ = new TimelineWidget(splitter);
+    auto* library = new RoundedPanel(mediaPool_, workspace);
+    auto* monitor = new RoundedPanel(previewPanel, workspace);
+    auto* properties = new RoundedPanel(inspector_, workspace);
+    monitor->setMinimumSize(266, 202);
+    workspace->addWidget(library);
+    workspace->addWidget(monitor);
+    workspace->addWidget(properties);
+    workspace->setSizes({320, 310, 380});
+    for (int i = 0; i < 3; ++i) workspace->setStretchFactor(i, 1);
+    timelineWidget_ = new TimelineWidget(timelinePanel);
+    timelineLayout->addWidget(timelineWidget_, 1);
     timelineWidget_->setSession(session_);
+    connect(mediaPool_, &MediaPoolWidget::thumbnailReady, timelineWidget_, &TimelineWidget::setThumbnail);
     timelineWidget_->setColorGradePanelEnabled(true);
     timelineWidget_->setClipPropertiesPanelEnabled(true);
     splitter->addWidget(workspace);
-    splitter->addWidget(new RoundedPanel(timelineWidget_, splitter));
+    auto* tracksPanel = new RoundedPanel(timelinePanel, splitter);
+    splitter->addWidget(tracksPanel);
     splitter->setStretchFactor(0, 1);
-    splitter->setStretchFactor(1, 0);
-    splitter->setSizes({520, 200});
+    splitter->setStretchFactor(1, 1);
+    splitter->setSizes({545, 455});
     setCentralWidget(splitter);
     statusBar()->setSizeGripEnabled(false);
+    statusBar()->hide();
+    connect(statusBar(), &QStatusBar::messageChanged, this, [this](const QString& message) {
+        statusBar()->setVisible(!message.isEmpty());
+    });
+    connect(expand, &QToolButton::toggled, this, [library, properties, tracksPanel, expand](bool expanded) {
+        library->setVisible(!expanded);
+        properties->setVisible(!expanded);
+        tracksPanel->setVisible(!expanded);
+        expand->setIcon(editor_icons::glyph(expanded ? 0xe73f : 0xe740));
+    });
+    connect(deleteAction, &QAction::triggered, timelineWidget_, &TimelineWidget::removeSelectedClip);
+    zoom->setValue(timelineWidget_->zoomPercent());
+    connect(zoom, &QSlider::valueChanged, timelineWidget_, &TimelineWidget::setZoomPercent);
+    connect(timelineWidget_, &TimelineWidget::zoomChanged, zoom, [zoom](int percent) {
+        QSignalBlocker guard(zoom);
+        zoom->setValue(percent);
+    });
 
     connect(openProjectAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getExistingDirectory(
@@ -343,9 +518,6 @@ void MainWindow::setupUi() {
     connect(zoomOutAction, &QAction::triggered, timelineWidget_, &TimelineWidget::zoomOut);
     connect(zoomInAction, &QAction::triggered, timelineWidget_, &TimelineWidget::zoomIn);
     connect(fitAction, &QAction::triggered, timelineWidget_, &TimelineWidget::fitToContent);
-    connect(toolbarZoomOut, &QAction::triggered, timelineWidget_, &TimelineWidget::zoomOut);
-    connect(toolbarZoomIn, &QAction::triggered, timelineWidget_, &TimelineWidget::zoomIn);
-    connect(toolbarFit, &QAction::triggered, timelineWidget_, &TimelineWidget::fitToContent);
     connect(importAction, &QAction::triggered, mediaPool_, &MediaPoolWidget::chooseFiles);
     connect(saveAction, &QAction::triggered, this, [this]() { saveProjectPackage(); });
     connect(saveAsAction, &QAction::triggered, this, [this]() { saveProjectPackage(true); });
@@ -362,7 +534,8 @@ void MainWindow::setupUi() {
     connect(snapAction, &QAction::toggled, timelineWidget_, &TimelineWidget::setSnappingEnabled);
     connect(splitAction, &QAction::triggered, timelineWidget_, &TimelineWidget::splitSelectedClip);
     connect(rippleAction, &QAction::triggered, timelineWidget_, &TimelineWidget::rippleDeleteSelectedClip);
-    const auto updateSelectionActions = [this, splitAction, rippleAction] {
+    const auto updateSelectionActions = [this, splitAction, rippleAction, deleteAction] {
+        deleteAction->setEnabled(!timelineWidget_->selectedClipIds().empty());
         const bool single = timelineWidget_->selectedClipIds().size() == 1;
         splitAction->setEnabled(single);
         rippleAction->setEnabled(single);
@@ -370,7 +543,8 @@ void MainWindow::setupUi() {
     connect(timelineWidget_, &TimelineWidget::selectedClipsChanged, this, updateSelectionActions);
     updateSelectionActions();
     connect(insertMode, &QAction::toggled, timelineWidget_, &TimelineWidget::setInsertMode);
-    connect(timelinePreviewAction, &QAction::triggered, this, [this]() {
+    connect(timelinePreviewAction, &QAction::triggered, this, [this, expand]() {
+        if (expand->isChecked()) { expand->setChecked(false); return; }
         if (!timelineWidget_->cancelInteraction()) emit timelinePreviewRequested();
     });
 }
@@ -438,6 +612,7 @@ void MainWindow::setupConnections() {
     connect(colorGrade_, &ColorGradePanel::editFailed, this, &MainWindow::showError);
     connect(inspector_, &QTabWidget::currentChanged, this, [this] { finishInspectorEditing(); });
     connect(timelineWidget_, &TimelineWidget::editFailed, this, &MainWindow::showError);
+    connect(session_, &heisenberg::ui::EditorSession::timelineChanged, this, &MainWindow::updatePlayerCanvas);
     connect(session_, &heisenberg::ui::EditorSession::dirtyChanged, this, &MainWindow::updateProjectTitle);
     connect(session_, &heisenberg::ui::EditorSession::projectChanged, this, &MainWindow::updateProjectTitle);
 }
@@ -483,11 +658,15 @@ void MainWindow::setCurrentTime(double seconds) {
         timelineWidget_->setCurrentFrame(frame);
     }
 
-    const auto format = [](double value) {
-        const int total = std::max(0, static_cast<int>(value));
-        return QString("%1:%2")
-            .arg(total / 60, 2, 10, QChar('0'))
-            .arg(total % 60, 2, 10, QChar('0'));
+    const int fps = sourcePreview_ && duration_ > 0 && frameCount_ > 0
+        ? std::max(1, qRound(frameCount_ / duration_)) : timelineWidget_->framesPerSecond();
+    const auto format = [fps](double value) {
+        const auto frames = qRound64(std::max(0.0, value) * fps);
+        return QString("%1:%2:%3:%4")
+            .arg(frames / fps / 3600, 2, 10, QChar('0'))
+            .arg(frames / fps / 60 % 60, 2, 10, QChar('0'))
+            .arg(frames / fps % 60, 2, 10, QChar('0'))
+            .arg(frames % fps, 2, 10, QChar('0'));
     };
     currentTimeLabel_->setText(format(seconds));
     durationLabel_->setText(format(duration_));
@@ -501,8 +680,7 @@ void MainWindow::setCurrentTime(double seconds) {
 
 void MainWindow::setPlayingState(bool playing) {
     isPlaying_ = playing;
-    playPauseAction_->setIcon(style()->standardIcon(
-        playing ? QStyle::SP_MediaPause : QStyle::SP_MediaPlay));
+    playPauseAction_->setIcon(editor_icons::glyph(playing ? 0xe769 : 0xe768));
     playPauseAction_->setToolTip(playing ? tr("Pause") : tr("Play"));
     timelineWidget_->setPlaying(playing);
 }
@@ -520,7 +698,9 @@ void MainWindow::updateProjectTitle() {
     const QString name = root.empty() ? tr("Untitled")
         : QFileInfo(QString::fromUtf8(root.c_str())).completeBaseName();
     setWindowTitle(name + "[*] - Heisenberg");
+    static_cast<EditorMenuBar*>(menuBar())->setProjectTitle(name + (session_->isDirty() ? " *" : ""));
     setWindowModified(session_->isDirty());
+    if (!sourcePreview_) updatePlayerCanvas();
 }
 
 bool MainWindow::saveProjectPackage(bool saveAs) {
@@ -559,9 +739,24 @@ bool MainWindow::confirmDiscardChanges() {
     return true;
 }
 
+void MainWindow::updatePlayerCanvas() {
+    QSize frameSize;
+    if (!sourcePreview_) {
+        playerTitle_->setText(tr("Player  ·  %1").arg(timelineWidget_->timelineName()));
+        const auto* timeline = session_->editor().activeTimeline();
+        frameSize = timeline ? QSize(timeline->width, timeline->height) : QSize(16, 9);
+    } else if (const auto* entry = session_->editor().manifest().find(sourceMediaRef_.toStdString())) {
+        if (entry->sourceWidth && entry->sourceHeight)
+            frameSize = QSize(*entry->sourceWidth, *entry->sourceHeight);
+    }
+    canvas_->setFrameSize(frameSize);
+}
+
 void MainWindow::setSourcePreview(bool source, const QString& name) {
-    Q_UNUSED(name);
+    playerTitle_->setText(tr("Player  ·  %1").arg(source ? name : timelineWidget_->timelineName()));
+    playerTitle_->setToolTip(playerTitle_->text());
     sourcePreview_ = source;
+    updatePlayerCanvas();
     sourceRangeControls_->setVisible(source);
     if (!source) {
         sourceMediaRef_.clear();
@@ -578,6 +773,7 @@ void MainWindow::setSourcePreview(bool source, const QString& name) {
 
 void MainWindow::setSourceMarking(const QString& mediaRef, bool available) {
     sourceMediaRef_ = mediaRef;
+    updatePlayerCanvas();
     sourceMarkingAvailable_ = available;
     updateSourceRange();
 }

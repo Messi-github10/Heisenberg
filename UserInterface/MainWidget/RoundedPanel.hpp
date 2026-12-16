@@ -16,6 +16,6 @@ private:
     void applyClip();
 
     QWidget* content_ = nullptr;
-    int radius_ = 10;
-    int margin_ = 6;
+    int radius_ = 7;
+    int margin_ = 3;
 };

@@ -4,6 +4,8 @@
 #include <Models/Timeline.hpp>
 
 #include <QWidget>
+#include <QPixmap>
+#include <QHash>
 #include <QStringList>
 
 #include <cstdint>
@@ -63,6 +65,9 @@ public:
     void setCurrentFrame(qint64 frame);
     void setPlaying(bool playing);
     void fitToContent();
+    void setThumbnail(const QString& id, const QPixmap& thumbnail);
+    int zoomPercent() const;
+    void setZoomPercent(int percent);
     void zoomIn();
     void zoomOut();
 
@@ -76,6 +81,7 @@ public slots:
     void addAudioTrack();
 
 signals:
+    void zoomChanged(int percent);
     void selectedClipChanged(const QString& clipId);
     void selectedClipsChanged(const QStringList& clipIds);
     void colorGradeRequested(const QString& clipId);
@@ -219,6 +225,7 @@ private:
     std::optional<DropDestination> dropDestination_;
     qint64 playbackFrameCount_ = 0;
     qint64 currentFrame_ = 0;
+    QHash<QString, QPixmap> thumbnails_;
     double pixelsPerFrame_ = 4.0;
     double scrollOffset_ = 0.0;
     bool playing_ = false;

@@ -8,6 +8,7 @@
 
 namespace heisenberg::ui { class EditorSession; }
 class QLineEdit;
+class QButtonGroup;
 class QLabel;
 class QProcess;
 class QTimer;
@@ -38,6 +39,7 @@ public:
     void chooseFiles();
     QString selectedMedia() const;
 signals:
+    void thumbnailReady(const QString& id, const QPixmap& thumbnail);
     void previewRequested(const QString& mediaRef);
     void placeRequested(const QString& mediaRef);
     void insertRequested(const QString& mediaRef);
@@ -51,6 +53,8 @@ private:
     heisenberg::ui::EditorSession* session_;
     MediaListWidget* list_;
     QLineEdit* search_;
+    QButtonGroup* category_;
+    QButtonGroup* usage_;
     QLabel* count_;
     QLabel* empty_;
     QProcess* thumbnailProcess_;

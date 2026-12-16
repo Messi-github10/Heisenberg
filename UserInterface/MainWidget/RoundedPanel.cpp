@@ -16,12 +16,12 @@ RoundedPanel::RoundedPanel(QWidget* content, QWidget* parent)
 void RoundedPanel::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.fillRect(rect(), QColor("#121316"));
+    painter.fillRect(rect(), QColor("#151515"));
 
     QPainterPath card;
     card.addRoundedRect(QRectF(rect()).adjusted(margin_, margin_, -margin_, -margin_),
                         radius_, radius_);
-    painter.fillPath(card, QColor("#1e1f23"));
+    painter.fillPath(card, QColor("#252525"));
 }
 
 void RoundedPanel::resizeEvent(QResizeEvent* event) {

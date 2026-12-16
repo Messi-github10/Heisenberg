@@ -28,16 +28,19 @@ ColorGradePanel::ColorGradePanel(heisenberg::ui::EditorSession* session, QWidget
     layout_->addWidget(title_);
     layout_->addWidget(hint_, 1, Qt::AlignTop);
     setStyleSheet(R"(
-        QWidget#colorGradePanel { background: #1e1f23; color: #ececef; }
-        QWidget#colorGradePanel QLabel, QCheckBox, QGroupBox { color: #d8d9df; }
+        QWidget#colorGradePanel { background: #252525; color: #ececef; }
+        QWidget#colorGradePanel QLabel, QCheckBox, QGroupBox { color: #dedede; }
         QTabWidget::pane { border: 0; }
-        QTabBar::tab { background: #25262b; color: #a9abb5; padding: 7px 9px; border-bottom: 2px solid transparent; }
-        QTabBar::tab:selected { background: #303137; color: #ffffff; border-bottom-color: #ebad58; }
+        QTabBar::tab { background: #202020; color: #a9abb5; padding: 7px 9px; border-bottom: 2px solid transparent; }
+        QTabBar::tab:selected { background: #3c3c3c; color: #ffffff; border-bottom-color: #00c7cf; }
         QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: 0; }
-        QDoubleSpinBox, QComboBox { background: #18191c; color: #ececef; border: 1px solid #41434a; border-radius: 3px; padding: 4px; }
-        QTableWidget { background: #202126; color: #ececef; gridline-color: #37383e; border: 1px solid #37383e; }
-        QHeaderView::section { background: #303137; color: #d8d9df; border: 0; padding: 4px; }
-        QGroupBox { border: 1px solid #37383e; border-radius: 5px; margin-top: 9px; padding-top: 9px; }
+        QDoubleSpinBox, QComboBox { background: #1a1a1a; color: #ececef; border: 1px solid #383838; border-radius: 3px; padding: 4px; }
+        QTableWidget { background: #202126; color: #ececef; gridline-color: #393939; border: 1px solid #393939; }
+        QHeaderView::section { background: #3c3c3c; color: #dedede; border: 0; padding: 4px; }
+        QGroupBox { border: none; border-top: 1px solid #393939; margin-top: 5px; padding-top: 18px; }
+        QGroupBox::title { subcontrol-origin: margin; left: 6px; top: 6px; color: white; }
+        QDoubleSpinBox:focus, QComboBox:focus { border-color: #00bec5; }
+        QToolButton { padding: 2px; min-width: 18px; min-height: 18px; }
     )");
     connect(session_, &heisenberg::ui::EditorSession::timelineChanged, this, [this] { refresh(); });
     connect(session_, &heisenberg::ui::EditorSession::projectChanged, this, [this] {
