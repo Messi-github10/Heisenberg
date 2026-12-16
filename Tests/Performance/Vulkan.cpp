@@ -1,15 +1,10 @@
-#include <Utiles/Performance/Gpu.hpp>
+#include <Utiles/Performance/GpuPerformance.hpp>
 #include <gtest/gtest.h>
 #include <thread>
 #include <vector>
 
 namespace {
 struct Device {
-    VkInstance instance{};
-    VkDevice device{};
-    VkCommandPool pool{};
-    VkBuffer buffer{};
-    VkDeviceMemory memory{};
     ~Device() {
         if (device) {
             vkDeviceWaitIdle(device);
@@ -20,6 +15,12 @@ struct Device {
         }
         if (instance) vkDestroyInstance(instance, nullptr);
     }
+
+    VkInstance instance{};
+    VkDevice device{};
+    VkCommandPool pool{};
+    VkBuffer buffer{};
+    VkDeviceMemory memory{};
 };
 }
 
@@ -99,7 +100,7 @@ void runVulkan() {
     ASSERT_LT(alloc.memoryTypeIndex, mem.memoryTypeCount);
     ASSERT_EQ(vkAllocateMemory(d.device, &alloc, nullptr, &d.memory), VK_SUCCESS);
     ASSERT_EQ(vkBindBufferMemory(d.device, d.buffer, d.memory, 0), VK_SUCCESS);
-    Performance::Gpu gpu(physical, d.device, queue, cmd, bits);
+    Performance::GpuPerformance gpu(physical, d.device, queue, cmd, bits);
     ASSERT_NE(gpu.get(), nullptr);
     for (unsigned round=0; round<5; ++round) {
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};

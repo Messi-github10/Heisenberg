@@ -28,9 +28,15 @@ int main(int argc, char** argv) try {
     require(bool(file), "readable trace");
     auto worker = std::make_unique<tracy::Worker>(*file);
     const auto& w = *worker;
+    auto sourceMatches = [&](const auto& event, std::string_view file) {
+        const auto& src = w.GetSourceLocation(event.SrcLoc());
+        return src.line > 0 && std::string_view(w.GetString(src.file)).ends_with(file)
+            && !std::string_view(w.GetString(src.function)).empty();
+    };
     auto plot = [&](const char* name) {
         for (auto p : w.GetPlots()) {
             if (p->type != tracy::PlotType::User || std::string_view(w.GetString(p->name)) != name) continue;
+            if (p->format != tracy::PlotValueFormatting::Memory) return false;
             for (auto& item : p->data)
                 if (!std::isfinite(item.val) || item.val < 0) return false;
             return p->data.size() >= 2 && (p->max > 0 || name == "GPU/LocalUsage"sv);
@@ -42,7 +48,8 @@ int main(int argc, char** argv) try {
         for (auto gpu : w.GetGpuData())
             for (auto& [id, thread] : gpu->threadData)
                 visit(thread.timeline, [&](const tracy::GpuEvent& e) {
-                    if (w.GetZoneName(e) == "FillBuffer"sv && e.GpuStart() >= 0 && e.GpuEnd() > e.GpuStart()) ++zones;
+                    if (w.GetZoneName(e) == "FillBuffer"sv && sourceMatches(e, "Vulkan.cpp")
+                        && e.GpuStart() >= 0 && e.GpuEnd() > e.GpuStart()) ++zones;
                 });
         require(zones >= 3, "GPU timestamps");
         require(plot("GPU/LocalUsage"), "local GPU usage");
@@ -55,7 +62,7 @@ int main(int argc, char** argv) try {
                 if (!e.IsEndValid() || e.End() <= e.Start()) return;
                 if (w.GetZoneName(e) == "Background"sv) background = true;
                 if (w.GetZoneName(e) != "Outer"sv || !e.HasChildren()) return;
-                outer = true;
+                outer = sourceMatches(e, "Test.cpp");
                 visit(w.GetZoneChildren(e.Child()), [&](const tracy::ZoneEvent& child) {
                     if (w.GetZoneName(child) == "Inner"sv && child.IsEndValid()) nested = true;
                 });

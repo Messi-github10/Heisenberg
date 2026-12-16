@@ -1,4 +1,7 @@
-#include <Utiles/Performance/Performance.hpp>
+#include <Utiles/Performance/IPerformance.hpp>
+#if defined(TRACY_ENABLE) || defined(TRACY_IMPORTS) || defined(VK_VERSION_1_0) || defined(_WINDOWS_)
+#error Public Performance interface leaked backend definitions or platform headers
+#endif
 #include <gtest/gtest.h>
 #include <thread>
 #include <vector>
@@ -8,6 +11,21 @@ namespace fs = std::filesystem;
 static Performance::Options options;
 static int count;
 static char** args;
+
+TEST(Performance, Interface) {
+    static_assert(std::is_abstract_v<Performance::IPerformance>);
+    EXPECT_FALSE(Performance::active());
+    EXPECT_FALSE(Performance::isConnected());
+    int calls = 0;
+    PERF_ALLOC(nullptr, ++calls);
+    PERF_THREAD((++calls, "Inactive"));
+    PERF_MESSAGE((++calls, "Inactive"));
+    PERF_PLOT("Inactive", ++calls);
+    EXPECT_EQ(calls, 0);
+#ifndef HB_PERFORMANCE_ENABLED
+    PERF_GPU_SCOPE(noGpuRequired, noCommandRequired, "Disabled");
+#endif
+}
 
 TEST(Performance, Inactive) {
     ASSERT_TRUE(Performance::initialize(count, args, options));
@@ -22,6 +40,7 @@ TEST(Performance, Inactive) {
 #ifdef HB_PERFORMANCE_ENABLED
 void runVulkan();
 TEST(Performance, CpuMemory) {
+    EXPECT_TRUE(Performance::isConnected());
     PERF_THREAD("Test.Main");
     PERF_MESSAGE("Starting workload");
     {
@@ -44,6 +63,7 @@ TEST(Performance, Gpu) { runVulkan(); }
 TEST(Performance, Failure) {
     EXPECT_FALSE(Performance::initialize(count, args, options));
     EXPECT_FALSE(Performance::active());
+    EXPECT_FALSE(Performance::isConnected());
     EXPECT_TRUE(Performance::shutdown());
 }
 #endif
@@ -54,21 +74,23 @@ int main(int argc, char** argv) {
     args = argv;
     std::string mode = "Inactive";
     bool record = false;
+    bool invalidDirectory = false;
     for (int i=1; i<argc; ++i) {
         std::string_view arg(argv[i]);
         if (arg == "--PerformanceAnalyze") record = true;
+        if (arg == "--interface") mode = "Interface";
+        if (arg == "--registry") mode = "Registry";
         if (arg.starts_with("--out=")) options.output = arg.substr(6);
         if (arg == "--cpu") mode = "CpuMemory";
         if (arg == "--gpu") mode = "Gpu";
         if (arg == "--missing") { options.capture = "missing-tool.exe"; mode = "Failure"; }
         if (arg == "--timeout") { options.timeoutMs = 0; mode = "Failure"; }
-        if (arg == "--bad-output") {
-            options.output /= "cannot-create.tracy";
-            mode = "Failure";
-        }
+        if (arg == "--bad-output") { invalidDirectory = true; mode = "Failure"; }
+        if (arg == "--existing-output") mode = "Failure";
     }
+    if (invalidDirectory) options.output /= "cannot-create.tracy";
     if (record && mode == "Inactive") mode = "CpuMemory:Performance.Gpu";
-    testing::GTEST_FLAG(filter) = "Performance." + mode;
+    if (testing::GTEST_FLAG(filter) == "*") testing::GTEST_FLAG(filter) = "Performance." + mode;
     if (record && mode != "Failure" && !Performance::initialize(argc, argv, options)) return 2;
     const int result = RUN_ALL_TESTS();
     if (!Performance::shutdown() || result) return 1;
