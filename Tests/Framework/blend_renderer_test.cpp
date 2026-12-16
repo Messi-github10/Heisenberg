@@ -1,10 +1,10 @@
 #include <Compositing/CompositionPlan.hpp>
 #include <Compositing/Grade/GradeCompiler.hpp>
 #include <Models/BlendMode.hpp>
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
-#include <MultiMedia/Video/Renderer/CompositionRenderer.hpp>
-#include <MultiMedia/Video/Renderer/VulkanBlendPass.hpp>
-#include <MultiMedia/Video/Renderer/FilterGraph/Vulkan/Resources/VulkanImageResource.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
+#include <RenderEngine/RenderEngine.hpp>
+#include <RenderEngine/Blend/VulkanBlendPass.hpp>
+#include <RenderEngine/FilterGraph/Vulkan/Resources/VulkanImageResource.hpp>
 #include <Platform/GpuContext.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
@@ -125,7 +125,7 @@ CompositionPlan plan(int w=16,int h=12) {
 class BlendRendererTest : public testing::Test {
 protected:
     std::unique_ptr<GpuContext> gpu;
-    std::unique_ptr<CompositionRenderer> renderer;
+    std::unique_ptr<RenderEngine> renderer;
     std::string error;
     bool initialized=false;
     uint64_t validationBaseline=0;
@@ -140,7 +140,7 @@ protected:
             r.enabledFeatures=vk.enabledDeviceFeatures(); r.enabledExtensions=vk.enabledDeviceExtensions();
             gpu=std::make_unique<GpuContext>(r);
         } catch (const std::exception& e) { GTEST_SKIP() << e.what(); }
-        renderer=std::make_unique<CompositionRenderer>();
+        renderer=std::make_unique<RenderEngine>();
         ASSERT_TRUE(renderer->initialize(gpu->plGpu(),gpu->plVulkan(),nullptr,nullptr,&error)) << error;
     }
     void TearDown() override {
@@ -324,7 +324,7 @@ TEST_F(BlendRendererTest, UnknownModeRejectsPreviewStrictHiddenAndZeroOpacityPla
         p.tracks[0].clips[0].visualSnapshot.blendMode=unknown;
         for (const bool hidden : {false,true}) {
             p.tracks[0].hidden=hidden;
-            CompositionRenderRequest request;
+            RenderRequest request;
             request.settings=p.settings; request.plan=&p; request.strict=strict;
             request.layers={{source,p.tracks[0].id,p.tracks[0].clips[0].id,0,0}};
             error.clear();

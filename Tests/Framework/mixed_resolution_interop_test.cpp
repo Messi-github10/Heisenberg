@@ -1,4 +1,4 @@
-#include <MultiMedia/Video/Renderer/CompositionRenderer.hpp>
+#include <RenderEngine/RenderEngine.hpp>
 #include <Platform/D3D11/D3D11Context.hpp>
 #include <Platform/GpuContext.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
@@ -158,8 +158,8 @@ Source hardwareSource(ID3D11Device* device, int width, int height, DXGI_FORMAT f
     return {VideoFrame::wrap(std::move(owned),0,Rational{24,1}),expected};
 }
 
-CompositionRenderRequest requestFor(const std::vector<Source>& sources, int width, int height) {
-    CompositionRenderRequest request;
+RenderRequest requestFor(const std::vector<Source>& sources, int width, int height) {
+    RenderRequest request;
     request.settings = TimelineSettings::fromTimelineSettings(width,height,24);
     // Explicit IDT makes the independent unpacked RGB values a linear blend
     // oracle; metadata fallback and output tone mapping cannot hide stale state.
@@ -183,7 +183,7 @@ Pixel compositePixel(const std::vector<Source>& sources) {
 class MixedResolutionInteropTest : public testing::Test {
 protected:
     std::unique_ptr<GpuContext> gpu;
-    std::unique_ptr<CompositionRenderer> renderer;
+    std::unique_ptr<RenderEngine> renderer;
     ID3D11Device* device = nullptr;
     uint64_t validationBaseline = 0;
     bool contextReady = false;
@@ -206,7 +206,7 @@ protected:
             resources.enabledExtensions = vk.enabledDeviceExtensions();
             gpu = std::make_unique<GpuContext>(resources);
         } catch (const std::exception& e) { GTEST_SKIP() << "No windowless interop GPU: " << e.what(); }
-        renderer = std::make_unique<CompositionRenderer>();
+        renderer = std::make_unique<RenderEngine>();
         ASSERT_TRUE(renderer->initialize(gpu->plGpu(),gpu->plVulkan(),device,
                                         D3D11Context::instance().context(),&error)) << error;
     }
@@ -214,7 +214,7 @@ protected:
         renderer.reset(); gpu.reset();
         if (contextReady) EXPECT_EQ(VulkanContext::instance().validationErrorCount(),validationBaseline);
     }
-    bool run(CompositionRenderRequest request, int frames) {
+    bool run(RenderRequest request, int frames) {
         for (int i = 0; i < frames; ++i) {
             request.targetFrame = position++;
             auto rendered = renderer->render(request,&error);
@@ -222,7 +222,7 @@ protected:
         }
         return true;
     }
-    bool timed(const char* phase, CompositionRenderRequest request, bool rotate = false) {
+    bool timed(const char* phase, RenderRequest request, bool rotate = false) {
         std::vector<double> samples;
         samples.reserve(kWarmFrames);
         bool success = true;

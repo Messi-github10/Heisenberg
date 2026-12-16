@@ -4,8 +4,8 @@
 #include <Compositing/Grade/GradeGpuPrograms.hpp>
 #include <Compositing/Grade/LutLibrary.hpp>
 #include <Export/ExportEngine.hpp>
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
-#include <MultiMedia/Video/Renderer/CompositionRenderer.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
+#include <RenderEngine/RenderEngine.hpp>
 #include <Platform/GpuContext.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <Project/VideoProject.hpp>
@@ -198,7 +198,7 @@ TEST_F(ColorGradeExportTest, H264FullGradeMatchesPreviewAndIndependentCpuReferen
         vk.graphicsQueueFamily(), vk.graphicsQueue(), vk.getInstanceProcAddr()};
     resources.enabledFeatures = vk.enabledDeviceFeatures(); resources.enabledExtensions = vk.enabledDeviceExtensions();
     GpuContext gpu(resources);
-    CompositionRenderer renderer;
+    RenderEngine renderer;
     ASSERT_TRUE(renderer.initialize(gpu.plGpu(), gpu.plVulkan(), nullptr, nullptr, &error)) << error;
     CompositionExecutor executor;
     ASSERT_TRUE(executor.open(plan, {false, CompositionErrorPolicy::Strict}));
@@ -207,7 +207,7 @@ TEST_F(ColorGradeExportTest, H264FullGradeMatchesPreviewAndIndependentCpuReferen
     auto ungraded = plan;
     for (auto& track : ungraded.tracks)
         for (auto& clip : track.clips) clip.visualSnapshot.effects = JsonValue::array();
-    CompositionRenderer baselineRenderer;
+    RenderEngine baselineRenderer;
     ASSERT_TRUE(baselineRenderer.initialize(gpu.plGpu(), gpu.plVulkan(), nullptr, nullptr, &error)) << error;
     for (int frame = 0; frame < 6; ++frame) {
         const auto decoded = executor.videoFrame(frame);
@@ -223,7 +223,7 @@ TEST_F(ColorGradeExportTest, H264FullGradeMatchesPreviewAndIndependentCpuReferen
         ASSERT_TRUE(baseline) << error;
         auto baselinePixels = baselineRenderer.download(baseline, DownloadFormat::RgbaFloat, &error);
         ASSERT_TRUE(baselinePixels) << error;
-        CompositionRenderRequest preview;
+        RenderRequest preview;
         preview.plan = &plan; preview.settings = plan.settings; preview.layers = decoded.value.layers;
         preview.targetFrame = frame; preview.blank = decoded.value.blank; preview.strict = false;
         auto working = renderer.render(preview, &error);

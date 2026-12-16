@@ -181,7 +181,7 @@ add_executable(HeisenbergFrameworkTests
     complete_grade_dag_test.cpp
     color_grade_export_test.cpp
     color_grade_performance_test.cpp
-    composition_renderer_interop_test.cpp
+    render_engine_interop_test.cpp
     color_settings_test.cpp
     video_presenter_test.cpp
 )

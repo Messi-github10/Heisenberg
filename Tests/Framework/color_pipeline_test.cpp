@@ -1,5 +1,5 @@
 #include <volk.h>
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
 #include <Platform/Vulkan/VulkanQueueSync.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>

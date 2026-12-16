@@ -1,8 +1,8 @@
 #include <Compositing/CompositionBuilder.hpp>
 #include <Compositing/CompositionExecutor.hpp>
 #include <Export/ExportEngine.hpp>
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
-#include <MultiMedia/Video/Renderer/CompositionRenderer.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
+#include <RenderEngine/RenderEngine.hpp>
 #include <Platform/GpuContext.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <Project/VideoProject.hpp>
@@ -138,7 +138,7 @@ double tone(const std::vector<float>& pcm, int begin, int end) {
     return 2 * std::hypot(real, imaginary) / (end - begin);
 }
 
-std::shared_ptr<AVFrame> workingFrame(CompositionRenderer& renderer, const CompositionPlan& plan,
+std::shared_ptr<AVFrame> workingFrame(RenderEngine& renderer, const CompositionPlan& plan,
                                     int frame, std::string& error) {
     CompositionExecutor executor;
     const auto opened = executor.open(plan, {false, CompositionErrorPolicy::Strict});
@@ -285,7 +285,7 @@ TEST(MultitrackExportTest, TwoVideoThreeAudioTracksPersistCompositeMixAndExportT
         vk.graphicsQueueFamily(), vk.graphicsQueue(), vk.getInstanceProcAddr()};
     resources.enabledFeatures = vk.enabledDeviceFeatures(); resources.enabledExtensions = vk.enabledDeviceExtensions();
     GpuContext gpu(resources);
-    CompositionRenderer renderer;
+    RenderEngine renderer;
     ASSERT_TRUE(renderer.initialize(gpu.plGpu(), gpu.plVulkan(), nullptr, nullptr, &error)) << error;
     auto composite = workingFrame(renderer, plan, 2, error); ASSERT_TRUE(composite) << error;
     auto grayOnly = plan; grayOnly.tracks[1].hidden = true; grayOnly.tracks[0].clips[0].visualSnapshot.opacity = 1;

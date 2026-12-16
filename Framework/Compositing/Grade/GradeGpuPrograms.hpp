@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ColorGrade.hpp"
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
 
 namespace heisenberg::grade {
 

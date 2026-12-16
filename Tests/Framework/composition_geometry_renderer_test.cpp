@@ -1,8 +1,8 @@
 #include <Compositing/CompositionPlan.hpp>
 #include <Compositing/Grade/GradeCompiler.hpp>
 #include <Models/ClipAppearance.hpp>
-#include <MultiMedia/Video/Renderer/CompositionRenderer.hpp>
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
+#include <RenderEngine/RenderEngine.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
 #include <Platform/GpuContext.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
@@ -194,7 +194,7 @@ CompositionPlan animationPlan(const Clip& clip) {
 class CompositionGeometryRendererTest : public testing::Test {
 protected:
     std::unique_ptr<GpuContext> gpu;
-    std::unique_ptr<CompositionRenderer> renderer;
+    std::unique_ptr<RenderEngine> renderer;
     std::string error;
     uint64_t validationBaseline = 0;
     bool contextReady = false;
@@ -211,7 +211,7 @@ protected:
             resources.enabledExtensions = context.enabledDeviceExtensions();
             gpu = std::make_unique<GpuContext>(resources);
         } catch (const std::exception& e) { GTEST_SKIP() << "No Vulkan GPU: " << e.what(); }
-        renderer = std::make_unique<CompositionRenderer>();
+        renderer = std::make_unique<RenderEngine>();
         ASSERT_TRUE(renderer->initialize(gpu->plGpu(),gpu->plVulkan(),nullptr,nullptr,&error)) << error;
     }
     void TearDown() override {
@@ -288,7 +288,7 @@ TEST_F(CompositionGeometryRendererTest, SourcePreviewIgnoresTimelineGeometryButR
     for (const auto member : appearanceTracks) clip.*member = animated.*member;
     clip.effects = JsonValue::parse(R"([{"type":"video.exposure","params":{"exposure":{"value":1}}}])");
     auto plan = makePlan(96,80,clip);
-    CompositionRenderRequest request; request.plan = &plan; request.source = source.frame;
+    RenderRequest request; request.plan = &plan; request.source = source.frame;
     request.clipId = "geometry"; request.sourceMode = true;
     auto result = renderer->render(request,&error); ASSERT_TRUE(result) << error;
     auto image = renderer->download(result,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(image) << error;
@@ -306,7 +306,7 @@ TEST_F(CompositionGeometryRendererTest, SourcePreviewRetainsSarFitWhileIgnoringC
     Clip clip; clip.crop = {0.2,0.2,0.3,0.1}; clip.edgeSoftness = 0.8;
     clip.transform.rotation = 83; clip.transform.width = 0.4; clip.transform.centerX = -1;
     auto plan = makePlan(96,80,clip);
-    CompositionRenderRequest request; request.plan = &plan; request.source = source.frame;
+    RenderRequest request; request.plan = &plan; request.source = source.frame;
     request.clipId = "geometry"; request.sourceMode = true;
     auto preview = renderer->render(request,&error); ASSERT_TRUE(preview) << error;
     auto actual = renderer->download(preview,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(actual);
@@ -456,7 +456,7 @@ TEST_F(CompositionGeometryRendererTest, FiveAppearanceTracksMatchIndependentPixe
                 EXPECT_NEAR(samples.front().sourceSeconds,(11+localFrame*1.75)/24.0,1e-9);
                 std::shared_ptr<AVFrame> preview;
                 for (const bool strict : {false,true}) {
-                    CompositionRenderRequest request;
+                    RenderRequest request;
                     request.plan = &plan; request.source = source.frame; request.clipId = "geometry";
                     request.targetFrame = 7+localFrame; request.strict = strict;
                     // Conflicting source-relative timing must not affect appearance.
@@ -522,7 +522,7 @@ TEST_F(CompositionGeometryRendererTest, ImmutableAppearanceCacheSwitchesSnapshot
     Pattern source(48,32,asymmetric); ASSERT_TRUE(source.frame);
     const auto smooth = animatedAppearance("smooth");
     const auto snapshot = std::make_shared<const CompositionPlan>(animationPlan(smooth));
-    CompositionRenderRequest request;
+    RenderRequest request;
     request.plan = snapshot.get(); request.immutablePlan = snapshot;
     request.source = source.frame; request.clipId = "geometry"; request.strict = true;
     const auto checkPixels = [&](const RenderedFrame& frame,const Clip& expectedClip) {
@@ -604,7 +604,7 @@ TEST_F(CompositionGeometryRendererTest, EmptyKeyframeArraysUseConstantsInBothPre
         clip.*member = KeyframeTrackPayload{JsonValue{{"keyframes",JsonValue::array()}}};
     auto plan = animationPlan(clip);
     for (const bool strict : {false,true}) {
-        CompositionRenderRequest request; request.plan = &plan; request.source = source.frame;
+        RenderRequest request; request.plan = &plan; request.source = source.frame;
         request.targetFrame = 13; request.clipId = "geometry"; request.strict = strict;
         auto result = renderer->render(request,&error); ASSERT_TRUE(result) << error;
         auto image = renderer->download(result,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(image);
@@ -642,7 +642,7 @@ TEST_F(CompositionGeometryRendererTest, InvalidAppearanceTracksFailBeforeHiddenZ
             for (const bool strict : {false,true}) {
                 SCOPED_TRACE(testing::Message() << "track=" << selected << " payload=" << payload
                     << " state=" << state << " strict=" << strict);
-                CompositionRenderRequest request; request.plan = &plan; request.strict = strict;
+                RenderRequest request; request.plan = &plan; request.strict = strict;
                 request.targetFrame = state == 3 ? 0 : 7; request.blank = state == 4;
                 if (state != 5) request.source = source.frame;
                 request.clipId = "geometry";
@@ -658,7 +658,7 @@ TEST_F(CompositionGeometryRendererTest, PerspectiveRetainsPlanarPreviewFallbackB
         Clip clip; clip.transform.rotation = 23; clip.transform.width = 0.8;
         if (xAxis) clip.transform.rotationX = 31; else clip.transform.rotationY = -47;
         auto plan = makePlan(96,80,clip);
-        CompositionRenderRequest request; request.plan = &plan; request.source = source.frame;
+        RenderRequest request; request.plan = &plan; request.source = source.frame;
         request.clipId = "geometry"; request.strict = true;
         EXPECT_FALSE(renderer->render(request,&error)); EXPECT_FALSE(error.empty());
         request.strict = false;
@@ -684,7 +684,7 @@ TEST_F(CompositionGeometryRendererTest, InvalidConstantGeometryFailsBothStrictAn
     cases[7].transform.centerY = std::numeric_limits<double>::infinity();
     for (const auto& clip : cases) for (bool strict : {false,true}) {
         auto plan = makePlan(96,80,clip);
-        CompositionRenderRequest request; request.plan = &plan; request.source = source.frame;
+        RenderRequest request; request.plan = &plan; request.source = source.frame;
         request.clipId = "geometry"; request.strict = strict;
         EXPECT_FALSE(renderer->render(request,&error)); EXPECT_FALSE(error.empty());
     }

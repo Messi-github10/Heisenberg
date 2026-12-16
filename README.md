@@ -16,11 +16,17 @@ PlayerController -> IPreviewer -> VideoEngine (real-time clock / queues)
 ExportController -> ExportEngine `- CompositionExecutor (independent instance)
 
 VideoProject snapshot -> CompositionBuilder -> CompositionPlan
-CompositionRenderer -> Color (OCIO / ACEScg) -> Grade -> FilterGraph
-                    -> output transform -> VideoPresenter / swapchain
-                    -> output transform -> VideoEncoder -> Muxer
+RenderRequest -> RenderEngine -> RenderedFrame
+                                  |- output transform -> VideoPresenter -> swapchain
+                                  `- output transform -> download -> VideoEncoder -> Muxer
 AudioMixer -> AudioDevice (preview) / AudioEncoder -> Muxer (export)
 ```
+
+Preview and export each run a `RenderEngine` on their own worker. Each engine
+owns its GPU context by default and coordinates color conversion, grading,
+layer blending and the filter graph. It uses `PlaceboRenderer` for image
+placement and the final preview blit. Attaching a window adds a presenter
+and swapchain. Detaching it leaves the offscreen engine and graph intact.
 
 `VideoProject` owns the sole editor and creates value snapshots of the project,
 manifest, package context and revision. Saving checkpoints the captured revision;

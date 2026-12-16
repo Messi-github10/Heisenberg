@@ -2,7 +2,7 @@
 #include <Preview/IPreviewer.hpp>
 #include <Models/Timeline.hpp>
 #include <Models/MediaManifest.hpp>
-#include <MultiMedia/Video/Renderer/RenderThread.hpp>
+#include <RenderEngine/RenderThread.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <Utiles/Logger/Logger.hpp>
 #include <spdlog/sinks/base_sink.h>
@@ -73,7 +73,7 @@ private:
     void sink_it_(const spdlog::details::log_msg& message) override {
         if (message.level != spdlog::level::info) return;
         const std::string text(message.payload.data(),message.payload.size());
-        if (text.starts_with("CompositionRenderer color path: ")) paths_.push_back(text);
+        if (text.starts_with("RenderEngine color path: ")) paths_.push_back(text);
     }
     void flush_() override {}
     std::vector<std::string> paths_;
@@ -83,7 +83,7 @@ class CaptureRendererColorPaths {
 public:
     CaptureRendererColorPaths() {
         logger_ = heisenberg::Logger::ModuleLogger(
-            "Framework/MultiMedia/Video/Renderer/CompositionRenderer.cpp");
+            "Framework/RenderEngine/RenderEngine.cpp");
         sinks_ = logger_->sinks();
         level_ = logger_->level();
         logger_->sinks().push_back(sink);
@@ -302,6 +302,12 @@ TEST(NativePreviewTest, RealWindowPresentsSourceAndTimelineOnRenderWorker) {
     EXPECT_TRUE(listener.allNotificationsOnUi);
     frames = listener.frames;
     preview->openFilterGraph(HEISENBERG_TEST_FILTER);
+    ASSERT_TRUE(tasks.wait([&] { return listener.frames > frames; }));
+    EXPECT_EQ(preview->filterGraphPath(), HEISENBERG_TEST_FILTER);
+    preview->detachWindow();
+    tasks.process();
+    frames = listener.frames;
+    preview->attachWindow(window.handle, 320, 240);
     ASSERT_TRUE(tasks.wait([&] { return listener.frames > frames; }));
     EXPECT_EQ(preview->filterGraphPath(), HEISENBERG_TEST_FILTER);
     frames = listener.frames;

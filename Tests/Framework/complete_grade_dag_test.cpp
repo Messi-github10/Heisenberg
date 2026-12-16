@@ -3,8 +3,8 @@
 #include <Compositing/Grade/GradeCompiler.hpp>
 #include <Compositing/Grade/GradeGpuPrograms.hpp>
 #include <Compositing/Grade/LutLibrary.hpp>
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
-#include <MultiMedia/Video/Renderer/CompositionRenderer.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
+#include <RenderEngine/RenderEngine.hpp>
 #include <Platform/GpuContext.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
@@ -292,7 +292,7 @@ Pixel gradeOracle(color::ColorPipeline& pipeline, const JsonValue& effect,
 class CompleteGradeDagTest : public testing::Test {
 protected:
     std::unique_ptr<GpuContext> gpu;
-    std::unique_ptr<CompositionRenderer> renderer;
+    std::unique_ptr<RenderEngine> renderer;
     fs::path directory;
     uint64_t validationBaseline = 0;
     bool deviceReady = false;
@@ -319,7 +319,7 @@ protected:
             GTEST_SKIP() << "No validation-enabled windowless Vulkan GPU: " << exception.what();
         }
         ASSERT_NE(gpu->plVulkan(), nullptr);
-        renderer = std::make_unique<CompositionRenderer>();
+        renderer = std::make_unique<RenderEngine>();
         std::string error;
         ASSERT_TRUE(renderer->initialize(gpu->plVulkan()->gpu, gpu->plVulkan(), nullptr, nullptr, &error)) << error;
         static std::atomic<unsigned> sequence{0};
@@ -640,7 +640,7 @@ TEST_F(CompleteGradeDagTest, MissingPinnedLutFailsStrictPreviewDiagnosesAndZeroN
     CompiledGrade compiled;
     EXPECT_FALSE(compile(plan, 0, compiled, error));
     EXPECT_NE(error.find(asset->id), std::string::npos);
-    CompositionRenderRequest request;
+    RenderRequest request;
     request.plan = &plan; request.source = source; request.clipId = plan.tracks.front().clips.front().id;
     request.strict = true;
     EXPECT_FALSE(renderer->render(request, &error));

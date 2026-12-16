@@ -7,11 +7,8 @@
 #include <MultiMedia/Audio/Encoder/AudioEncoder.hpp>
 #include <MultiMedia/Muxer/Muxer.hpp>
 #include <MultiMedia/Video/Encoder/VideoEncoder.hpp>
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
-#include <MultiMedia/Video/Renderer/CompositionRenderer.hpp>
-#include <Platform/D3D11/D3D11Context.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
+#include <RenderEngine/RenderEngine.hpp>
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
@@ -182,17 +179,8 @@ struct ExportEngine::Impl {
             publish({ExportState::Preparing, 0, plan.frameCount, 0, totalSamples, 0.0});
 
             finished.stage = "initialize rendering";
-            auto& vk = renderer::VulkanContext::instance();
-            vk.initLoader(); vk.createInstance(); vk.createDevice();
-            auto& d3d = renderer::D3D11Context::instance();
-            d3d.createDevice();
-            renderer::VulkanResources resources{vk.vkInstance(), vk.physicalDevice(), vk.device(),
-                vk.graphicsQueueFamily(), vk.graphicsQueue(), vk.getInstanceProcAddr()};
-            resources.enabledFeatures = vk.enabledDeviceFeatures();
-            resources.enabledExtensions = vk.enabledDeviceExtensions();
-            renderer::GpuContext gpu(resources);
-            renderer::CompositionRenderer renderer;
-            if (!renderer.initialize(gpu.plGpu(), gpu.plVulkan(), d3d.device(), d3d.context(), &error))
+            renderer::RenderEngine renderer;
+            if (!renderer.initialize(&error))
                 throw std::runtime_error(error);
             renderer.setCancellation([this] { return cancelled.load(std::memory_order_acquire); });
             if (request.filterGraph && !renderer.setFilterGraphSnapshot(*request.filterGraph, &error))
@@ -235,7 +223,7 @@ struct ExportEngine::Impl {
                     if (resolved.source == renderer::color::InputSelectionSource::Fallback)
                         throw std::runtime_error("Resolve input color space before export: " + clip->mediaRef);
                 }
-                renderer::CompositionRenderRequest renderRequest;
+                renderer::RenderRequest renderRequest;
                 renderRequest.plan = sample.plan.get(); renderRequest.immutablePlan = sample.plan;
                 renderRequest.targetFrame = frame; renderRequest.layers = sample.layers;
                 renderRequest.blank = sample.blank; renderRequest.strict = true;

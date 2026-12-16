@@ -1,8 +1,8 @@
 #include <Compositing/CompositionPlan.hpp>
 #include <Compositing/Grade/LutLibrary.hpp>
 #include <Models/ProjectFile.hpp>
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
-#include <MultiMedia/Video/Renderer/CompositionRenderer.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
+#include <RenderEngine/RenderEngine.hpp>
 #include <Platform/GpuContext.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <Platform/Vulkan/VulkanQueueSync.hpp>
@@ -112,7 +112,7 @@ TEST_P(ColorGradePerformanceTest, FullPipelineColdAndFiveWarmFramesReportApiWall
     plan.tracks.push_back(track);
     std::vector<double> cold, warm;
     for (int trial = 0; trial < 3; ++trial) {
-        CompositionRenderer renderer;
+        RenderEngine renderer;
         ASSERT_TRUE(renderer.initialize(gpu.plGpu(), gpu.plVulkan(), nullptr, nullptr, &error)) << error;
         const auto measure = [&](int64_t frame, std::vector<double>& samples) {
             const auto begin = Clock::now();

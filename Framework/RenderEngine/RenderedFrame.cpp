@@ -1,0 +1,107 @@
+#include "RenderedFrame.hpp"
+#include "FilterGraph/Vulkan/Resources/VulkanImageResource.hpp"
+#include <Platform/Vulkan/VulkanQueueSync.hpp>
+#include <algorithm>
+#include <mutex>
+#include <stdexcept>
+#include <vector>
+
+namespace heisenberg::renderer {
+using namespace filtergraph;
+
+namespace {
+void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+void wait(VkDevice device, VulkanSyncPoint point) {
+    if (!point.valid()) return;
+    VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+    info.semaphoreCount = 1; info.pSemaphores = &point.semaphore; info.pValues = &point.value;
+    require(vkWaitSemaphores(device, &info, UINT64_MAX) == VK_SUCCESS, "Vulkan timeline wait failed");
+}
+
+} // namespace
+
+struct RenderedFrame::Storage {
+    VulkanGraphContext context;
+    VulkanImageResource resource;
+    VkSemaphore completion = VK_NULL_HANDLE;
+    VulkanSyncPoint ready;
+    mutable std::mutex mutex;
+    mutable std::vector<VulkanSyncPoint> consumers;
+    int64_t position = 0;
+    Metadata metadata;
+
+    explicit Storage(VulkanGraphContext ctx) : context(ctx), resource(ctx) {
+        VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO}; type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+        VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; info.pNext = &type;
+        require(vkCreateSemaphore(ctx.device, &info, nullptr, &completion) == VK_SUCCESS, "Cannot create frame semaphore");
+    }
+    ~Storage() {
+        try {
+            wait(context.device, ready);
+            for (auto point : consumers) wait(context.device, point);
+        } catch (...) {
+            synchronizedDeviceWaitIdle(context.device);
+        }
+        resource.reset();
+        vkDestroySemaphore(context.device, completion, nullptr);
+    }
+    void complete(VulkanSyncPoint submitted) {
+        wait(context.device, submitted);
+        resource.setLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        VkSemaphoreSignalInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO}; signal.semaphore = completion; signal.value = 1;
+        require(vkSignalSemaphore(context.device, &signal) == VK_SUCCESS, "Cannot signal frame ready");
+        ready = {completion, 1};
+    }
+};
+
+RenderedFrame::RenderedFrame(const VulkanGraphContext& context, VkExtent2D extent,
+                             VkImageUsageFlags usage, GraphImageContract contract,
+                             int64_t position, AVRational timeBase)
+    : storage_(std::make_shared<Storage>(context)) {
+    require(storage_->resource.ensure(extent, usage, contract), "Cannot allocate renderer RGBA16F image");
+    storage_->position = position;
+    storage_->metadata.timeBase = timeBase;
+}
+
+void RenderedFrame::complete(VulkanSyncPoint submitted) {
+    storage_->complete(submitted);
+}
+
+RenderedFrame::Metadata& RenderedFrame::metadata() { return storage_->metadata; }
+const RenderedFrame::Metadata& RenderedFrame::metadata() const { return storage_->metadata; }
+
+RenderedFrame::operator bool() const {
+    return storage_ && storage_->resource.ref().valid();
+}
+
+VulkanImageRef RenderedFrame::image() const {
+    return storage_ ? storage_->resource.ref(storage_->ready) : VulkanImageRef{};
+}
+
+int64_t RenderedFrame::position() const {
+    return storage_ ? storage_->position : 0;
+}
+
+bool RenderedFrame::encoded() const {
+    return storage_ && storage_->metadata.encoded;
+}
+
+const ColorOutputRequest& RenderedFrame::outputSelectionMetadata() const {
+    static const ColorOutputRequest empty;
+    return storage_ ? storage_->metadata.outputSelection : empty;
+}
+
+void RenderedFrame::release(VulkanSyncPoint done) const {
+    if (!storage_ || !done.valid()) return;
+    std::lock_guard lock(storage_->mutex);
+    auto& consumers = storage_->consumers;
+    const auto found = std::find_if(consumers.begin(), consumers.end(),
+                                    [&](auto p) { return p.semaphore == done.semaphore; });
+    if (found == consumers.end()) consumers.push_back(done);
+    else found->value = std::max(found->value, done.value);
+}
+
+} // namespace heisenberg::renderer

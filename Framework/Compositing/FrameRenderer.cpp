@@ -1,5 +1,5 @@
 #include "FrameRenderer.hpp"
-#include "VideoNormalizer.hpp"
+#include <RenderEngine/VideoNormalizer.hpp>
 
 #include <cstdint>
 #include <cstring>

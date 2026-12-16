@@ -21,15 +21,15 @@ find_program(SPIRV_CROSS
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 set(FILTER_SHADER_SOURCE_DIR
-    "${CMAKE_CURRENT_SOURCE_DIR}/MultiMedia/Video/Renderer/FilterGraph/Vulkan/Shaders")
+    "${CMAKE_CURRENT_SOURCE_DIR}/RenderEngine/FilterGraph/Vulkan/Shaders")
 set(FILTER_SHADER_BINARY_DIR
-    "${CMAKE_CURRENT_BINARY_DIR}/MultiMedia/Video/Renderer/FilterGraph/Vulkan/Shaders")
+    "${CMAKE_CURRENT_BINARY_DIR}/RenderEngine/FilterGraph/Vulkan/Shaders")
 set(SHADER_CONTRACT_MANIFEST
     "${FILTER_SHADER_SOURCE_DIR}/shader_manifest.json")
 set(SHADER_CONTRACT_VALIDATOR
-    "${CMAKE_CURRENT_SOURCE_DIR}/MultiMedia/Video/Renderer/FilterGraph/Vulkan/validate_shader_contract.py")
+    "${CMAKE_CURRENT_SOURCE_DIR}/RenderEngine/FilterGraph/Vulkan/validate_shader_contract.py")
 set(FILTER_CONTRACT_TEST
-    "${CMAKE_CURRENT_SOURCE_DIR}/MultiMedia/Video/Renderer/FilterGraph/Vulkan/shader_source_contract_test.py")
+    "${CMAKE_CURRENT_SOURCE_DIR}/RenderEngine/FilterGraph/Vulkan/shader_source_contract_test.py")
 
 function(add_filter_shader output_variable source_name)
     set(shader_source "${FILTER_SHADER_SOURCE_DIR}/${source_name}")
@@ -131,12 +131,12 @@ add_dependencies(HeisenbergFramework HeisenbergShaderSourceContractTests)
 target_include_directories(HeisenbergFramework PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}
     ${CMAKE_SOURCE_DIR}/Dependence/MediaInfo/include
-    ${CMAKE_CURRENT_LIST_DIR}/MultiMedia/Video/Renderer/FilterGraph/Common
-    ${CMAKE_CURRENT_LIST_DIR}/MultiMedia/Video/Renderer/FilterGraph/Vulkan
-    ${CMAKE_CURRENT_LIST_DIR}/MultiMedia/Video/Renderer/FilterGraph/Vulkan/Filters
-    ${CMAKE_CURRENT_LIST_DIR}/MultiMedia/Video/Renderer/FilterGraph/Vulkan/Graph
-    ${CMAKE_CURRENT_LIST_DIR}/MultiMedia/Video/Renderer/FilterGraph/Vulkan/Nodes
-    ${CMAKE_CURRENT_LIST_DIR}/MultiMedia/Video/Renderer/FilterGraph/Vulkan/Resources
+    ${CMAKE_CURRENT_LIST_DIR}/RenderEngine/FilterGraph/Common
+    ${CMAKE_CURRENT_LIST_DIR}/RenderEngine/FilterGraph/Vulkan
+    ${CMAKE_CURRENT_LIST_DIR}/RenderEngine/FilterGraph/Vulkan/Filters
+    ${CMAKE_CURRENT_LIST_DIR}/RenderEngine/FilterGraph/Vulkan/Graph
+    ${CMAKE_CURRENT_LIST_DIR}/RenderEngine/FilterGraph/Vulkan/Nodes
+    ${CMAKE_CURRENT_LIST_DIR}/RenderEngine/FilterGraph/Vulkan/Resources
 )
 
 target_link_libraries(HeisenbergFramework PUBLIC

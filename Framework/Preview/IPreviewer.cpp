@@ -1,16 +1,10 @@
 #include "IPreviewer.hpp"
 #include "VideoEngine.hpp"
-#include <MultiMedia/Video/Renderer/CompositionRenderer.hpp>
+#include <RenderEngine/RenderEngine.hpp>
 #include <atomic>
 #include <mutex>
-#include "MultiMedia/Video/Renderer/RenderThread.hpp"
-#include "Platform/D3D11/D3D11Context.hpp"
-#include "Platform/GpuContext.hpp"
+#include "RenderEngine/RenderThread.hpp"
 #include "Platform/Vulkan/VulkanContext.hpp"
-#include "MultiMedia/Video/Renderer/FilterGraph/Interface/INodeFactory.hpp"
-#include "MultiMedia/Video/Renderer/FilterGraph/Vulkan/Graph/VulkanFilterGraph.hpp"
-#include "MultiMedia/Video/Renderer/SwapChain.hpp"
-#include "MultiMedia/Video/Renderer/VideoPresenter.hpp"
 #include <Utiles/Logger/Logger.hpp>
 #include <chrono>
 #include <cstdint>
@@ -82,8 +76,10 @@ public:
 
     void resize(int w, int h) override {
         render_.post([this, w, h] {
-            if (!presenter_) return;
-            presenter_->resize(w, h);
+            if (!renderEngine_ || !renderEngine_->hasSurface()) return;
+            renderEngine_->resize(w, h);
+            videoWidth_ = w;
+            videoHeight_ = h;
             presentCurrentFrame();
         });
     }
@@ -225,9 +221,9 @@ public:
                           float value) override {
         bool success = false;
         render_.postSync([this, nodeId, name, value, &success] {
-            if (!compositionRenderer_) return;
-            success = compositionRenderer_->setNodeParameter(nodeId, name, value);
-            if (success) graphDocument_ = compositionRenderer_->filterGraphSnapshot();
+            if (!renderEngine_) return;
+            success = renderEngine_->setNodeParameter(nodeId, name, value);
+            if (success) graphDocument_ = renderEngine_->filterGraphSnapshot();
             if (success) presentCurrentFrame();
         });
         return success;
@@ -277,9 +273,8 @@ public:
             detachWindowOnRenderThread();
             graphDocument_ = {};
             lastRendered_ = {};
-            if (compositionRenderer_) { compositionRenderer_->shutdown(); compositionRenderer_.reset(); }
+            renderEngine_.reset();
             lastPacket_.reset();
-            gpuCtx_.reset();
         });
         render_.stop();
         LOG_INFO("IPreviewer: GPU resources released");
@@ -326,33 +321,6 @@ public:
     }
 
 private:
-    bool ensureGpu() {
-        if (gpuCtx_) return true;
-        try {
-            auto& vkCtx = renderer::VulkanContext::instance();
-            vkCtx.initLoader();
-            vkCtx.createInstance();
-            vkCtx.createDevice();
-            renderer::D3D11Context::instance().createDevice();
-
-            renderer::VulkanResources vkRes;
-            vkRes.instance = vkCtx.vkInstance();
-            vkRes.physDevice = vkCtx.physicalDevice();
-            vkRes.device = vkCtx.device();
-            vkRes.graphicsQF = vkCtx.graphicsQueueFamily();
-            vkRes.graphicsQueue = vkCtx.graphicsQueue();
-            vkRes.getProcAddr = vkCtx.getInstanceProcAddr();
-            vkRes.enabledFeatures = vkCtx.enabledDeviceFeatures();
-            vkRes.enabledExtensions = vkCtx.enabledDeviceExtensions();
-            gpuCtx_ = std::make_unique<renderer::GpuContext>(vkRes);
-            return true;
-        } catch (const std::exception& error) {
-            LOG_ERROR("IPreviewer: GPU initialization failed — {}", error.what());
-            gpuCtx_.reset();
-            return false;
-        }
-    }
-
     struct Events {
         std::mutex mutex;
         TaskDispatcher dispatcher;
@@ -495,7 +463,7 @@ private:
     }
 
     void renderPacket() {
-        if (!lastPacket_ || !presenter_ || !compositionRenderer_
+        if (!lastPacket_ || !renderEngine_ || !renderEngine_->hasSurface()
             || !playback_->isCurrentGeneration(lastPacket_->generation)) return;
         const auto totalStart = Clock::now();
         const auto& packet = *lastPacket_;
@@ -507,7 +475,7 @@ private:
             sourcePlan.settings = packet.settings;
             sourcePlan.colorSettings = sourceColorSettings_;
         }
-        renderer::CompositionRenderRequest request;
+        renderer::RenderRequest request;
         request.plan = projectSourceColor ? &sourcePlan : packet.plan.get(); request.source = packet.source;
         if (!projectSourceColor) request.immutablePlan = packet.plan;
         request.layers = packet.layers;
@@ -523,7 +491,7 @@ private:
         std::string error;
         lastRendered_ = {};
         auto renderStart = Clock::now();
-        auto working = compositionRenderer_->render(request, &error);
+        auto working = renderEngine_->render(request, &error);
         double renderMs = elapsedMs(renderStart);
         bool fallback = false;
         CompositionPlan fallbackPlan;
@@ -540,7 +508,7 @@ private:
             }
             fallback = true;
             renderStart = Clock::now();
-            working = compositionRenderer_->render(request, nullptr);
+            working = renderEngine_->render(request, nullptr);
             renderMs += elapsedMs(renderStart);
         }
         renderer::ColorOutputRequest output;
@@ -554,7 +522,7 @@ private:
         double outputMs = -1.0;
         if (working) {
             const auto outputStart = Clock::now();
-            lastRendered_ = compositionRenderer_->output(working, output, &error);
+            lastRendered_ = renderEngine_->output(working, output, &error);
             outputMs = elapsedMs(outputStart);
         }
         if (!lastRendered_) {
@@ -583,7 +551,7 @@ private:
             notifyListener([diagnostic](Listener& listener) { listener.onFilterGraphFailed(diagnostic); }, packet.generation);
         }
         const auto presentStart = Clock::now();
-        const bool presented = presenter_->presentFrame(lastRendered_);
+        const bool presented = renderEngine_->present(lastRendered_);
         const double presentMs = elapsedMs(presentStart);
         recordPlaybackTiming(packet, renderMs, outputMs, presentMs, elapsedMs(totalStart), fallback, presented);
         if (!presented) return;
@@ -598,14 +566,14 @@ private:
             if (error) *error = "Filter graph path is empty";
             return false;
         }
-        if (!presenter_ || !gpuCtx_) {
+        if (!renderEngine_ || !renderEngine_->hasSurface()) {
             if (error) *error = "Vulkan previewer is not initialized";
             return false;
         }
 
         filtergraph::VulkanGraphDocument graphDocument;
         if (!graphDocument.loadFromJsonFile(path, error)) return false;
-        if (!compositionRenderer_ || !compositionRenderer_->setFilterGraphSnapshot(graphDocument, error)) return false;
+        if (!renderEngine_->setFilterGraphSnapshot(graphDocument, error)) return false;
         graphDocument_ = std::move(graphDocument);
         filterGraphPath_ = path;
         notifyListener([path](Listener& listener) { listener.onFilterGraphChanged(path); });
@@ -626,55 +594,32 @@ private:
     }
 
     void attachWindowOnRenderThread(void* nativeSurface, int width, int height) {
-        if (!ensureGpu() || !gpuCtx_ || !playback_) return;
+        if (!playback_) return;
         detachWindowOnRenderThread();
 
-        auto& vkCtx = renderer::VulkanContext::instance();
-        auto swapChain = std::make_unique<renderer::SwapChain>();
-        if (!swapChain->initialize(gpuCtx_->plVulkan(), vkCtx.vkInstance(),
-                                   nativeSurface, width, height)) {
-            LOG_ERROR("IPreviewer: SwapChain initialization failed");
-            return;
-        }
-
-        presenter_ = std::make_unique<renderer::VideoPresenter>();
-        if (!presenter_->initialize(gpuCtx_->plGpu(), gpuCtx_->plVulkan(),
-                                    std::move(swapChain), width, height)) {
-            LOG_ERROR("IPreviewer: VideoPresenter initialization failed");
-            presenter_.reset();
-            return;
-        }
-
-        if (!compositionRenderer_) {
-            compositionRenderer_ = std::make_unique<renderer::CompositionRenderer>();
-            std::string error;
-            if (!compositionRenderer_->initialize(gpuCtx_->plGpu(), gpuCtx_->plVulkan(),
-                    renderer::D3D11Context::instance().device(),
-                    renderer::D3D11Context::instance().context(), &error)) {
-                LOG_ERROR("IPreviewer: CompositionRenderer initialization failed: {}", error);
-                compositionRenderer_.reset(); presenter_.reset(); return;
+        std::string error;
+        if (!renderEngine_) {
+            auto engine = std::make_unique<renderer::RenderEngine>();
+            if (!engine->initialize(&error) ||
+                (!graphDocument_.nodes().empty() && !engine->setFilterGraphSnapshot(graphDocument_, &error))) {
+                LOG_ERROR("IPreviewer: render engine initialization failed: {}", error);
+                return;
             }
-            if (!graphDocument_.nodes().empty()) compositionRenderer_->setFilterGraphSnapshot(graphDocument_, &error);
+            renderEngine_ = std::move(engine);
         }
-        presenter_->setOnResize([this](int resizedWidth, int resizedHeight) {
-            videoWidth_ = resizedWidth;
-            videoHeight_ = resizedHeight;
-        });
-        renderPacket();
-
-        nativeSurface_ = nativeSurface;
+        if (!renderEngine_->attachSurface(nativeSurface, width, height, &error)) {
+            LOG_ERROR("IPreviewer: surface initialization failed: {}", error);
+            return;
+        }
         videoWidth_ = width;
         videoHeight_ = height;
+        renderPacket();
         LOG_INFO("IPreviewer: attached native surface 0x{:x} {}x{}",
                  reinterpret_cast<uintptr_t>(nativeSurface), width, height);
     }
 
     void detachWindowOnRenderThread() {
-        if (presenter_) {
-            presenter_->shutdown();
-            presenter_.reset();
-        }
-        nativeSurface_ = nullptr;
+        if (renderEngine_) renderEngine_->detachSurface();
         lastRendered_ = {};
         videoWidth_ = 0;
         videoHeight_ = 0;
@@ -683,10 +628,8 @@ private:
     mutable renderer::RenderThread render_;
     std::shared_ptr<Events> events_ = std::make_shared<Events>();
     std::unique_ptr<VideoEngine> playback_;
-    std::unique_ptr<renderer::CompositionRenderer> compositionRenderer_;
+    std::unique_ptr<renderer::RenderEngine> renderEngine_;
     std::optional<DecodedFrame> lastPacket_;
-    std::unique_ptr<renderer::GpuContext> gpuCtx_;
-    std::unique_ptr<renderer::VideoPresenter> presenter_;
     filtergraph::VulkanGraphDocument graphDocument_;
     renderer::RenderedFrame lastRendered_;
     std::set<std::pair<std::string, std::string>> reportedDiagnostics_;
@@ -696,7 +639,6 @@ private:
     std::string sourceMediaRef_;
     uint64_t sourceColorGeneration_ = 0;
     std::string filterGraphPath_;
-    void* nativeSurface_ = nullptr;
     int videoWidth_ = 0;
     int videoHeight_ = 0;
     bool shutdownDone_ = false;

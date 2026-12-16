@@ -1,7 +1,7 @@
 #include <Compositing/CompositionBuilder.hpp>
 #include <Compositing/CompositionExecutor.hpp>
 #include <Models/BlendMode.hpp>
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
 #include <Export/ExportEngine.hpp>
 #include <Project/VideoProject.hpp>
 #include <gtest/gtest.h>

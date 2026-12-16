@@ -1,6 +1,6 @@
 #include <volk.h>
-#include <MultiMedia/Video/Renderer/VideoPresenter.hpp>
-#include <MultiMedia/Video/Renderer/RenderEngine.hpp>
+#include <RenderEngine/Presentation/VideoPresenter.hpp>
+#include <RenderEngine/PlaceboRenderer.hpp>
 #include <Platform/GpuContext.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
@@ -21,7 +21,7 @@ float encodeSrgb(float linear) {
 class VideoPresenterPixelTest : public testing::Test {
 protected:
     std::unique_ptr<GpuContext> imported;
-    std::unique_ptr<RenderEngine> blitter;
+    std::unique_ptr<PlaceboRenderer> blitter;
     pl_gpu gpu = nullptr;
     std::vector<pl_tex> textures;
     uint64_t validationBaseline = 0;
@@ -42,7 +42,7 @@ protected:
         resources.enabledExtensions = shared.enabledDeviceExtensions();
         imported = std::make_unique<GpuContext>(resources);
         gpu = imported->plGpu();
-        blitter = std::make_unique<RenderEngine>(gpu);
+        blitter = std::make_unique<PlaceboRenderer>(gpu);
     }
     void TearDown() override {
         if (gpu) {

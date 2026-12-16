@@ -3,7 +3,7 @@
 #include "ColorGrade.hpp"
 #include "GradeGpuPrograms.hpp"
 #include "LutLibrary.hpp"
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
 #include <cstring>
 #include <cmath>
 #include <map>

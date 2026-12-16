@@ -60,8 +60,8 @@ function(heisenberg_deploy_runtime target)
             "$<IF:$<CONFIG:Debug>,${debug_runtime_files},${release_runtime_files}>"
             "$<TARGET_FILE_DIR:${target}>"
         COMMAND ${CMAKE_COMMAND}
-            "-DSHADER_MANIFEST=${CMAKE_SOURCE_DIR}/Framework/MultiMedia/Video/Renderer/FilterGraph/Vulkan/Shaders/shader_manifest.json"
-            "-DSHADER_BINARY_DIR=${CMAKE_BINARY_DIR}/Framework/MultiMedia/Video/Renderer/FilterGraph/Vulkan/Shaders"
+            "-DSHADER_MANIFEST=${CMAKE_SOURCE_DIR}/Framework/RenderEngine/FilterGraph/Vulkan/Shaders/shader_manifest.json"
+            "-DSHADER_BINARY_DIR=${CMAKE_BINARY_DIR}/Framework/RenderEngine/FilterGraph/Vulkan/Shaders"
             "-DSHADER_DEPLOY_DIR=$<TARGET_FILE_DIR:${target}>/resources/shaders"
             -P "${CMAKE_SOURCE_DIR}/CMake/DeployShaders.cmake"
         COMMAND_EXPAND_LISTS

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Common/NonCopy.hpp>
-#include <MultiMedia/Video/Renderer/FilterGraph/Common/FilterCommon.hpp>
+#include <RenderEngine/FilterGraph/Common/FilterCommon.hpp>
 #include <vulkan/vulkan.h>
 #include <memory>
 

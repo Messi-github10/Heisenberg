@@ -1,7 +1,7 @@
 #include <Compositing/CompositionPlan.hpp>
 #include <Compositing/Grade/GradeCompiler.hpp>
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
-#include <MultiMedia/Video/Renderer/CompositionRenderer.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
+#include <RenderEngine/RenderEngine.hpp>
 #include <Platform/GpuContext.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
@@ -66,7 +66,7 @@ JsonValue exposure(double value, bool animated = false) {
 class MultitrackRendererTest : public ::testing::Test {
 protected:
     std::unique_ptr<GpuContext> gpu;
-    std::unique_ptr<CompositionRenderer> renderer;
+    std::unique_ptr<RenderEngine> renderer;
     uint64_t validationBaseline = 0;
     bool initialized = false;
     void SetUp() override {
@@ -81,7 +81,7 @@ protected:
             resources.enabledFeatures = vk.enabledDeviceFeatures(); resources.enabledExtensions = vk.enabledDeviceExtensions();
             gpu = std::make_unique<GpuContext>(resources);
         } catch (const std::exception& e) { GTEST_SKIP() << "No windowless Vulkan GPU: " << e.what(); }
-        renderer = std::make_unique<CompositionRenderer>(); std::string error;
+        renderer = std::make_unique<RenderEngine>(); std::string error;
         ASSERT_TRUE(renderer->initialize(gpu->plGpu(),gpu->plVulkan(),nullptr,nullptr,&error)) << error;
     }
     void TearDown() override {

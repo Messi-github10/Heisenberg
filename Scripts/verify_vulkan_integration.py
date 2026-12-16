@@ -9,7 +9,7 @@ program = root / "build" / "Tests" / "Framework" / configuration / "HeisenbergFr
 log = root / "build" / "aces-vulkan-validation.log"
 environment = os.environ.copy()
 environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation"
-filters = "NativePreviewTest.*:GradeRendererTest.*:CompositionRendererInteropTest.*:ExportEngineTest.H264AndH265ExportAndFullyDecode:GpuFixture.*"
+filters = "NativePreviewTest.*:GradeRendererTest.*:RenderEngineInteropTest.*:ExportEngineTest.H264AndH265ExportAndFullyDecode:GpuFixture.*"
 with log.open("w", encoding="utf-8") as output:
     result = subprocess.run(
         [str(program), "--gtest_color=no", "--gtest_filter=" + filters],

@@ -1,4 +1,4 @@
-#include <MultiMedia/Video/Renderer/RenderThread.hpp>
+#include <RenderEngine/RenderThread.hpp>
 
 #include <gtest/gtest.h>
 

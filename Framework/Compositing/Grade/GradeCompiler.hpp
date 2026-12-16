@@ -3,8 +3,8 @@
 #include <Models/Clip.hpp>
 #include "LutLibrary.hpp"
 #include <map>
-#include <MultiMedia/Video/Renderer/FilterGraph/Common/GpuProgram.hpp>
-#include <MultiMedia/Video/Renderer/FilterGraph/Vulkan/Graph/VulkanGraphDocument.hpp>
+#include <RenderEngine/FilterGraph/Common/GpuProgram.hpp>
+#include <RenderEngine/FilterGraph/Vulkan/Graph/VulkanGraphDocument.hpp>
 #include <string>
 #include <vector>
 

@@ -1,6 +1,6 @@
 #include <Compositing/CompositionPlan.hpp>
-#include <MultiMedia/Video/Renderer/Color/ColorPipeline.hpp>
-#include <MultiMedia/Video/Renderer/CompositionRenderer.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
+#include <RenderEngine/RenderEngine.hpp>
 #include <Platform/GpuContext.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
@@ -93,7 +93,7 @@ std::array<float,4> pixelAt(const std::shared_ptr<AVFrame>& frame, int x=8, int 
     return {data[0],data[1],data[2],data[3]};
 }
 
-std::shared_ptr<AVFrame> renderDownload(CompositionRenderer& renderer,
+std::shared_ptr<AVFrame> renderDownload(RenderEngine& renderer,
                                       const CompositionPlan& plan,
                                       const std::shared_ptr<VideoFrame>& source,
                                       int64_t frame, std::string& error) {
@@ -107,7 +107,7 @@ std::shared_ptr<AVFrame> renderDownload(CompositionRenderer& renderer,
 TEST(GradeRendererTest, RealExposureGraphAnimationCachedParametersAndNeutralFastPath) {
     WindowlessGpu gpu;
     if (!gpu.vk) GTEST_SKIP() << "No Vulkan GPU for windowless Grade integration: " << gpu.error;
-    CompositionRenderer renderer;
+    RenderEngine renderer;
     std::string error;
     ASSERT_TRUE(renderer.initialize(gpu.vk->gpu,gpu.vk,nullptr,nullptr,&error)) << error;
     auto source = sourceFrame({0.18f,0.4f,-0.05f,1.0f});
@@ -131,7 +131,7 @@ TEST(GradeRendererTest, RealExposureGraphAnimationCachedParametersAndNeutralFast
 TEST(GradeRendererTest, ACEScctStagesMatchColorProcessorReferenceAndPreserveAlpha) {
     WindowlessGpu gpu;
     if (!gpu.vk) GTEST_SKIP() << "No Vulkan GPU for windowless Grade integration: " << gpu.error;
-    CompositionRenderer renderer;
+    RenderEngine renderer;
     std::string error;
     ASSERT_TRUE(renderer.initialize(gpu.vk->gpu,gpu.vk,nullptr,nullptr,&error)) << error;
     auto source = sourceFrame({0.18f,0.4f,0.05f,1.0f});
@@ -157,7 +157,7 @@ TEST(GradeRendererTest, ACEScctStagesMatchColorProcessorReferenceAndPreserveAlph
 TEST(GradeRendererTest, TwoPassGaussianSpreadsBothAxesAndPreservesLinearConstant) {
     WindowlessGpu gpu;
     if (!gpu.vk) GTEST_SKIP() << "No Vulkan GPU for windowless Grade integration: " << gpu.error;
-    CompositionRenderer renderer;
+    RenderEngine renderer;
     std::string error;
     ASSERT_TRUE(renderer.initialize(gpu.vk->gpu,gpu.vk,nullptr,nullptr,&error)) << error;
     auto plan = planWith(R"([{"type":"video.blur","params":{"radius":{"value":2},"sigma":{"value":1}}}])");
@@ -186,12 +186,12 @@ TEST(GradeRendererTest, TwoPassGaussianSpreadsBothAxesAndPreservesLinearConstant
 TEST(GradeRendererTest, StrictUnknownEffectFailsRatherThanRenderingUnprocessedImage) {
     WindowlessGpu gpu;
     if (!gpu.vk) GTEST_SKIP() << "No Vulkan GPU for windowless Grade integration: " << gpu.error;
-    CompositionRenderer renderer;
+    RenderEngine renderer;
     std::string error;
     ASSERT_TRUE(renderer.initialize(gpu.vk->gpu,gpu.vk,nullptr,nullptr,&error)) << error;
     auto source = sourceFrame({0.18f,0.4f,0.05f,1.0f});
     auto plan = planWith(R"([{"id":"unsupported","type":"future.grade","enabled":true}])");
-    CompositionRenderRequest request;
+    RenderRequest request;
     request.plan = &plan;
     request.source = source;
     request.clipId = "graded";
