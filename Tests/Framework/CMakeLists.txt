@@ -1,5 +1,9 @@
 include(GoogleTest)
 
+add_executable(HeisenbergThreadSystemTests ThreadSystemTests.cpp)
+target_link_libraries(HeisenbergThreadSystemTests PRIVATE HeisenbergThreadSystem GTest::gtest_main)
+gtest_discover_tests(HeisenbergThreadSystemTests PROPERTIES TIMEOUT 15)
+
 set(FFMPEG_EXE "${CMAKE_SOURCE_DIR}/Dependence/FFmpeg/windows/bin/ffmpeg.exe")
 set(FRAMEWORK_TEST_MEDIA_DIR "${CMAKE_CURRENT_BINARY_DIR}/media")
 
