@@ -6,7 +6,7 @@
 
 1. 业务线程调用 `RenderSnapshotBuilder::build`。已有的不可变合成计划可共享，裸指针计划按值复制。图层参数和输出设置由快照持有，源帧保留只读共享引用。生产者在快照使用期间不能就地改写底层图像。构建失败时检查返回的 `diagnostics`，快照不会保存外部诊断指针。
 2. `RenderThread::submit` 向有界队列交付快照和接收函数。播放系统用 `advance(generation, mediaTime)` 更新代次和媒体时钟。媒体时间单位为微秒，与 CPU 耗时用的单调时钟分开。
-3. 前端取得槽位后调用 `Planner`。调用方给出有序批次、Pass 和图层。每个图层任务在共享的 `JobSystem` 上独占一张局部命令列表。工作线程不接触 `DriverApi`。所有任务完成后，前端复核请求状态，并按计划顺序交给 `CommandExecutor`。
+3. 前端取得槽位后调用 `Planner`。调用方给出有序批次、Pass 和图层。[ParallelRendering](../ParallelRendering/README.md) 根据工作量选择前端直接构建或通过共享 `JobSystem` 分区构建。每个分区独占结果槽位，命令列表按 Pass 分开。工作线程不接触 `DriverApi`。所有任务完成后，前端复核请求状态，并按计划顺序交给 `CommandExecutor`。
 4. 每个批次先上传，再依次执行 Pass，最后回读并发布。后端通过 RHI 的同一条 `CommandBufferQueue` 回放。回放结束后归还 CPU 存储，提交和 GPU 完成分别通知前端。当前驱动按批次等待 GPU，前端仍可并行构建后续帧。
 5. 已发布的批次全部完成后，前端调用结果接收函数。函数返回后才能复用槽位。取消、过期和中途失败同样等候已发布批次。持有纹理的消费者应保留整个 `FrameOutput`，其中的 `hold` 防止资源被销毁或回池。消费者结束使用后释放引用，并在关闭驱动前归还设备资源。
 

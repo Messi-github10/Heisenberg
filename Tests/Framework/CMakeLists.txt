@@ -13,12 +13,21 @@ add_custom_command(OUTPUT "${command_test_spv}"
             "${CMAKE_CURRENT_SOURCE_DIR}/RenderCommandSystem/compute.comp" -o "${command_test_spv}"
     COMMAND "${SPIRV_VAL}" --target-env vulkan1.2 "${command_test_spv}"
     DEPENDS RenderCommandSystem/compute.comp VERBATIM)
-add_executable(HeisenbergRenderCommandSystemTests
-    RenderCommandSystem/RenderCommandSystemTests.cpp "${command_test_spv}")
+add_custom_target(HeisenbergCommandTestShader DEPENDS "${command_test_spv}")
+
+add_executable(HeisenbergParallelRenderingTests ParallelRendering/ParallelRenderingTests.cpp)
+add_dependencies(HeisenbergParallelRenderingTests HeisenbergCommandTestShader)
+target_link_libraries(HeisenbergParallelRenderingTests PRIVATE
+    HeisenbergMultithreadedRendering GTest::gtest_main)
+target_compile_definitions(HeisenbergParallelRenderingTests PRIVATE COMMAND_TEST_SPV="${command_test_spv}")
+heisenberg_deploy_runtime(HeisenbergParallelRenderingTests)
+gtest_discover_tests(HeisenbergParallelRenderingTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
+
+add_executable(HeisenbergRenderCommandSystemTests RenderCommandSystem/RenderCommandSystemTests.cpp)
 target_link_libraries(HeisenbergRenderCommandSystemTests PRIVATE
     HeisenbergRenderCommandSystem HeisenbergGpuResourceManagement GTest::gtest_main)
 target_compile_definitions(HeisenbergRenderCommandSystemTests PRIVATE COMMAND_TEST_SPV="${command_test_spv}")
-add_dependencies(HeisenbergRenderCommandSystemTests HeisenbergFilterShaders)
+add_dependencies(HeisenbergRenderCommandSystemTests HeisenbergFilterShaders HeisenbergCommandTestShader)
 heisenberg_deploy_runtime(HeisenbergRenderCommandSystemTests)
 gtest_discover_tests(HeisenbergRenderCommandSystemTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
 

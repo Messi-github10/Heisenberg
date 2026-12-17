@@ -1,14 +1,17 @@
 #pragma once
 #include "../FramePipeline/FramePipeline.hpp"
 #include "../DriverThread/DriverThread.hpp"
-#include <RenderEngine/RenderCommandSystem/CommandBuilder/CommandBuilder.hpp>
+#include <RenderEngine/ParallelRendering/RenderTaskGraph/RenderTaskGraph.hpp>
+#include <map>
 
 namespace heisenberg::MultithreadedRendering {
 
+namespace pr = heisenberg::ParallelRendering;
 using BuildList = std::function<void(const RenderSnapshot&, rc::CommandBuilder&, std::stop_token)>;
 struct PassPlan {
     uint64_t pass;
     std::vector<BuildList> layers;
+    std::vector<pr::LayerWork> work;
 };
 struct BatchPlan {
     std::vector<hw::Upload> uploads;
@@ -18,6 +21,8 @@ struct BatchPlan {
 struct FramePlan {
     std::vector<BatchPlan> batches;
     FrameOutput output;
+    pr::PartitionPolicy policy;
+    pr::ResolveBindings resolve;
 };
 
 // Plan order is supplied by the caller. Jobs write to fixed, disjoint positions.
@@ -25,11 +30,14 @@ using Planner = std::function<FramePlan(const RenderSnapshot&, FrameId)>;
 
 class FrameBuilder {
 public:
-    static JobHandle build(RenderFrameContext&, FramePlan, hw::DriverApi&, JobSystem&,
-                           DriverThread::Post, std::function<void(JobResult)>);
+    std::shared_ptr<pr::RenderTaskContext> prepare(RenderFrameContext&, FramePlan, hw::DriverApi&, size_t workers);
+    void collect(RenderFrameContext&, pr::RenderTaskContext&);
     static void publish(RenderFrameContext&, FramePipeline&, DriverThread&,
                         const DriverThread::Post&, const DriverThread::Progress&,
                         const std::function<FrameStatus()>& currentStatus);
+private:
+    std::weak_ptr<const CompositionPlan> cachedPlan_;
+    std::map<std::pair<std::string, std::string>, std::shared_ptr<const PreparedClipAppearance>> samplers_;
 };
 
 } // namespace heisenberg::MultithreadedRendering

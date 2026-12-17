@@ -9,7 +9,7 @@ add_library(HeisenbergMultithreadedRendering STATIC
     DriverThread/DriverThread.cpp
 )
 target_link_libraries(HeisenbergMultithreadedRendering PUBLIC
-    HeisenbergTimelineSettings nlohmann_json HeisenbergRenderCommandSystem HeisenbergThreadSystem
+    HeisenbergParallelRendering
 )
 if(MSVC)
     target_compile_options(HeisenbergMultithreadedRendering PRIVATE /bigobj)

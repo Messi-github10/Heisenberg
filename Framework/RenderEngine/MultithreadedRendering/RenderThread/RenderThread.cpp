@@ -1,4 +1,5 @@
 #include "RenderThread.hpp"
+#include <ThreadSystem/JobSystem/JobSystem.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -14,6 +15,7 @@ struct RenderThread::Frames {
           planner(std::move(p)), backend(config.driver) {}
     FrameScheduler scheduler; // Protected by mutex_ for admission and clock changes.
     FramePipeline pipeline;    // Only touched by the render thread.
+    FrameBuilder builder;
     Planner planner;
     DriverThread backend;
     bool scheduled = false;
@@ -173,18 +175,15 @@ void RenderThread::publishReady() {
     bool blocked = false;
     for (auto id : pipeline.order()) {
         auto& f = *pipeline.find(id);
-        auto currentStatus = [&] {
-            std::lock_guard lock(mutex_);
-            return frames.scheduler.status(f.request.snapshot->requestId);
-        };
-        if (auto status = currentStatus(); status != FrameStatus::Succeeded) pipeline.cancel(id, status);
+        auto statusOfFrame = [&] { return currentStatus(f); };
+        if (auto status = statusOfFrame(); status != FrameStatus::Succeeded) pipeline.cancel(id, status);
         if (f.published) continue;
         if (!f.built) blocked = true;
         if (blocked) continue;
         if (f.status == FrameStatus::Succeeded) {
             try {
                 FrameBuilder::publish(f, pipeline, frames.backend, [this](Task t) { notify(std::move(t)); },
-                    [this](auto... args) { frames_->pipeline.update(args...); }, currentStatus);
+                    [this](auto... args) { frames_->pipeline.update(args...); }, statusOfFrame);
             } catch (...) { f.fail(std::current_exception()); }
         }
         f.commands.clear();
@@ -205,6 +204,58 @@ void RenderThread::publishReady() {
     });
 }
 
+FrameStatus RenderThread::currentStatus(const RenderFrameContext& f) {
+    std::lock_guard lock(mutex_);
+    return frames_->scheduler.status(f.request.snapshot->requestId);
+}
+
+void RenderThread::build(RenderFrameContext& f, std::shared_ptr<pr::RenderTaskContext> ctx, pr::Stage stage) {
+    auto done = [this, ctx, stage](JobResult result) { built(ctx, stage, std::move(result)); };
+    if (ctx->plan.serial) {
+        pr::RenderTaskGraph::runInline(*ctx, stage);
+        // Return through the same event loop as worker completions, without a JobSystem submission.
+        notify([done = std::move(done)] { done({JobStatus::Succeeded, {}, {}}); });
+        return;
+    }
+    auto category = f.request.source == FrameSource::Export ? JobCategory::Export :
+                    f.request.source == FrameSource::Cache ? JobCategory::Background : JobCategory::Preview;
+    f.job = pr::RenderTaskGraph::submit(manager_->jobs(), ctx, stage, category,
+        [this](Task t) { notify(std::move(t)); }, std::move(done));
+}
+
+void RenderThread::built(std::shared_ptr<pr::RenderTaskContext> ctx, pr::Stage stage, JobResult result) {
+    auto& frames = *frames_;
+    auto* f = frames.pipeline.find(ctx->frame);
+    if (!f || f->request.snapshot != ctx->snapshot) return;
+    f->job.reset();
+    try {
+        auto status = currentStatus(*f);
+        if (status != FrameStatus::Succeeded) frames.pipeline.cancel(f->id, status);
+        else if (result.status == JobStatus::Cancelled) frames.pipeline.cancel(f->id);
+        else if (result.status == JobStatus::Rejected) throw std::runtime_error("Frame job rejected");
+        else if (result.status != JobStatus::Succeeded) f->fail(result.error);
+        else if (stage == pr::Stage::Prepare) {
+            ctx->resolve(ctx->prepared, ctx->bindings);
+            ctx->resolve = {};
+            status = currentStatus(*f);
+            if (status == FrameStatus::Succeeded) {
+                build(*f, ctx, pr::Stage::Build);
+                return;
+            }
+            frames.pipeline.cancel(f->id, status);
+        } else {
+            frames.builder.collect(*f, *ctx);
+        }
+    } catch (...) {
+        f->fail(std::current_exception());
+    }
+    // A failed sibling may leave sealed lists in other slots. Release their pins
+    // before delivering the result, even if the job handle still owns the context.
+    ctx->results.clear();
+    f->built = true;
+    f->stats.build = Clock::now() - f->started;
+}
+
 void RenderThread::pump() {
     auto& frames = *frames_;
     std::vector<Delivery> dropped;
@@ -223,22 +274,11 @@ void RenderThread::pump() {
         }
         if (!request) break;
         auto& frame = frames.pipeline.acquire(std::move(*request));
-        auto id = frame.id;
         try {
-            auto plan = frames.planner(*frame.request.snapshot, id);
-            frame.job = FrameBuilder::build(frame, std::move(plan), driver(), manager_->jobs(),
-                [this](Task t) { notify(std::move(t)); },
-                [this, id](JobResult result) {
-                    if (auto* f = frames_->pipeline.find(id)) {
-                        f->built = true;
-                        f->job.reset();
-                        f->stats.build = Clock::now() - f->started;
-                        if (result.status == JobStatus::Cancelled) frames_->pipeline.cancel(id);
-                        else if (result.status == JobStatus::Rejected)
-                            f->fail(std::make_exception_ptr(std::runtime_error("Frame job rejected")));
-                        else if (result.status != JobStatus::Succeeded) f->fail(result.error);
-                    }
-                });
+            auto plan = frames.planner(*frame.request.snapshot, frame.id);
+            auto ctx = frames.builder.prepare(frame, std::move(plan), driver(), manager_->jobs().workerCount());
+            auto stage = ctx->resolve ? pr::Stage::Prepare : pr::Stage::PrepareAndBuild;
+            build(frame, std::move(ctx), stage);
         } catch (...) {
             frame.fail(std::current_exception());
             frame.built = true;

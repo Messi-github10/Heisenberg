@@ -1,47 +1,77 @@
 #include "FrameBuilder.hpp"
-#include <ThreadSystem/JobSystem/JobSystem.hpp>
 #include <RenderEngine/RenderCommandSystem/CommandExecutor/CommandExecutor.hpp>
 
 namespace heisenberg::MultithreadedRendering {
 
-JobHandle FrameBuilder::build(RenderFrameContext& f, FramePlan plan, hw::DriverApi& api,
-                              JobSystem& jobs, DriverThread::Post post, std::function<void(JobResult)> done) {
+std::shared_ptr<pr::RenderTaskContext> FrameBuilder::prepare(RenderFrameContext& f, FramePlan plan,
+                                                             hw::DriverApi& api, size_t workers) {
     if (plan.batches.empty()) throw std::invalid_argument("Missing frame batches");
-    auto resources = api.resources();
-    auto caps = std::make_shared<const hw::DriverCapabilities>(api.capabilities());
-    if (plan.output.texture) plan.output.hold = resources->acquire(plan.output.texture.id());
+    auto ctx = std::make_shared<pr::RenderTaskContext>();
+    ctx->frame = f.id;
+    ctx->snapshot = f.request.snapshot;
+    ctx->resources = api.resources();
+    ctx->capabilities = api.capabilities();
+    ctx->resolve = std::move(plan.resolve);
+    if (plan.output.texture) plan.output.hold = ctx->resources->acquire(plan.output.texture.id());
     f.output = std::move(plan.output);
     f.commands.resize(plan.batches.size());
     f.submissions.reserve(plan.batches.size());
-    JobSubmission work;
-    work.category = f.request.source == FrameSource::Export ? JobCategory::Export :
-                    f.request.source == FrameSource::Cache ? JobCategory::Background : JobCategory::Preview;
-    work.post = std::move(post);
-    work.onComplete = std::move(done);
-    auto token = work.stopToken();
-    auto snapshot = f.request.snapshot;
+    size_t ordinal = 0;
     for (size_t i = 0; i < plan.batches.size(); ++i) {
         auto& src = plan.batches[i];
         auto& out = f.commands[i];
         out.uploads = std::move(src.uploads);
         out.readbacks = std::move(src.readbacks);
-        out.passes.reserve(src.passes.size());
         for (auto& pass : src.passes) {
-            auto& built = out.passes.emplace_back();
-            built.pass = pass.pass;
-            built.lists.resize(pass.layers.size());
-            for (size_t j = 0; j < pass.layers.size(); ++j) {
-                auto* list = &built.lists[j];
-                work.graph.emplace([=, record = std::move(pass.layers[j])] {
-                    if (token.stop_requested()) return;
-                    rc::CommandBuilder builder(*list, resources, *caps);
-                    record(*snapshot, builder, token);
-                    list->seal();
-                });
+            out.passes.push_back({pass.pass, {}});
+            // Existing recorders may block on external events. Preserve their worker affinity.
+            for (auto& record : pass.layers) {
+                pr::LayerWork work;
+                work.cost = plan.policy.targetCost > UINT32_MAX ? UINT32_MAX : uint32_t(plan.policy.targetCost);
+                work.record = [fn = std::move(record)](const pr::CommandBuildContext& c) {
+                    fn(c.snapshot, c.builder, c.stop);
+                };
+                ctx->items.push_back({ordinal, pass.pass, std::move(work), true});
+            }
+            for (auto& work : pass.work) ctx->items.push_back({ordinal, pass.pass, std::move(work)});
+            ++ordinal;
+        }
+    }
+    ctx->partition(workers, plan.policy);
+    const auto& snapshot = *ctx->snapshot;
+    if (cachedPlan_.lock() != snapshot.plan) {
+        samplers_.clear();
+        cachedPlan_ = snapshot.plan;
+    }
+    if (snapshot.plan && !snapshot.sourceMode) {
+        for (size_t i = 0; i < ctx->items.size(); ++i) {
+            if (auto index = ctx->items[i].work.layer) {
+                const auto& layer = snapshot.layers[*index];
+                auto it = samplers_.find({layer.trackId,layer.clipId});
+                if (it != samplers_.end()) ctx->prepared[i].sampler = it->second;
             }
         }
     }
-    return jobs.submit(std::move(work));
+    return ctx;
+}
+
+void FrameBuilder::collect(RenderFrameContext& f, pr::RenderTaskContext& ctx) {
+    // Ordinals distinguish repeated pass IDs and preserve empty passes across batches.
+    std::vector<BuiltPass*> passes;
+    for (auto& batch : f.commands)
+        for (auto& pass : batch.passes) passes.push_back(&pass);
+    for (auto& partition : ctx.results)
+        for (auto& local : partition)
+            passes.at(local.passIndex)->lists.push_back(std::move(local.commands));
+
+    const auto& snapshot = *ctx.snapshot;
+    for (auto& prepared : ctx.prepared) {
+        for (auto& diagnostic : prepared.diagnostics) f.diagnostics.push_back(std::move(diagnostic));
+        if (prepared.sampler && prepared.layer && cachedPlan_.lock() == snapshot.plan) {
+            const auto& layer = snapshot.layers.at(*prepared.layer);
+            samplers_.try_emplace({layer.trackId,layer.clipId}, prepared.sampler);
+        }
+    }
 }
 
 void FrameBuilder::publish(RenderFrameContext& f, FramePipeline& pipeline, DriverThread& driver,

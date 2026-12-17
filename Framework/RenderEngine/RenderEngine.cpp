@@ -16,6 +16,7 @@
 #include <Compositing/CompositionPlan.hpp>
 #include <Compositing/Grade/GradeCompiler.hpp>
 #include <Models/ClipAppearance.hpp>
+#include <Models/LayerGeometry.hpp>
 #include <Platform/Software/SoftwareContext.hpp>
 #include <Platform/D3D11/D3D11VulkanInterop.hpp>
 #include <Platform/Vulkan/VulkanQueueSync.hpp>
@@ -376,38 +377,17 @@ struct RenderEngine::Impl {
             target.setLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             checkCancellation(); return true;
         }
-        const double aspect = sourceW*sar/sourceH;
-        const double fitW = std::min(canvasW,canvasH*aspect);
-        const double fitH = std::min(canvasH,canvasW/aspect);
-        const double width = fitW*t.width, height = fitH*t.height;
-        const double radians = std::remainder(t.rotation,360.0)*3.14159265358979323846/180.0;
-        const double c = std::cos(radians), s = std::sin(radians);
-        const double centerX = canvasW*t.centerX, centerY = canvasH*t.centerY;
-        const double boundX = (std::abs(c)*width+std::abs(s)*height)*0.5;
-        const double boundY = (std::abs(s)*width+std::abs(c)*height)*0.5;
-        if (centerX+boundX < 0 || centerX-boundX > canvasW ||
-            centerY+boundY < 0 || centerY-boundY > canvasH) return false;
-        require(std::isfinite(width) && std::isfinite(height) && width > 0 && height > 0,
-                "Geometry size exceeds GPU coordinate range");
-        const double sx = (t.flipHorizontal ? -1.0 : 1.0)/width;
-        const double sy = (t.flipVertical ? -1.0 : 1.0)/height;
-        const auto coordinate = [](double v) {
-            require(std::isfinite(v) && std::abs(v) <= 1.0e30,
-                    "Geometry transform exceeds GPU coordinate range");
-            return float(v);
-        };
-        const float rowX[4] = {coordinate(c*canvasW*sx),coordinate(s*canvasH*sx),
-            coordinate(0.5-(c*centerX+s*centerY)*sx),0};
-        const float rowY[4] = {coordinate(-s*canvasW*sy),coordinate(c*canvasH*sy),
-            coordinate(0.5-(-s*centerX+c*centerY)*sy),0};
+        const auto geometry = layerGeometry(t,canvasW,canvasH,sourceW,sourceH,sar);
+        if (!geometry.visible) return false;
+        const auto width = geometry.width, height = geometry.height;
         auto prepared = maskedPremultiplied(input,clip,appearance.crop);
         const VkExtent2D filtered{static_cast<uint32_t>(std::clamp(std::ceil(width),1.0,sourceW)),
                                  static_cast<uint32_t>(std::clamp(std::ceil(height),1.0,sourceH))};
         if (filtered.width != input.image().extent.width || filtered.height != input.image().extent.height)
             prepared = prefilter(prepared,filtered);
         parameters.affine = true;
-        std::copy(std::begin(rowX),std::end(rowX),parameters.sourceX.begin());
-        std::copy(std::begin(rowY),std::end(rowY),parameters.sourceY.begin());
+        std::ranges::copy(geometry.sourceX,parameters.sourceX.begin());
+        std::ranges::copy(geometry.sourceY,parameters.sourceY.begin());
         blendPass->execute(backdrop,prepared.image(),target.ref(),parameters);
         target.setLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         checkCancellation(); return true;

@@ -67,6 +67,9 @@ private:
     void notify(Task);
     void deliver(Delivery);
     void publishReady();
+    void build(RenderFrameContext&, std::shared_ptr<pr::RenderTaskContext>, pr::Stage);
+    void built(std::shared_ptr<pr::RenderTaskContext>, pr::Stage, JobResult);
+    FrameStatus currentStatus(const RenderFrameContext&);
     std::unique_ptr<ThreadManager> owned_;
     ThreadManager* manager_ = nullptr;
     uint64_t instance_ = 0;
