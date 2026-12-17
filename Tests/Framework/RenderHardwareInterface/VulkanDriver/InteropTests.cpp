@@ -1,0 +1,97 @@
+#include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp>
+#include <RenderEngine/RenderHardwareInterface/DriverApi/DriverApi.hpp>
+#include <Platform/GpuContext.hpp>
+#include <Platform/D3D11/D3D11Context.hpp>
+#include <d3d11.h>
+#include <wrl/client.h>
+extern "C" {
+#include <libavutil/frame.h>
+}
+#include <Platform/Vulkan/VulkanContext.hpp>
+#include <gtest/gtest.h>
+
+namespace heisenberg::RenderHardwareInterface {
+
+TEST(RenderHardwareInterfaceInterop, D3D11FrameCanBeReacquiredAfterReturn) {
+    ThreadManager manager;
+    manager.start(ThreadConfig{2});
+    DriverApi api(manager, 10, {std::getenv("RENDER_HARDWARE_INTERFACE_VALIDATE") != nullptr});
+    auto& ctx = renderer::VulkanContext::instance();
+    auto& d3d = renderer::D3D11Context::instance();
+    d3d.createDevice();
+    auto provider = std::make_shared<renderer::D3D11VulkanInterop>();
+    ASSERT_TRUE(provider->init(d3d.device(), d3d.context(), ctx.device(), ctx.physicalDevice(),
+                               ctx.graphicsQueue(), ctx.graphicsQueueFamily(), 32, 32));
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = 32;
+    desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    ASSERT_EQ(d3d.device()->CreateTexture2D(&desc, nullptr, &texture), S_OK);
+    AVFrame frame{};
+    frame.format = AV_PIX_FMT_D3D11;
+    frame.data[0] = reinterpret_cast<uint8_t*>(texture.Get());
+    for (int i = 0; i < 6; ++i) {
+        filtergraph::VulkanImageRef image;
+        ASSERT_TRUE(provider->processRgbFrame(&frame, image));
+        auto t = api.importImage(borrowD3D11(provider, image));
+        auto view = api.createView({t});
+        api.destroy(view);
+        api.destroy(t);
+        api.submit().wait();
+    }
+    manager.shutdown();
+    provider->shutdown();
+    EXPECT_EQ(ctx.validationErrorCount(), 0u);
+}
+
+TEST(RenderHardwareInterfaceInterop, PlaceboLoanReturnsOnCompletionAndCancellation) {
+    ThreadManager manager;
+    manager.start(ThreadConfig{2});
+    DriverApi api(manager, 9, {std::getenv("RENDER_HARDWARE_INTERFACE_VALIDATE") != nullptr});
+    auto& ctx = renderer::VulkanContext::instance();
+    renderer::GpuContext platform({ctx.vkInstance(), ctx.physicalDevice(), ctx.device(),
+                                   ctx.graphicsQueueFamily(), ctx.graphicsQueue(), ctx.getInstanceProcAddr()});
+    auto gpu = platform.plGpu();
+    pl_tex_params params{};
+    params.w = params.h = 2;
+    params.format = pl_find_named_fmt(gpu, "rgba8");
+    ASSERT_TRUE(params.format);
+    params.host_readable = params.host_writable = params.sampleable = true;
+    auto tex = pl_tex_create(gpu, &params);
+    ASSERT_TRUE(tex);
+    struct Owner {
+        pl_gpu gpu;
+        pl_tex tex;
+        ~Owner() { pl_tex_destroy(gpu, &tex); }
+    } owner{gpu, tex};
+    api.importImage(borrowPlacebo(gpu, tex, Format::RGBA8, Usage::Sampled, 1));
+    api.cancel();
+    auto t = api.importImage(borrowPlacebo(gpu, tex, Format::RGBA8, Usage::CopyDst, 2));
+    auto b = api.createBuffer({16, Usage::CopySrc | Usage::CopyDst});
+    auto input = std::make_shared<Bytes>(16, std::byte{0x5a});
+    api.upload({b, input});
+    api.copyToTexture({b, t, Format::RGBA8, {{2,2,1}}});
+    api.destroy(t);
+    api.destroy(b);
+    api.submit().wait();
+    Bytes result(16);
+    pl_tex_transfer_params download{};
+    download.tex = tex;
+    download.ptr = result.data();
+    ASSERT_TRUE(pl_tex_download(gpu, &download));
+    EXPECT_EQ(result, *input);
+    // Deliberately leave the borrowed handle open. Failure must return the
+    // texture before the caller observes the failed completion.
+    api.importImage(borrowPlacebo(gpu, tex, Format::RGBA8, Usage::Sampled, 3));
+    auto failed = api.submit();
+    EXPECT_THROW(failed.wait(), std::invalid_argument);
+    ASSERT_TRUE(pl_tex_download(gpu, &download));
+    EXPECT_EQ(result, *input);
+    api.close();
+    manager.shutdown();
+    EXPECT_EQ(ctx.validationErrorCount(), 0u);
+}
+
+} // namespace heisenberg::RenderHardwareInterface

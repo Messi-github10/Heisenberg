@@ -1,0 +1,114 @@
+#include "DriverApi.hpp"
+
+namespace heisenberg::RenderHardwareInterface {
+
+DriverApi::DriverApi(ThreadManager& manager, uint64_t instance, DriverConfig config)
+    : queue_(std::make_shared<CommandBufferQueue>(config.commandCapacity)),
+      capacity_(config.commandCapacity) {
+    using Startup = std::pair<DriverCapabilities, std::shared_ptr<HandleAllocator>>;
+    auto startup = std::make_shared<std::promise<Startup>>();
+    auto ready = startup->get_future();
+    ThreadKey key{ThreadRole::Driver, instance};
+    manager.startThread(key, "RenderHardwareInterface Driver", {
+        [queue = queue_, config, startup](std::stop_token stop) {
+            std::unique_ptr<DriverBase> backend;
+            try {
+                backend = createDriver(config);
+                startup->set_value({backend->capabilities(), backend->allocator()});
+            } catch (...) {
+                startup->set_exception(std::current_exception());
+                return;
+            }
+            std::stop_callback close(stop, [&] { queue->close(); });
+            backend->consume(*queue);
+        }, {}, {}
+    });
+    try {
+        std::tie(capabilities_, handles_) = ready.get();
+    } catch (...) {
+        manager.stopThread(key);
+        throw;
+    }
+}
+
+DriverApi::~DriverApi() { close(); }
+
+void DriverApi::requireSpace() {
+    if (closed_ || queue_->closed()) throw std::logic_error("RenderHardwareInterface closed");
+    if (stream_.commands().size() == capacity_) throw std::length_error("Submit RenderHardwareInterface batch first");
+}
+
+#define RENDER_HARDWARE_INTERFACE_QUERY(name, result)
+#define RENDER_HARDWARE_INTERFACE_CREATE(name, handle, type) \
+handle DriverApi::name(type args, std::string label) { \
+    requireSpace(); \
+    validate(args); \
+    auto id = handles_->reserve<Kind::handle>(std::move(label)); \
+    stream_.name(id, std::move(args)); \
+    return id; \
+}
+#define RENDER_HARDWARE_INTERFACE_OP(name, type) \
+void DriverApi::name(type args) { \
+    requireSpace(); \
+    validate(args); \
+    stream_.name(std::move(args)); \
+}
+#include "DriverAPI.inc"
+#undef RENDER_HARDWARE_INTERFACE_QUERY
+#undef RENDER_HARDWARE_INTERFACE_CREATE
+#undef RENDER_HARDWARE_INTERFACE_OP
+
+void DriverApi::validate(const ResourceId& id) { handles_->close(id); }
+void DriverApi::validate(const ViewDescriptor& v) { handles_->check(v.texture.id()); }
+void DriverApi::validate(const PipelineState& p) { handles_->check(p.program.id()); }
+void DriverApi::validate(const Barrier& b) { handles_->check(b.resource); }
+void DriverApi::validate(const Upload& u) { handles_->check(u.target.id()); }
+void DriverApi::validate(const Readback& r) { handles_->check(r.source.id()); }
+void DriverApi::validate(const CopyBuffer& c) {
+    handles_->check(c.source.id());
+    handles_->check(c.target.id());
+}
+void DriverApi::validate(const PixelBufferDescriptor& p) {
+    handles_->check(p.buffer.id());
+    handles_->check(p.texture.id());
+}
+void DriverApi::validate(const Dispatch& d) {
+    handles_->check(d.pipeline.id());
+    for (const auto& binding : d.descriptors) {
+        if (auto* range = std::get_if<BufferRange>(&binding.resource))
+            handles_->check(range->buffer.id());
+        else {
+            auto image = std::get<ImageBinding>(binding.resource);
+            handles_->check(image.view.id());
+            if (image.sampler) handles_->check(image.sampler.id());
+        }
+    }
+}
+
+Completion DriverApi::submit(CallbackHandler callback) {
+    return queue_->publish(stream_, std::move(callback));
+}
+
+void DriverApi::cancel() {
+    // Undo closes before dropping reservations, including create+destroy pairs.
+    for (auto& command : stream_.commands())
+        if (auto* op = std::get_if<Cmd_destroy>(&command)) handles_->reopen(op->args);
+    for (auto& command : stream_.commands()) {
+        std::visit([&](auto& op) {
+            if constexpr (requires { op.id; }) {
+                handles_->close(op.id.id());
+                handles_->recycle(op.id.id());
+            }
+        }, command);
+    }
+    stream_.clear();
+}
+
+void DriverApi::close() {
+    if (closed_) return;
+    closed_ = true;
+    queue_->close();
+    cancel();
+}
+
+} // namespace heisenberg::RenderHardwareInterface

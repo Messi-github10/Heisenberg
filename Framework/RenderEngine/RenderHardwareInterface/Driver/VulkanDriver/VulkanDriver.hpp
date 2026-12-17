@@ -1,0 +1,42 @@
+#pragma once
+#include "../DriverBase.hpp"
+#include "VulkanDescriptors.hpp"
+#include "VulkanInterop.hpp"
+#include <RenderEngine/GpuResourceManagement/ResourceLifetime/ResourceLifetime.hpp>
+
+namespace heisenberg::RenderHardwareInterface {
+
+class VulkanDriver final : public DriverBase {
+public:
+    VulkanDriver(VkInstance, VkPhysicalDevice, VkDevice, VkQueue, uint32_t);
+    ~VulkanDriver() override;
+    const Dispatcher& dispatcher() const override;
+    void begin(uint64_t point) override;
+    void finish() override;
+#define RENDER_HARDWARE_INTERFACE_QUERY(name, result) result name() const override;
+#define RENDER_HARDWARE_INTERFACE_CREATE(name, handle, type) void name(handle, const type&) override;
+#define RENDER_HARDWARE_INTERFACE_OP(name, type) void name(const type&) override;
+#include "../../DriverApi/DriverAPI.inc"
+#undef RENDER_HARDWARE_INTERFACE_QUERY
+#undef RENDER_HARDWARE_INTERFACE_CREATE
+#undef RENDER_HARDWARE_INTERFACE_OP
+
+private:
+    void abortBatch() noexcept override;
+    void pixels(const PixelBufferDescriptor&, bool upload);
+    VkPhysicalDevice gpu_;
+    VkDevice device_;
+    uint32_t family_;
+    MemoryAllocator allocator_;
+    VulkanCommands commands_;
+    VulkanResources resources_;
+    VulkanPipelineCache pipelines_;
+    VulkanSamplerCache samplers_;
+    ResourceLifetime lifetime_;
+    std::vector<std::function<void()>> readbacks_;
+    std::vector<std::shared_ptr<VulkanImageLease>> borrowed_;
+    uint64_t point_ = 0;
+    bool exportedTimeline_ = false;
+};
+
+} // namespace heisenberg::RenderHardwareInterface

@@ -1,5 +1,22 @@
 include(GoogleTest)
 
+set(render_hardware_interface_test_spv "${CMAKE_CURRENT_BINARY_DIR}/render_hardware_interface_compute.spv")
+add_custom_command(OUTPUT "${render_hardware_interface_test_spv}"
+    COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2
+            "${CMAKE_CURRENT_SOURCE_DIR}/RenderHardwareInterface/compute.comp" -o "${render_hardware_interface_test_spv}"
+    DEPENDS RenderHardwareInterface/compute.comp VERBATIM)
+add_executable(HeisenbergRenderHardwareInterfaceInteropTests RenderHardwareInterface/VulkanDriver/InteropTests.cpp)
+target_link_libraries(HeisenbergRenderHardwareInterfaceInteropTests PRIVATE HeisenbergFramework GTest::gtest_main)
+heisenberg_deploy_runtime(HeisenbergRenderHardwareInterfaceInteropTests)
+gtest_discover_tests(HeisenbergRenderHardwareInterfaceInteropTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
+
+add_executable(HeisenbergRenderHardwareInterfaceTests RenderHardwareInterface/RenderHardwareInterfaceTests.cpp "${render_hardware_interface_test_spv}")
+target_link_libraries(HeisenbergRenderHardwareInterfaceTests PRIVATE HeisenbergRenderHardwareInterface GTest::gtest_main)
+target_compile_definitions(HeisenbergRenderHardwareInterfaceTests PRIVATE RENDER_HARDWARE_INTERFACE_TEST_SPV="${render_hardware_interface_test_spv}")
+add_dependencies(HeisenbergRenderHardwareInterfaceTests HeisenbergFilterShaders)
+heisenberg_deploy_runtime(HeisenbergRenderHardwareInterfaceTests)
+gtest_discover_tests(HeisenbergRenderHardwareInterfaceTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
+
 add_executable(HeisenbergThreadSystemTests ThreadSystemTests.cpp)
 target_link_libraries(HeisenbergThreadSystemTests PRIVATE HeisenbergThreadSystem GTest::gtest_main)
 gtest_discover_tests(HeisenbergThreadSystemTests PROPERTIES TIMEOUT 15)
