@@ -1,4 +1,5 @@
 #include "VulkanTexture.hpp"
+#include "../../DriverApi/CopyLayout.hpp"
 #include "VulkanSync.hpp"
 #include <bit>
 #include <algorithm>
@@ -65,23 +66,9 @@ VkBufferImageCopy VulkanTexture::region(const PixelBufferDescriptor& p, const Vu
     auto [extent, offset, mip] = p.region;
     auto [w,h,z] = extent;
     auto [x,y,slice] = offset;
-    require(mip < desc.levels && p.format == desc.format &&
-            has(desc.usage, upload ? Usage::CopyDst : Usage::CopySrc), "Invalid pixel copy");
-    auto fits = [mip](uint32_t n, uint32_t start, uint32_t size) {
-        return n && uint64_t(start) + n <= std::max(1u, size >> mip);
-    };
-    require(fits(w,x,desc.size.width) && fits(h,y,desc.size.height) && fits(z,slice,desc.size.depth),
-            "Pixel copy outside mip");
-    uint32_t bytes = p.format == Format::R8 ? 1 : p.format == Format::RGBA16F ? 8 :
-                     p.format == Format::RGBA32F ? 16 : 4;
-    uint64_t pitch = p.rowBytes ? p.rowBytes : uint64_t(w)*bytes;
-    uint64_t rows = p.imageRows ? p.imageRows : h;
-    require(pitch >= uint64_t(w)*bytes && pitch <= INT32_MAX && rows >= h &&
-            pitch % bytes == 0 && p.offset % bytes == 0, "Invalid pixel pitch");
-    uint64_t lastRow = (z-1)*rows + h-1;
-    require(lastRow < UINT64_MAX / pitch, "Pixel offset overflow");
-    b.check(upload ? Usage::CopySrc : Usage::CopyDst, p.offset, lastRow*pitch + uint64_t(w)*bytes);
-    return {p.offset, p.rowBytes / bytes, p.imageRows, {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1},
+    auto layout = pixelLayout(p, desc, upload);
+    b.check(upload ? Usage::CopySrc : Usage::CopyDst, p.offset, layout.bytes);
+    return {p.offset, layout.rowPixels, p.imageRows, {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1},
             {int32_t(x),int32_t(y),int32_t(slice)}, {w,h,z}};
 }
 

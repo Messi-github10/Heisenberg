@@ -1,6 +1,7 @@
 #pragma once
 #include "HandleDebug.hpp"
 #include "HandleTypes.hpp"
+#include "../DriverApi/ResourceInfo.hpp"
 #include <vector>
 #include <mutex>
 
@@ -14,6 +15,8 @@ public:
         return Handle<K>(allocate(K, std::move(name)));
     }
     bool valid(ResourceId id) const;
+    bool pinned(ResourceId id) const;
+    std::shared_ptr<const ResourceInfo> acquire(ResourceId id) const;
     void check(ResourceId id);
     void close(ResourceId id);
     void recycle(ResourceId id);
@@ -21,9 +24,15 @@ public:
 
 private:
     friend class DriverApi;
+    void describe(ResourceInfo info);
+    void discard(ResourceId id);
     void reopen(ResourceId id);
     ResourceId allocate(Kind kind, std::string name);
-    struct Slot { ResourceId id; bool closed = false; };
+    struct Slot {
+        ResourceId id;
+        bool closed = false;
+        std::shared_ptr<const ResourceInfo> info;
+    };
     bool matches(ResourceId id) const;
     const uint64_t owner_;
     mutable std::mutex mutex_;

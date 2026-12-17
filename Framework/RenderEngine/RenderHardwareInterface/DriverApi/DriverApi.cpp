@@ -38,13 +38,31 @@ void DriverApi::requireSpace() {
     if (stream_.commands().size() == capacity_) throw std::length_error("Submit RenderHardwareInterface batch first");
 }
 
+namespace {
+template<class T> const T& describe(const HandleAllocator&, const T& d) { return d; }
+TextureDescriptor describe(const HandleAllocator&, const ExternalImage& d) { return d.descriptor; }
+ViewInfo describe(const HandleAllocator& handles, const ViewDescriptor& d) {
+    auto info = handles.acquire(d.texture.id());
+    return {d.texture, std::get<TextureDescriptor>(info->description), d.baseMip, d.levels};
+}
+ComputeLayout describe(const HandleAllocator&, const ProgramDescriptor& d) {
+    return {d.bindings, d.localSize, d.pushConstantBytes};
+}
+ComputeLayout describe(const HandleAllocator& handles, const PipelineState& d) {
+    return std::get<ComputeLayout>(handles.acquire(d.program.id())->description);
+}
+} // namespace
+
 #define RENDER_HARDWARE_INTERFACE_QUERY(name, result)
 #define RENDER_HARDWARE_INTERFACE_CREATE(name, handle, type) \
 handle DriverApi::name(type args, std::string label) { \
     requireSpace(); \
     validate(args); \
     auto id = handles_->reserve<Kind::handle>(std::move(label)); \
-    stream_.name(id, std::move(args)); \
+    try { \
+        handles_->describe({id.id(), describe(*handles_, args)}); \
+        stream_.name(id, std::move(args)); \
+    } catch (...) { handles_->discard(id.id()); throw; } \
     return id; \
 }
 #define RENDER_HARDWARE_INTERFACE_OP(name, type) \
@@ -64,6 +82,10 @@ void DriverApi::validate(const PipelineState& p) { handles_->check(p.program.id(
 void DriverApi::validate(const Barrier& b) { handles_->check(b.resource); }
 void DriverApi::validate(const Upload& u) { handles_->check(u.target.id()); }
 void DriverApi::validate(const Readback& r) { handles_->check(r.source.id()); }
+void DriverApi::validate(const CopyTexture& c) {
+    handles_->check(c.source.id());
+    handles_->check(c.target.id());
+}
 void DriverApi::validate(const CopyBuffer& c) {
     handles_->check(c.source.id());
     handles_->check(c.target.id());
@@ -100,8 +122,7 @@ void DriverApi::cancel() {
     for (auto& command : stream_.commands()) {
         std::visit([&](auto& op) {
             if constexpr (requires { op.id; }) {
-                handles_->close(op.id.id());
-                handles_->recycle(op.id.id());
+                handles_->discard(op.id.id());
             }
         }, command);
     }

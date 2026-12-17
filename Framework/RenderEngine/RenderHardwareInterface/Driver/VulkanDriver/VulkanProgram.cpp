@@ -17,6 +17,7 @@ VkDescriptorType descriptorType(BindingType type) {
 void VulkanProgram::create(const ProgramDescriptor& p) {
     require(p.stage == Stage::Compute && !p.entry.empty() && p.code.size() >= 5 &&
             p.code.front() == 0x07230203, "Expected compute SPIR-V");
+    pushConstantBytes = p.pushConstantBytes;
     bindings = p.bindings;
     entry = p.entry;
     std::set<uint32_t> slots;

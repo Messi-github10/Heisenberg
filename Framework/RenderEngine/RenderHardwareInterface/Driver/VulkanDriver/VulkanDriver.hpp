@@ -35,6 +35,7 @@ private:
     std::vector<ResourceId> borrowedIds_;
     std::vector<std::function<void()>> readbacks_;
     std::vector<std::shared_ptr<VulkanImageLease>> borrowed_;
+    Pipeline boundPipeline_;
     uint64_t point_ = 0;
     bool gpuFinished_ = false;
     bool exportedTimeline_ = false;

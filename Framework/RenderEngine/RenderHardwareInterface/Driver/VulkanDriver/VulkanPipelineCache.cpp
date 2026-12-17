@@ -29,6 +29,11 @@ std::shared_ptr<VulkanPipeline> VulkanPipelineCache::get(PipelineState key,
     VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     layout.setLayoutCount = 1;
     layout.pSetLayouts = &program->layout;
+    VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, program->pushConstantBytes};
+    if (push.size) {
+        layout.pushConstantRangeCount = 1;
+        layout.pPushConstantRanges = &push;
+    }
     checkVk(vkCreatePipelineLayout(program->device, &layout, nullptr, &out->layout), "pipeline layout");
     VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     info.layout = out->layout;

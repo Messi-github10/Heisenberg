@@ -3,6 +3,13 @@
 
 namespace heisenberg::RenderHardwareInterface {
 
+struct CopyTexture {
+    Texture source, target;
+    Region sourceRegion;
+    Offset targetOffset{};
+    uint32_t targetMip = 0;
+};
+
 // Packed color formats use one plane. Zero pitch means tightly packed rows.
 struct PixelBufferDescriptor {
     Buffer buffer;

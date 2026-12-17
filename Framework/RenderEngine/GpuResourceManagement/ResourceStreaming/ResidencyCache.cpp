@@ -29,7 +29,8 @@ void ResidencyCache::supersede(const ContentKey& key) {
 uint64_t ResidencyCache::evictable() const {
     uint64_t total = 0;
     for (auto& [key, e] : items_)
-        if (e.pin.use_count() == 1 && (e.rebuildable || e.stale)) total += e.pin->bytes;
+        if (e.pin.use_count() == 1 && !api_.pinned(e.pin->texture.id()) &&
+            (e.rebuildable || e.stale)) total += e.pin->bytes;
     return total;
 }
 
@@ -38,7 +39,8 @@ uint64_t ResidencyCache::evict(uint64_t target, bool shutdown) {
     std::vector<Iterator> candidates;
     for (auto it = items_.begin(); it != items_.end(); ++it) {
         auto& e = it->second;
-        if (e.pin.use_count() == 1 && (shutdown || e.rebuildable || e.stale)) candidates.push_back(it);
+        if (e.pin.use_count() == 1 && !api_.pinned(e.pin->texture.id()) &&
+            (shutdown || e.rebuildable || e.stale)) candidates.push_back(it);
     }
     std::ranges::sort(candidates, {}, [](Iterator it) {
         auto& e = it->second;

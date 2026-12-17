@@ -26,7 +26,7 @@ PoolStats ResourcePool::collect() {
         if (item.borrowed) {
             ++result.borrowed;
             result.borrowedBytes += item.bytes;
-        } else if (item.done.done.valid()) {
+        } else if (item.done.done.valid() || std::visit([&](auto h) { return api_.pinned(h.id()); }, item.handle)) {
             ++result.waiting;
             result.waitingBytes += item.bytes;
         } else {
@@ -44,7 +44,8 @@ Loan<typename Pool::Handle> ResourcePool::acquire(typename Pool::Descriptor d) {
     Item* best = nullptr;
     for (auto& [id, item] : items_) {
         auto* desc = std::get_if<typename Pool::Descriptor>(&item.desc);
-        if (desc && !item.retiring && !item.borrowed && !item.done.done.valid() && Pool::compatible(*desc, d) &&
+        if (desc && !item.retiring && !item.borrowed && !item.done.done.valid() &&
+            !api_.pinned(id) && Pool::compatible(*desc, d) &&
             (!best || item.bytes < best->bytes)) best = &item;
     }
     if (best) {
@@ -69,7 +70,7 @@ uint64_t ResourcePool::trim(uint64_t bytes) {
     uint64_t released = 0;
     for (auto it = items_.begin(); it != items_.end() && released < bytes && api_.remaining();) {
         auto& item = it->second;
-        if (item.retiring || item.borrowed || item.done.done.valid()) { ++it; continue; }
+        if (item.retiring || item.borrowed || item.done.done.valid() || api_.pinned(it->first)) { ++it; continue; }
         auto flag = api_.cancellationFlag();
         api_.destroy(it->first);
         item.cancelled = std::move(flag);
@@ -87,6 +88,7 @@ void ResourcePool::close() {
     for (auto& [id, item] : items_)
         if (item.done.done.valid()) item.done.wait();
     while (trim()) api_.submit().wait();
+    if (!items_.empty()) throw std::logic_error("Command lists still hold pool resources");
 }
 
 } // namespace heisenberg::GpuResourceManagement

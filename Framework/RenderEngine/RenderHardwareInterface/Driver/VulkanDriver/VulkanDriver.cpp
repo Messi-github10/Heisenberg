@@ -1,4 +1,5 @@
 #include "VulkanDriver.hpp"
+#include "../../DriverApi/CopyLayout.hpp"
 #include "../../Dispatcher/CommandStreamDispatcher.hpp"
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <Platform/Vulkan/VulkanQueueSync.hpp>
@@ -82,6 +83,12 @@ DriverCapabilities VulkanDriver::capabilities() const {
         if (flags & VK_FORMAT_FEATURE_TRANSFER_DST_BIT) usage = usage | Usage::CopyDst;
         caps.formats.push_back({format, usage, bool(flags & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)});
     }
+    auto& local = limits.maxComputeWorkGroupSize;
+    caps.maxLocalSize = {local[0], local[1], local[2]};
+    caps.maxInvocations = limits.maxComputeWorkGroupInvocations;
+    caps.maxPushConstantBytes = limits.maxPushConstantsSize;
+    caps.maxUniformRange = limits.maxUniformBufferRange;
+    caps.maxStorageRange = limits.maxStorageBufferRange;
     caps.readStats = allocator_.statsReader();
     caps.uniformAlignment = limits.minUniformBufferOffsetAlignment;
     caps.storageAlignment = limits.minStorageBufferOffsetAlignment;
@@ -89,6 +96,7 @@ DriverCapabilities VulkanDriver::capabilities() const {
 }
 
 void VulkanDriver::begin(uint64_t point) {
+    boundPipeline_ = {};
     gpuFinished_ = false;
     point_ = point;
     commands_.begin();
@@ -142,6 +150,10 @@ void VulkanDriver::createSampler(Sampler id, const SamplerDescriptor& d) {
     resources_.add(id, samplers_.get(device_, d));
 }
 void VulkanDriver::createProgram(Program id, const ProgramDescriptor& d) {
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(gpu_, &props);
+    require(d.pushConstantBytes % 4 == 0 && d.pushConstantBytes <= props.limits.maxPushConstantsSize,
+            "Invalid push constant range");
     auto program = std::make_shared<VulkanProgram>(device_);
     program->create(d);
     resources_.add(id, program);
@@ -189,6 +201,24 @@ void VulkanDriver::copyBuffer(const CopyBuffer& c) {
     vkCmdCopyBuffer(commands_.cmd, src->buffer, dst->buffer, 1, &copy);
 }
 
+void VulkanDriver::copyTexture(const CopyTexture& c) {
+    auto src = resources_.get<VulkanTexture>(c.source);
+    auto dst = resources_.get<VulkanTexture>(c.target);
+    validateTextureCopy(c, src->desc, dst->desc);
+    const auto& [extent, from, level] = c.sourceRegion;
+    const auto& to = c.targetOffset;
+    VkImageCopy copy{
+        {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1},
+        {int32_t(from.x), int32_t(from.y), int32_t(from.z)},
+        {VK_IMAGE_ASPECT_COLOR_BIT, c.targetMip, 0, 1},
+        {int32_t(to.x), int32_t(to.y), int32_t(to.z)},
+        {extent.width, extent.height, extent.depth}
+    };
+    VulkanSync::barrier(commands_.cmd);
+    vkCmdCopyImage(commands_.cmd, src->image, VK_IMAGE_LAYOUT_GENERAL,
+                   dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+}
+
 void VulkanDriver::pixels(const PixelBufferDescriptor& p, bool upload) {
     auto t = resources_.get<VulkanTexture>(p.texture);
     auto b = resources_.get<VulkanBuffer>(p.buffer);
@@ -208,9 +238,19 @@ void VulkanDriver::dispatch(const Dispatch& d) {
     vkGetPhysicalDeviceProperties(gpu_, &props);
     const auto& limit = props.limits.maxComputeWorkGroupCount;
     require(x && y && z && x <= limit[0] && y <= limit[1] && z <= limit[2], "Invalid workgroup counts");
-    auto descriptors = std::make_shared<VulkanDescriptors>(device_);
-    resources_.retain(descriptors);
-    descriptors->bind(commands_.cmd, resources_, d, gpu_);
+    auto pipeline = resources_.get<VulkanPipeline>(d.pipeline);
+    require(d.pushConstants.size() == pipeline->program->pushConstantBytes, "Push constant size mismatch");
+    if (d.reuseBindings) {
+        require(boundPipeline_ == d.pipeline && d.descriptors.empty(), "No compatible previous dispatch");
+    } else {
+        auto descriptors = std::make_shared<VulkanDescriptors>(device_);
+        resources_.retain(descriptors);
+        descriptors->bind(commands_.cmd, resources_, d, gpu_);
+        boundPipeline_ = d.pipeline;
+    }
+    if (!d.pushConstants.empty())
+        vkCmdPushConstants(commands_.cmd, pipeline->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                           pipeline->program->pushConstantBytes, d.pushConstants.data());
     VulkanSync::barrier(commands_.cmd);
     vkCmdDispatch(commands_.cmd, x, y, z);
 }
@@ -221,6 +261,7 @@ void VulkanDriver::barrier(const Barrier& b) {
 }
 
 void VulkanDriver::destroy(const ResourceId& id) {
+    boundPipeline_ = {};
     resources_.retire(id, point_);
 }
 

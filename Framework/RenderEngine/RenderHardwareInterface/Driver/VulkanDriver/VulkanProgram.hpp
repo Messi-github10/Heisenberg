@@ -13,6 +13,7 @@ struct VulkanProgram {
     VkShaderModule module{};
     VkDescriptorSetLayout layout{};
     std::vector<Binding> bindings;
+    uint32_t pushConstantBytes = 0;
     std::string entry;
 };
 

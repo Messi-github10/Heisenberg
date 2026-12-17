@@ -14,6 +14,9 @@ struct DriverCapabilities {
     std::vector<FormatSupport> formats;
     GpuResourceManagement::StatsReader readStats;
     uint64_t uniformAlignment = 1, storageAlignment = 1;
+    Groups maxLocalSize{};
+    uint32_t maxInvocations = 1, maxPushConstantBytes = 0;
+    uint64_t maxUniformRange = 0, maxStorageRange = 0;
 };
 
 } // namespace heisenberg::RenderHardwareInterface

@@ -32,6 +32,8 @@ public:
     }
     uint64_t recording() const { return recording_; }
     bool valid(ResourceId id) const { return handles_->valid(id); }
+    bool pinned(ResourceId id) const { return handles_->pinned(id); }
+    std::shared_ptr<const HandleAllocator> resources() const { return handles_; }
     bool idle() const { return stream_.empty(); }
     size_t remaining() const { return capacity_ - stream_.size(); }
     HandleDebug debug() const { return handles_->debug(); }
@@ -42,6 +44,7 @@ private:
     void validate(const Dispatch&);
     void validate(const PixelBufferDescriptor&);
     void validate(const CopyBuffer&);
+    void validate(const CopyTexture&);
     void validate(const Readback&);
     void validate(const Upload&);
     void validate(const Barrier&);
