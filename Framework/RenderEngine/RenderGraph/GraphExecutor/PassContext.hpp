@@ -24,6 +24,7 @@ public:
     hw::View view(GraphResourceHandle, hw::Access, Range = {}) const;
 private:
     friend class GraphExecutor;
+    friend class OfflineRecordingFixture;
     PassContext(const GraphResources& resources, const PassNode& pass, const PassParameters& params)
         : resources_(resources), pass_(pass), parameters_(params) {}
     NodeId check(GraphResourceHandle, ResourceType, hw::Access, Range) const;

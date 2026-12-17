@@ -1,0 +1,13 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x=8, local_size_y=8) in;
+layout(binding=0) uniform texture2D src;
+layout(binding=1, rgba16f) writeonly uniform image2D dst;
+layout(push_constant) uniform Params { float ev; };
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, imageSize(dst)))) return;
+    vec4 c = texelFetch(src, p, 0);
+    imageStore(dst, p, vec4(c.rgb * exp2(ev), c.a));
+}

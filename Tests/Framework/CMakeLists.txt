@@ -4,6 +4,15 @@ add_executable(HeisenbergRenderGraphCoreTests RenderGraph/RenderGraphCoreTests.c
 target_link_libraries(HeisenbergRenderGraphCoreTests PRIVATE HeisenbergRenderGraphCore GTest::gtest_main)
 gtest_discover_tests(HeisenbergRenderGraphCoreTests PROPERTIES TIMEOUT 15)
 
+add_subdirectory(ImageOperatorSystem)
+
+add_executable(HeisenbergImageOperatorDeviceTests RenderHardwareInterface/VulkanDriver/ImageOperatorDeviceTests.cpp)
+target_link_libraries(HeisenbergImageOperatorDeviceTests PRIVATE
+    HeisenbergImageOperatorSystem HeisenbergImageOperatorPrograms HeisenbergRenderGraph
+    HeisenbergVulkanDriver GTest::gtest_main)
+heisenberg_deploy_runtime(HeisenbergImageOperatorDeviceTests)
+gtest_discover_tests(HeisenbergImageOperatorDeviceTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
+
 add_executable(HeisenbergMultithreadedRenderingTests
     MultithreadedRendering/MultithreadedRenderingTests.cpp)
 target_link_libraries(HeisenbergMultithreadedRenderingTests PRIVATE
@@ -65,6 +74,11 @@ target_compile_definitions(HeisenbergRenderHardwareInterfaceTests PRIVATE RENDER
 add_dependencies(HeisenbergRenderHardwareInterfaceTests HeisenbergFilterShaders)
 heisenberg_deploy_runtime(HeisenbergRenderHardwareInterfaceTests)
 gtest_discover_tests(HeisenbergRenderHardwareInterfaceTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
+
+# Only executables that start a driver need the concrete backend.
+foreach(module MultithreadedRendering ParallelRendering RenderGraph RenderCommandSystem GpuResourceManagement RenderHardwareInterface)
+    target_link_libraries(Heisenberg${module}Tests PRIVATE HeisenbergVulkanDriver)
+endforeach()
 
 add_executable(HeisenbergThreadSystemTests ThreadSystemTests.cpp)
 target_link_libraries(HeisenbergThreadSystemTests PRIVATE HeisenbergThreadSystem GTest::gtest_main)

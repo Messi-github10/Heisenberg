@@ -1,0 +1,4 @@
+include(GoogleTest)
+add_executable(HeisenbergImageOperatorSystemTests ImageOperatorSystemTests.cpp)
+target_link_libraries(HeisenbergImageOperatorSystemTests PRIVATE HeisenbergImageOperatorSystem GTest::gtest_main)
+gtest_discover_tests(HeisenbergImageOperatorSystemTests PROPERTIES TIMEOUT 15)

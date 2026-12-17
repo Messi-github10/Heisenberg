@@ -1,0 +1,27 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x=8, local_size_y=8) in;
+layout(binding=0) uniform texture2D src;
+layout(binding=1, rgba16f) writeonly uniform image2D dst;
+layout(push_constant) uniform Params { ivec2 direction; int radius; float sigma; };
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(dst);
+    if (any(greaterThanEqual(p, size))) return;
+    if (radius == 0) {
+        imageStore(dst, p, texelFetch(src, p, 0));
+        return;
+    }
+    float s = sigma > 0.0 ? sigma : (float(radius) - 1.0) * 0.3 + 0.8;
+    vec4 sum = vec4(0);
+    float weights = 0.0;
+    for (int i = -radius; i <= radius; ++i) {
+        vec4 c = texelFetch(src, clamp(p + direction * i, ivec2(0), size - 1), 0);
+        float x = float(i) / s;
+        float w = exp(-0.5 * x * x);
+        sum += vec4(c.rgb * c.a, c.a) * w;
+        weights += w;
+    }
+    imageStore(dst, p, vec4(sum.a > 0.0 ? sum.rgb / sum.a : vec3(0), sum.a / weights));
+}

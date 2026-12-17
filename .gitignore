@@ -55,6 +55,7 @@ build/
 Build/
 build-*/
 cmake-build-debug/
+cmake-build-operators/
 cmake-build-release/
 
 # CMake generated files

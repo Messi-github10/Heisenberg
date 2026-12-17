@@ -2,7 +2,7 @@ file(GLOB_RECURSE FRAMEWORK_SOURCES CONFIGURE_DEPENDS *.cpp *.hpp)
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Test/")
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/ThreadSystem/")
 add_subdirectory(ThreadSystem)
-list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/RenderEngine/(RenderHardwareInterface|GpuResourceManagement|RenderCommandSystem|MultithreadedRendering|ParallelRendering|RenderGraph)/")
+list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/RenderEngine/(RenderHardwareInterface|GpuResourceManagement|RenderCommandSystem|MultithreadedRendering|ParallelRendering|RenderGraph|ImageOperatorSystem)/")
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/(Platform/Vulkan/VulkanContext|Models/(TimelineSettings|ClipAppearance|BlendMode|Interpolation))\\.cpp$")
 add_library(HeisenbergClipAppearance STATIC Models/ClipAppearance.cpp Models/BlendMode.cpp Models/Interpolation.cpp)
 target_include_directories(HeisenbergClipAppearance PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -19,6 +19,7 @@ add_subdirectory(RenderEngine/RenderHardwareInterface)
 add_subdirectory(RenderEngine/RenderCommandSystem)
 add_subdirectory(RenderEngine/ParallelRendering)
 add_subdirectory(RenderEngine/RenderGraph)
+add_subdirectory(RenderEngine/ImageOperatorSystem)
 add_subdirectory(RenderEngine/MultithreadedRendering)
 
 set(VULKAN_SDK_PATH "D:/Environment/VulkanSDK" CACHE PATH
@@ -39,6 +40,7 @@ find_program(SPIRV_CROSS
     REQUIRED
 )
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_subdirectory(RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/OperatorPrograms OperatorPrograms)
 
 set(FILTER_SHADER_SOURCE_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/RenderEngine/FilterGraph/Vulkan/Shaders")
@@ -162,6 +164,7 @@ target_include_directories(HeisenbergFramework PUBLIC
 target_link_libraries(HeisenbergFramework PUBLIC
     HeisenbergMultithreadedRendering
     HeisenbergRenderCommandSystem
+    HeisenbergImageOperatorSystem
     HeisenbergRenderHardwareInterface
     HeisenbergGpuResourceManagement
     HeisenbergThreadSystem
@@ -176,6 +179,7 @@ target_link_libraries(HeisenbergFramework PUBLIC
     dxgi
     OpenColorIO::OpenColorIO
     heisenberg_shaderc
+    PRIVATE HeisenbergVulkanDriver HeisenbergImageOperatorPrograms
 )
 
 target_compile_definitions(HeisenbergFramework PUBLIC

@@ -24,6 +24,7 @@ public:
 
 private:
     friend class DriverApi;
+    friend class OfflineRecordingFixture;
     void describe(ResourceInfo info);
     void discard(ResourceId id);
     void reopen(ResourceId id);

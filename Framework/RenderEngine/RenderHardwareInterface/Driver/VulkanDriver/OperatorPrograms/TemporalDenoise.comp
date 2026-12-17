@@ -1,0 +1,29 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x=8, local_size_y=8) in;
+layout(binding=0) uniform texture2D a;
+layout(binding=1) uniform texture2D b;
+layout(binding=2) uniform texture2D c;
+#if FRAMES == 5
+layout(binding=3) uniform texture2D d;
+layout(binding=4) uniform texture2D e;
+#endif
+layout(binding=FRAMES, rgba16f) writeonly uniform image2D dst;
+
+// Binomial temporal filter, with the current frame at the center.
+vec4 sampleFrame(texture2D source, ivec2 p) {
+    vec4 color = texelFetch(source, p, 0);
+    return vec4(color.rgb * color.a, color.a);
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, imageSize(dst)))) return;
+#if FRAMES == 5
+    vec4 sum = (sampleFrame(a,p) + 4.0 * sampleFrame(b,p) + 6.0 * sampleFrame(c,p)
+                + 4.0 * sampleFrame(d,p) + sampleFrame(e,p)) / 16.0;
+#else
+    vec4 sum = (sampleFrame(a,p) + 2.0 * sampleFrame(b,p) + sampleFrame(c,p)) / 4.0;
+#endif
+    imageStore(dst, p, vec4(sum.a > 0.0 ? sum.rgb / sum.a : vec3(0), sum.a));
+}

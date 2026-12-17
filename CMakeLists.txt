@@ -7,6 +7,18 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 include(CTest)
 enable_testing()
 
+option(HEISENBERG_IMAGE_OPERATORS_ONLY "Build the device-independent image operators and CPU tests" OFF)
+if(HEISENBERG_IMAGE_OPERATORS_ONLY)
+    foreach(module GpuResourceManagement RenderHardwareInterface RenderCommandSystem RenderGraph ImageOperatorSystem)
+        add_subdirectory(Framework/RenderEngine/${module})
+    endforeach()
+    if(BUILD_TESTING)
+        include(CMake/GoogleTestDependency.cmake)
+        add_subdirectory(Tests/Framework/ImageOperatorSystem)
+    endif()
+    return()
+endif()
+
 option(HEISENBERG_BUILD_UI "Build the Qt desktop application and its tests" ON)
 include(CMake/DeployRuntime.cmake)
 
