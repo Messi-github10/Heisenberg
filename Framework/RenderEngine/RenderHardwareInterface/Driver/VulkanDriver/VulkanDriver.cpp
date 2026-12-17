@@ -103,7 +103,7 @@ void VulkanDriver::begin(uint64_t point) {
     VulkanSync::barrier(commands_.cmd);
 }
 
-void VulkanDriver::finish() {
+void VulkanDriver::submitBatch() {
     // A borrowed image and all of its views must be closed in the borrowing batch.
     for (auto id : borrowedIds_)
         require(!resources_.contains(id), "Borrowed image or view escaped its batch");
@@ -113,6 +113,9 @@ void VulkanDriver::finish() {
     commands_.submit(point_);
     resources_.submitted(point_);
     for (auto& lease : borrowed_) lease->tracking.submitted(point_);
+}
+
+void VulkanDriver::finish() {
     commands_.sync.wait(point_);
     commands_.submitted = 0;
     gpuFinished_ = true;

@@ -3,7 +3,7 @@
 #include <RenderEngine/RenderEngine.hpp>
 #include <atomic>
 #include <mutex>
-#include "RenderEngine/RenderThread.hpp"
+#include "RenderEngine/MultithreadedRendering/RenderThread/RenderThread.hpp"
 #include "Platform/Vulkan/VulkanContext.hpp"
 #include <Utiles/Logger/Logger.hpp>
 #include <chrono>
@@ -625,7 +625,7 @@ private:
         videoHeight_ = 0;
     }
 
-    mutable renderer::RenderThread render_;
+    mutable MultithreadedRendering::RenderThread render_;
     std::shared_ptr<Events> events_ = std::make_shared<Events>();
     std::unique_ptr<VideoEngine> playback_;
     std::unique_ptr<renderer::RenderEngine> renderEngine_;

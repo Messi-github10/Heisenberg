@@ -9,6 +9,10 @@ namespace heisenberg::RenderHardwareInterface {
 class DriverApi {
 public:
     DriverApi(ThreadManager& manager, uint64_t instance, DriverConfig config = {});
+    // Split startup for an externally managed driver entry. Wait before recording.
+    explicit DriverApi(DriverConfig config);
+    ThreadEntry entry();
+    void waitReady();
     ~DriverApi();
     DriverApi(const DriverApi&) = delete;
     DriverApi& operator=(const DriverApi&) = delete;
@@ -31,12 +35,12 @@ public:
         return cancelled_;
     }
     uint64_t recording() const { return recording_; }
-    bool valid(ResourceId id) const { return handles_->valid(id); }
-    bool pinned(ResourceId id) const { return handles_->pinned(id); }
+    bool valid(ResourceId id) const { return handles_ && handles_->valid(id); }
+    bool pinned(ResourceId id) const { return handles_ && handles_->pinned(id); }
     std::shared_ptr<const HandleAllocator> resources() const { return handles_; }
     bool idle() const { return stream_.empty(); }
     size_t remaining() const { return capacity_ - stream_.size(); }
-    HandleDebug debug() const { return handles_->debug(); }
+    HandleDebug debug() const { return handles_ ? handles_->debug() : HandleDebug{}; }
 
 private:
     void validate(const ViewDescriptor&);
@@ -52,6 +56,9 @@ private:
     template<class T> void validate(const T&) {}
     void requireSpace();
     DriverCapabilities capabilities_;
+    using Startup = std::pair<DriverCapabilities, std::shared_ptr<HandleAllocator>>;
+    DriverConfig config_;
+    std::future<Startup> ready_;
     std::shared_ptr<HandleAllocator> handles_;
     std::shared_ptr<CommandBufferQueue> queue_;
     CommandStream stream_;

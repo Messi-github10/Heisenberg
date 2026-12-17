@@ -10,6 +10,7 @@ public:
     virtual ~Driver() = default;
     virtual const Dispatcher& dispatcher() const = 0;
     virtual void begin(uint64_t point) = 0;
+    virtual void submitBatch() = 0;
     // Return after GPU completion, including readback visibility.
     virtual void finish() = 0;
     HandleAllocator& handles() { return *handles_; }

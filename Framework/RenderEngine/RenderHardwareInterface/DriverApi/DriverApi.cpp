@@ -3,14 +3,27 @@
 namespace heisenberg::RenderHardwareInterface {
 
 DriverApi::DriverApi(ThreadManager& manager, uint64_t instance, DriverConfig config)
-    : queue_(std::make_shared<CommandBufferQueue>(config.commandCapacity)),
-      capacity_(config.commandCapacity) {
-    using Startup = std::pair<DriverCapabilities, std::shared_ptr<HandleAllocator>>;
-    auto startup = std::make_shared<std::promise<Startup>>();
-    auto ready = startup->get_future();
+    : DriverApi(config) {
     ThreadKey key{ThreadRole::Driver, instance};
-    manager.startThread(key, "RenderHardwareInterface Driver", {
-        [queue = queue_, config, startup](std::stop_token stop) {
+    manager.startThread(key, "RenderHardwareInterface Driver", entry());
+    try {
+        waitReady();
+    } catch (...) {
+        manager.stopThread(key);
+        throw;
+    }
+}
+
+DriverApi::DriverApi(DriverConfig config)
+    : config_(config), queue_(std::make_shared<CommandBufferQueue>(config.commandCapacity)),
+      capacity_(config.commandCapacity) {}
+
+ThreadEntry DriverApi::entry() {
+    if (ready_.valid() || handles_ || closed_) throw std::logic_error("Driver already started or closed");
+    auto startup = std::make_shared<std::promise<Startup>>();
+    ready_ = startup->get_future();
+    return {
+        [queue = queue_, config = config_, startup](std::stop_token stop) {
             std::unique_ptr<DriverBase> backend;
             try {
                 backend = createDriver(config);
@@ -22,19 +35,17 @@ DriverApi::DriverApi(ThreadManager& manager, uint64_t instance, DriverConfig con
             std::stop_callback close(stop, [&] { queue->close(); });
             backend->consume(*queue);
         }, {}, {}
-    });
-    try {
-        std::tie(capabilities_, handles_) = ready.get();
-    } catch (...) {
-        manager.stopThread(key);
-        throw;
-    }
+    };
+}
+
+void DriverApi::waitReady() {
+    std::tie(capabilities_, handles_) = ready_.get();
 }
 
 DriverApi::~DriverApi() { close(); }
 
 void DriverApi::requireSpace() {
-    if (closed_ || queue_->closed()) throw std::logic_error("RenderHardwareInterface closed");
+    if (!handles_ || closed_ || queue_->closed()) throw std::logic_error("RenderHardwareInterface unavailable");
     if (stream_.commands().size() == capacity_) throw std::length_error("Submit RenderHardwareInterface batch first");
 }
 
@@ -108,6 +119,7 @@ void DriverApi::validate(const Dispatch& d) {
 }
 
 Completion DriverApi::submit(CallbackHandler callback) {
+    if (!handles_) throw std::logic_error("Driver not ready");
     auto result = queue_->publish(stream_, std::move(callback));
     result.owner = handles_->owner();
     result.recording = recording_++;

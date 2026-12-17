@@ -1,5 +1,12 @@
 include(GoogleTest)
 
+add_executable(HeisenbergMultithreadedRenderingTests
+    MultithreadedRendering/MultithreadedRenderingTests.cpp)
+target_link_libraries(HeisenbergMultithreadedRenderingTests PRIVATE
+    HeisenbergMultithreadedRendering GTest::gtest_main)
+heisenberg_deploy_runtime(HeisenbergMultithreadedRenderingTests)
+gtest_discover_tests(HeisenbergMultithreadedRenderingTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
+
 set(command_test_spv "${CMAKE_CURRENT_BINARY_DIR}/command_compute.spv")
 add_custom_command(OUTPUT "${command_test_spv}"
     COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2

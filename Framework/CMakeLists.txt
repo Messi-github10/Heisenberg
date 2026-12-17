@@ -2,10 +2,17 @@ file(GLOB_RECURSE FRAMEWORK_SOURCES CONFIGURE_DEPENDS *.cpp *.hpp)
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Test/")
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/ThreadSystem/")
 add_subdirectory(ThreadSystem)
-list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/(RenderEngine/(RenderHardwareInterface|GpuResourceManagement|RenderCommandSystem)/|Platform/Vulkan/VulkanContext.cpp$)")
+list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/(RenderEngine/(RenderHardwareInterface|GpuResourceManagement|RenderCommandSystem|MultithreadedRendering)/|Platform/Vulkan/VulkanContext.cpp$|Models/TimelineSettings.cpp$)")
+add_library(HeisenbergTimelineSettings STATIC Models/TimelineSettings.cpp)
+target_include_directories(HeisenbergTimelineSettings PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HeisenbergTimelineSettings PUBLIC ffmpeg)
+if(MSVC)
+    target_compile_options(HeisenbergTimelineSettings PUBLIC /utf-8)
+endif()
 add_subdirectory(RenderEngine/GpuResourceManagement)
 add_subdirectory(RenderEngine/RenderHardwareInterface)
 add_subdirectory(RenderEngine/RenderCommandSystem)
+add_subdirectory(RenderEngine/MultithreadedRendering)
 
 set(VULKAN_SDK_PATH "D:/Environment/VulkanSDK" CACHE PATH
     "Path to the Vulkan SDK used to compile filter shaders")
@@ -146,6 +153,7 @@ target_include_directories(HeisenbergFramework PUBLIC
 )
 
 target_link_libraries(HeisenbergFramework PUBLIC
+    HeisenbergMultithreadedRendering
     HeisenbergRenderCommandSystem
     HeisenbergRenderHardwareInterface
     HeisenbergGpuResourceManagement

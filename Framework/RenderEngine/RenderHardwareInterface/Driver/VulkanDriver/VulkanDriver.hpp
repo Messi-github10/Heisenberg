@@ -12,6 +12,7 @@ public:
     ~VulkanDriver() override;
     const Dispatcher& dispatcher() const override;
     void begin(uint64_t point) override;
+    void submitBatch() override;
     void finish() override;
 #define RENDER_HARDWARE_INTERFACE_QUERY(name, result) result name() const override;
 #define RENDER_HARDWARE_INTERFACE_CREATE(name, handle, type) void name(handle, const type&) override;

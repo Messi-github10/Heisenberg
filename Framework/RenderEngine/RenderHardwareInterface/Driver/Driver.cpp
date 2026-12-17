@@ -9,7 +9,6 @@ void DriverBase::consume(CommandBufferQueue& queue) {
             try {
                 begin(batch->point);
                 for (auto part : queue.parts(*batch)) CommandStream::replay(*this, part);
-                finish();
             } catch (...) {
                 failure = std::current_exception();
                 queue.close();
@@ -17,6 +16,21 @@ void DriverBase::consume(CommandBufferQueue& queue) {
             }
         }
         queue.release(*batch);
+        // Replay has copied uploads and retained readbacks and external leases.
+        // The producer can refill the ring while this batch is on the GPU.
+        if (!failure) {
+            try {
+                submitBatch();
+                if (batch->callback.submitted) {
+                    try { batch->callback.submitted(); } catch (...) {}
+                }
+                finish();
+            } catch (...) {
+                failure = std::current_exception();
+                queue.close();
+                abortBatch();
+            }
+        }
         if (failure) batch->promise.set_exception(failure);
         else batch->promise.set_value();
         auto& callback = batch->callback;
