@@ -2,6 +2,8 @@
 #include "../FrameScheduler/FrameRequest.hpp"
 #include <RenderEngine/RenderCommandSystem/CommandList/CommandList.hpp>
 #include <ThreadSystem/JobSystem/JobHandle.hpp>
+#include <RenderEngine/RenderGraph/GraphExecutor/GraphExecutor.hpp>
+#include <RenderEngine/ParallelRendering/WorkPartitioner/PartitionPolicy.hpp>
 
 namespace heisenberg::MultithreadedRendering {
 
@@ -25,6 +27,10 @@ struct RenderFrameContext {
     FrameStatistics stats;
     std::vector<BuiltBatch> commands;
     FrameOutput output;
+    std::shared_ptr<heisenberg::RenderGraph::GraphResources> graphResources;
+    using GraphFactory = std::function<RenderGraph::GraphRequest(std::span<const ParallelRendering::PreparedLayer>)>;
+    GraphFactory planGraph;
+    ParallelRendering::PartitionPolicy graphPolicy;
     std::optional<JobHandle> job;
     bool built = false, published = false;
     std::vector<FrameSubmission> submissions;

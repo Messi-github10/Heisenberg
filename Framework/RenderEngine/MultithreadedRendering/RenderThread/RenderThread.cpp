@@ -187,6 +187,8 @@ void RenderThread::publishReady() {
             } catch (...) { f.fail(std::current_exception()); }
         }
         f.commands.clear();
+        try { frames.builder.finish(f); }
+        catch (...) { f.fail(std::current_exception()); }
         f.published = true;
     }
     pipeline.drain([this](Delivery d) {
@@ -235,8 +237,19 @@ void RenderThread::built(std::shared_ptr<pr::RenderTaskContext> ctx, pr::Stage s
         else if (result.status == JobStatus::Rejected) throw std::runtime_error("Frame job rejected");
         else if (result.status != JobStatus::Succeeded) f->fail(result.error);
         else if (stage == pr::Stage::Prepare) {
-            ctx->resolve(ctx->prepared, ctx->bindings);
-            ctx->resolve = {};
+            if (f->planGraph) {
+                FramePlan plan;
+                plan.graph = f->planGraph(ctx->prepared);
+                f->planGraph = {};
+                plan.policy = f->graphPolicy;
+                plan.output = std::move(f->output);
+                frames.builder.collect(*f,*ctx);
+                f->commands.clear();
+                ctx = frames.builder.prepare(*f,std::move(plan),driver(),manager_->jobs().workerCount());
+            } else {
+                ctx->resolve(ctx->prepared, ctx->bindings);
+                ctx->resolve = {};
+            }
             status = currentStatus(*f);
             if (status == FrameStatus::Succeeded) {
                 build(*f, ctx, pr::Stage::Build);
@@ -277,7 +290,7 @@ void RenderThread::pump() {
         try {
             auto plan = frames.planner(*frame.request.snapshot, frame.id);
             auto ctx = frames.builder.prepare(frame, std::move(plan), driver(), manager_->jobs().workerCount());
-            auto stage = ctx->resolve ? pr::Stage::Prepare : pr::Stage::PrepareAndBuild;
+            auto stage = ctx->resolve || frame.planGraph ? pr::Stage::Prepare : pr::Stage::PrepareAndBuild;
             build(frame, std::move(ctx), stage);
         } catch (...) {
             frame.fail(std::current_exception());

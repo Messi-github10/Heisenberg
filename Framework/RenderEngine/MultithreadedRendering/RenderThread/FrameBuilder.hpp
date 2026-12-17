@@ -3,10 +3,12 @@
 #include "../DriverThread/DriverThread.hpp"
 #include <RenderEngine/ParallelRendering/RenderTaskGraph/RenderTaskGraph.hpp>
 #include <map>
+#include <RenderEngine/RenderGraph/GraphExecutor/GraphExecutor.hpp>
 
 namespace heisenberg::MultithreadedRendering {
 
 namespace pr = heisenberg::ParallelRendering;
+namespace rg = heisenberg::RenderGraph;
 using BuildList = std::function<void(const RenderSnapshot&, rc::CommandBuilder&, std::stop_token)>;
 struct PassPlan {
     uint64_t pass;
@@ -23,6 +25,9 @@ struct FramePlan {
     FrameOutput output;
     pr::PartitionPolicy policy;
     pr::ResolveBindings resolve;
+    std::optional<rg::GraphRequest> graph;
+    RenderFrameContext::GraphFactory planGraph;
+    std::vector<pr::LayerWork> preparation;
 };
 
 // Plan order is supplied by the caller. Jobs write to fixed, disjoint positions.
@@ -35,7 +40,9 @@ public:
     static void publish(RenderFrameContext&, FramePipeline&, DriverThread&,
                         const DriverThread::Post&, const DriverThread::Progress&,
                         const std::function<FrameStatus()>& currentStatus);
+    void finish(RenderFrameContext&);
 private:
+    std::unique_ptr<rg::GraphExecutor> graphExecutor_;
     std::weak_ptr<const CompositionPlan> cachedPlan_;
     std::map<std::pair<std::string, std::string>, std::shared_ptr<const PreparedClipAppearance>> samplers_;
 };

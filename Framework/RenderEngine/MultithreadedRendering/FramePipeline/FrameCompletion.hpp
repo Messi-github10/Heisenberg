@@ -5,6 +5,7 @@
 #include <Common/VideoFrame.hpp>
 #include <functional>
 #include <string>
+#include <RenderEngine/RenderGraph/GraphResources/GraphResources.hpp>
 
 namespace heisenberg::MultithreadedRendering {
 
@@ -14,6 +15,7 @@ struct FrameOutput {
     std::shared_ptr<const VideoFrame> image;
     hw::Texture texture;
     GpuResourceManagement::ResourcePointer<const hw::ResourceInfo> hold;
+    std::vector<heisenberg::RenderGraph::GraphOutput> graphOutputs;
 };
 
 struct FrameCompletion {

@@ -10,6 +10,7 @@ add_library(HeisenbergMultithreadedRendering STATIC
 )
 target_link_libraries(HeisenbergMultithreadedRendering PUBLIC
     HeisenbergParallelRendering
+    HeisenbergRenderGraph
 )
 if(MSVC)
     target_compile_options(HeisenbergMultithreadedRendering PRIVATE /bigobj)

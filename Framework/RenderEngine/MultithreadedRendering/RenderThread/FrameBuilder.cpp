@@ -5,6 +5,29 @@ namespace heisenberg::MultithreadedRendering {
 
 std::shared_ptr<pr::RenderTaskContext> FrameBuilder::prepare(RenderFrameContext& f, FramePlan plan,
                                                              hw::DriverApi& api, size_t workers) {
+    if (plan.planGraph) {
+        if (plan.graph || !plan.batches.empty() || plan.resolve)
+            throw std::invalid_argument("Graph preparation requires a dedicated frame");
+        f.planGraph = std::move(plan.planGraph);
+        f.graphPolicy = plan.policy;
+        plan.batches.emplace_back().passes.push_back({0,{},std::move(plan.preparation)});
+    } else if (plan.graph) {
+        if (!plan.batches.empty() || plan.resolve)
+            throw std::invalid_argument("A frame cannot mix a render graph with manual batches or resolve callbacks");
+        if (!graphExecutor_) graphExecutor_ = std::make_unique<rg::GraphExecutor>(api);
+        f.graphResources = graphExecutor_->bind(*plan.graph);
+        BatchPlan batch;
+        auto& graph = *f.graphResources;
+        for (size_t i = 0; i < graph.plan().order.size(); ++i) {
+            const auto& pass = graph.plan().order[i];
+            auto params = std::move(plan.graph->parameters.at(pass.id));
+            PassPlan work;
+            work.pass = pass.id;
+            work.work.push_back(rg::GraphExecutor::work(f.graphResources,i,std::move(params)));
+            batch.passes.push_back(std::move(work));
+        }
+        plan.batches.push_back(std::move(batch));
+    }
     if (plan.batches.empty()) throw std::invalid_argument("Missing frame batches");
     auto ctx = std::make_shared<pr::RenderTaskContext>();
     ctx->frame = f.id;
@@ -88,7 +111,16 @@ void FrameBuilder::publish(RenderFrameContext& f, FramePipeline& pipeline, Drive
             }
             auto& batch = f.commands[i];
             for (auto& upload : batch.uploads) api.upload(std::move(upload));
-            for (auto& pass : batch.passes) rc::CommandExecutor::execute({api, pass.pass}, pass.lists);
+            for (size_t p = 0; p < batch.passes.size(); ++p) {
+                auto& pass = batch.passes[p];
+                if (f.graphResources) rg::GraphExecutor::barriers(api,*f.graphResources,
+                    f.graphResources->barriers().at(p).before);
+                rc::CommandExecutor::execute({api, pass.pass}, pass.lists);
+                if (f.graphResources) rg::GraphExecutor::barriers(api,*f.graphResources,
+                    f.graphResources->barriers().at(p).after);
+            }
+            if (f.graphResources && batch.passes.empty())
+                rg::GraphExecutor::barriers(api,*f.graphResources,f.graphResources->barriers().front().after);
             for (auto& read : batch.readbacks) api.readback(std::move(read));
             pipeline.record(driver.publish(f.id, i, i+1 == f.commands.size(), post, progress));
         }
@@ -96,6 +128,21 @@ void FrameBuilder::publish(RenderFrameContext& f, FramePipeline& pipeline, Drive
         // Only the current recording rolls back. Published batches remain on the frame.
         api.cancel();
         throw;
+    }
+}
+
+void FrameBuilder::finish(RenderFrameContext& f) {
+    if (!f.graphResources) return;
+    auto resources = std::move(f.graphResources);
+    hw::Completion point;
+    if (!f.submissions.empty()) point = f.submissions.back().point;
+    f.output.graphOutputs = graphExecutor_->finish(*resources,point);
+    for (const auto& output : f.output.graphOutputs) {
+        if (output.handle.type == rg::ResourceType::Image) {
+            f.output.texture = std::get<hw::Texture>(output.resource);
+            f.output.hold = output.hold;
+            break;
+        }
     }
 }
 

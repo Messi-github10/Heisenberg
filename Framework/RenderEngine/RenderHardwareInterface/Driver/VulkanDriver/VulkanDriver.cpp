@@ -260,7 +260,36 @@ void VulkanDriver::dispatch(const Dispatch& d) {
 
 void VulkanDriver::barrier(const Barrier& b) {
     require(b.resource.kind == Kind::Buffer || b.resource.kind == Kind::Texture, "Expected buffer or texture");
-    VulkanSync::barrier(commands_.cmd, VulkanSync::access(b.before), VulkanSync::access(b.after));
+    if (b.alias) return VulkanSync::barrier(commands_.cmd);
+    auto count = [&](uint64_t size) {
+        require(b.offset < size && b.count && (b.count == UINT64_MAX || b.count <= size-b.offset),
+                "Invalid barrier range");
+        return b.count == UINT64_MAX ? size-b.offset : b.count;
+    };
+    auto fill = [&](auto& barrier) {
+        barrier.srcAccessMask = VulkanSync::access(b.before);
+        barrier.dstAccessMask = VulkanSync::access(b.after);
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    };
+    constexpr auto stages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    if (b.resource.kind == Kind::Buffer) {
+        auto buffer = resources_.get<VulkanBuffer>(restore<Buffer>(b.resource));
+        VkBufferMemoryBarrier barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+        fill(barrier);
+        barrier.buffer = buffer->buffer;
+        barrier.offset = b.offset;
+        barrier.size = count(buffer->desc.size);
+        vkCmdPipelineBarrier(commands_.cmd, stages, stages, 0, 0, nullptr, 1, &barrier, 0, nullptr);
+    } else {
+        auto image = resources_.get<VulkanTexture>(restore<Texture>(b.resource));
+        VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        fill(barrier);
+        barrier.image = image->image;
+        barrier.oldLayout = barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, uint32_t(b.offset),
+                                    uint32_t(count(image->desc.levels)), 0, 1};
+        vkCmdPipelineBarrier(commands_.cmd, stages, stages, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    }
 }
 
 void VulkanDriver::destroy(const ResourceId& id) {

@@ -1,5 +1,9 @@
 include(GoogleTest)
 
+add_executable(HeisenbergRenderGraphCoreTests RenderGraph/RenderGraphCoreTests.cpp)
+target_link_libraries(HeisenbergRenderGraphCoreTests PRIVATE HeisenbergRenderGraphCore GTest::gtest_main)
+gtest_discover_tests(HeisenbergRenderGraphCoreTests PROPERTIES TIMEOUT 15)
+
 add_executable(HeisenbergMultithreadedRenderingTests
     MultithreadedRendering/MultithreadedRenderingTests.cpp)
 target_link_libraries(HeisenbergMultithreadedRenderingTests PRIVATE
@@ -22,6 +26,14 @@ target_link_libraries(HeisenbergParallelRenderingTests PRIVATE
 target_compile_definitions(HeisenbergParallelRenderingTests PRIVATE COMMAND_TEST_SPV="${command_test_spv}")
 heisenberg_deploy_runtime(HeisenbergParallelRenderingTests)
 gtest_discover_tests(HeisenbergParallelRenderingTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
+
+add_executable(HeisenbergRenderGraphTests RenderGraph/RenderGraphTests.cpp)
+add_dependencies(HeisenbergRenderGraphTests HeisenbergCommandTestShader)
+target_link_libraries(HeisenbergRenderGraphTests PRIVATE
+    HeisenbergMultithreadedRendering GTest::gtest_main)
+target_compile_definitions(HeisenbergRenderGraphTests PRIVATE COMMAND_TEST_SPV="${command_test_spv}")
+heisenberg_deploy_runtime(HeisenbergRenderGraphTests)
+gtest_discover_tests(HeisenbergRenderGraphTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
 
 add_executable(HeisenbergRenderCommandSystemTests RenderCommandSystem/RenderCommandSystemTests.cpp)
 target_link_libraries(HeisenbergRenderCommandSystemTests PRIVATE

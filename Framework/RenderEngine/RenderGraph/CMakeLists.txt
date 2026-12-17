@@ -1,0 +1,24 @@
+add_library(HeisenbergRenderGraphCore STATIC
+    GraphBuilder/GraphBuilder.cpp
+    DependencyGraph/DependencyGraph.cpp
+    GraphCompiler/GraphCompiler.cpp
+    GraphCompiler/GraphPlanCache.cpp
+    GraphCompiler/ResourceLifetimeAnalysis.cpp
+    BarrierPlanner/BarrierPlanner.cpp
+)
+target_link_libraries(HeisenbergRenderGraphCore PUBLIC HeisenbergGpuResourcePlanning)
+if(MSVC)
+    target_compile_options(HeisenbergRenderGraphCore PUBLIC /utf-8)
+endif()
+
+add_library(HeisenbergRenderGraph STATIC
+    GraphResources/GraphResources.cpp
+    GraphExecutor/PassContext.cpp
+    GraphExecutor/GraphExecutor.cpp
+)
+target_link_libraries(HeisenbergRenderGraph PUBLIC
+    HeisenbergRenderGraphCore HeisenbergGpuResourceManagement HeisenbergParallelRendering
+)
+if(MSVC)
+    target_compile_options(HeisenbergRenderGraph PRIVATE /bigobj)
+endif()

@@ -9,7 +9,8 @@ namespace heisenberg::GpuResourceManagement {
 
 namespace {
 bool compatible(const TransientResource& a, const TransientResource& b) {
-    if (!a.allowAlias || !b.allowAlias || a.descriptor.index() != b.descriptor.index()) return false;
+    if (!a.allowAlias || !b.allowAlias || a.reuseClass != b.reuseClass ||
+        a.descriptor.index() != b.descriptor.index()) return false;
     if (auto* d = std::get_if<hw::BufferDescriptor>(&a.descriptor)) {
         auto& e = std::get<hw::BufferDescriptor>(b.descriptor);
         return !d->dedicated && !e.dedicated && d->host == e.host;
