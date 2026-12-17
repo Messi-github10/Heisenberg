@@ -2,7 +2,7 @@
 #include "VulkanTexture.hpp"
 #include "VulkanCommands.hpp"
 #include <RenderEngine/FilterGraph/Common/FilterCommon.hpp>
-#include <atomic>
+#include <RenderEngine/GpuResourceManagement/ResourceLifetime/ExternalImageLease.hpp>
 #include <Platform/D3D11/D3D11VulkanInterop.hpp>
 extern "C" {
 #include <libplacebo/vulkan.h>
@@ -13,7 +13,8 @@ namespace heisenberg::RenderHardwareInterface {
 struct VulkanImageLease final : ImageLease {
     filtergraph::VulkanImageRef image;
     std::function<void(filtergraph::VulkanSyncPoint)> giveBack;
-    std::atomic_bool claimed = false;
+    GpuResourceManagement::ExternalImageLease tracking;
+    explicit VulkanImageLease(const filtergraph::VulkanImageRef&);
     ~VulkanImageLease() override;
     void release(filtergraph::VulkanSyncPoint completed = {});
 };

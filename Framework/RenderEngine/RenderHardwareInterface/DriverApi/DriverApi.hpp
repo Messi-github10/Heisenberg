@@ -24,6 +24,16 @@ public:
     Completion submit(CallbackHandler callback = {});
     void cancel();
     void close();
+    // Producer-side observers can distinguish rollback from normal submission,
+    // even after later batches have been recorded.
+    std::shared_ptr<const bool> cancellationFlag() {
+        if (!cancelled_) cancelled_ = std::make_shared<bool>(false);
+        return cancelled_;
+    }
+    uint64_t recording() const { return recording_; }
+    bool valid(ResourceId id) const { return handles_->valid(id); }
+    bool idle() const { return stream_.empty(); }
+    size_t remaining() const { return capacity_ - stream_.size(); }
     HandleDebug debug() const { return handles_->debug(); }
 
 private:
@@ -43,6 +53,8 @@ private:
     std::shared_ptr<CommandBufferQueue> queue_;
     CommandStream stream_;
     size_t capacity_;
+    uint64_t recording_ = 1;
+    std::shared_ptr<bool> cancelled_;
     bool closed_ = false;
 };
 

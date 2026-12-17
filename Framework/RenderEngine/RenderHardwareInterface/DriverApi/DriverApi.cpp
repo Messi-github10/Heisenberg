@@ -86,7 +86,11 @@ void DriverApi::validate(const Dispatch& d) {
 }
 
 Completion DriverApi::submit(CallbackHandler callback) {
-    return queue_->publish(stream_, std::move(callback));
+    auto result = queue_->publish(stream_, std::move(callback));
+    result.owner = handles_->owner();
+    result.recording = recording_++;
+    cancelled_.reset();
+    return result;
 }
 
 void DriverApi::cancel() {
@@ -102,6 +106,9 @@ void DriverApi::cancel() {
         }, command);
     }
     stream_.clear();
+    if (cancelled_) *cancelled_ = true;
+    cancelled_.reset();
+    ++recording_;
 }
 
 void DriverApi::close() {

@@ -1,5 +1,6 @@
 #include "VulkanBuffer.hpp"
 #include "VulkanSync.hpp"
+#include <bit>
 
 namespace heisenberg::RenderHardwareInterface {
 
@@ -11,7 +12,9 @@ VulkanBuffer::VulkanBuffer(MemoryAllocator& allocator, BufferDescriptor d, bool 
     if (has(d.usage, Usage::CopySrc)) info.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     if (has(d.usage, Usage::CopyDst)) info.usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     require(d.size && info.usage && !has(d.usage, Usage::Sampled), "Invalid buffer descriptor");
-    memory = allocator.buffer(info, buffer, staging, has(d.usage, Usage::CopyDst));
+    require(std::has_single_bit(d.alignment), "Invalid buffer alignment");
+    memory = allocator.buffer(info, buffer, staging || d.host != HostAccess::None,
+        staging ? has(d.usage, Usage::CopyDst) : d.host == HostAccess::Readback, d.alignment, d.dedicated);
 }
 
 void VulkanBuffer::check(Usage usage, uint64_t offset, uint64_t size) const {

@@ -9,6 +9,7 @@ namespace heisenberg::RenderHardwareInterface {
 class HandleAllocator {
 public:
     HandleAllocator();
+    uint64_t owner() const { return owner_; }
     template<Kind K> Handle<K> reserve(std::string name = {}) {
         return Handle<K>(allocate(K, std::move(name)));
     }

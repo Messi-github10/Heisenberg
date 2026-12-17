@@ -1,5 +1,11 @@
 include(GoogleTest)
 
+add_executable(HeisenbergGpuResourceManagementTests GpuResourceManagement/GpuResourceManagementTests.cpp)
+target_link_libraries(HeisenbergGpuResourceManagementTests PRIVATE HeisenbergGpuResourceManagement GTest::gtest_main)
+add_dependencies(HeisenbergGpuResourceManagementTests HeisenbergFilterShaders)
+heisenberg_deploy_runtime(HeisenbergGpuResourceManagementTests)
+gtest_discover_tests(HeisenbergGpuResourceManagementTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
+
 set(render_hardware_interface_test_spv "${CMAKE_CURRENT_BINARY_DIR}/render_hardware_interface_compute.spv")
 add_custom_command(OUTPUT "${render_hardware_interface_test_spv}"
     COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2

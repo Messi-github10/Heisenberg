@@ -26,9 +26,15 @@ std::unique_ptr<DriverBase> createVulkanDriver(bool validation) {
     return std::make_unique<VulkanDriver>(ctx.vkInstance(), gpu, ctx.device(), ctx.graphicsQueue(), family);
 }
 
+static bool budgetEnabled() {
+    for (auto extension : renderer::VulkanContext::instance().enabledDeviceExtensions())
+        if (std::string_view(extension) == VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) return true;
+    return false;
+}
+
 VulkanDriver::VulkanDriver(VkInstance instance, VkPhysicalDevice gpu, VkDevice device, VkQueue queue, uint32_t family)
-    : gpu_(gpu), device_(device), family_(family), allocator_(instance, gpu, device),
-      commands_(device, queue, family) {}
+    : gpu_(gpu), device_(device), family_(family), allocator_(instance, gpu, device, budgetEnabled()),
+      commands_(device, queue, family), resources_([this](ResourceId id) { handles().recycle(id); }) {}
 
 VulkanDriver::~VulkanDriver() {
     // A provider's release command can still reference our timeline after
@@ -40,14 +46,18 @@ void VulkanDriver::abortBatch() noexcept {
     if (commands_.submitted) {
         renderer::synchronizedQueueWaitIdle(commands_.queue);
         commands_.submitted = 0;
+        gpuFinished_ = true;
     }
     vkResetCommandPool(device_, commands_.pool, 0);
     readbacks_.clear();
-    lifetime_.collect(UINT64_MAX);
-    resources_.views.clear();
-    resources_.textures.clear();
+    resources_.abortAfterIdle();
     for (auto& lease : borrowed_) {
-        try { lease->release(); } catch (...) {}
+        try {
+            if (gpuFinished_) {
+                exportedTimeline_ = true;
+                lease->release({commands_.sync.timeline, point_});
+            } else lease->release();
+        } catch (...) {}
     }
     borrowed_.clear();
 }
@@ -72,10 +82,14 @@ DriverCapabilities VulkanDriver::capabilities() const {
         if (flags & VK_FORMAT_FEATURE_TRANSFER_DST_BIT) usage = usage | Usage::CopyDst;
         caps.formats.push_back({format, usage, bool(flags & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)});
     }
+    caps.readStats = allocator_.statsReader();
+    caps.uniformAlignment = limits.minUniformBufferOffsetAlignment;
+    caps.storageAlignment = limits.minStorageBufferOffsetAlignment;
     return caps;
 }
 
 void VulkanDriver::begin(uint64_t point) {
+    gpuFinished_ = false;
     point_ = point;
     commands_.begin();
     VulkanSync::barrier(commands_.cmd);
@@ -83,16 +97,20 @@ void VulkanDriver::begin(uint64_t point) {
 
 void VulkanDriver::finish() {
     // A borrowed image and all of its views must be closed in the borrowing batch.
-    for (const auto& [id, texture] : resources_.textures)
-        require(!texture->lease, "Borrowed image escaped its batch");
-    for (const auto& [id, view] : resources_.views)
-        require(!view->texture->lease, "Borrowed view escaped its batch");
+    for (auto id : borrowedIds_)
+        require(!resources_.contains(id), "Borrowed image or view escaped its batch");
+    borrowedIds_.clear();
     for (const auto& lease : borrowed_)
         VulkanSync::transition(commands_.cmd, lease->image.image, 1, VK_IMAGE_LAYOUT_GENERAL, lease->image.layout);
     commands_.submit(point_);
+    resources_.submitted(point_);
+    for (auto& lease : borrowed_) lease->tracking.submitted(point_);
+    commands_.sync.wait(point_);
+    commands_.submitted = 0;
+    gpuFinished_ = true;
     for (auto& read : readbacks_) read();
     readbacks_.clear();
-    lifetime_.collect(commands_.sync.completed());
+    resources_.collect(commands_.sync.completed());
     for (auto& lease : borrowed_) {
         exportedTimeline_ = true;
         lease->release({commands_.sync.timeline, point_});
@@ -101,49 +119,52 @@ void VulkanDriver::finish() {
 }
 
 void VulkanDriver::createBuffer(Buffer id, const BufferDescriptor& d) {
-    resources_.buffers.emplace(id, std::make_shared<VulkanBuffer>(allocator_, d));
+    resources_.add(id, std::make_shared<VulkanBuffer>(allocator_, d));
 }
 void VulkanDriver::createTexture(Texture id, const TextureDescriptor& d) {
     auto t = std::make_shared<VulkanTexture>();
     t->allocate(allocator_, gpu_, d);
     VulkanSync::transition(commands_.cmd, t->image, d.levels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-    resources_.textures.emplace(id, t);
+    resources_.add(id, t);
 }
 void VulkanDriver::importImage(Texture id, const ExternalImage& external) {
     auto texture = acquireImage(commands_, family_, external);
+    borrowedIds_.push_back(id.id());
     borrowed_.push_back(std::static_pointer_cast<VulkanImageLease>(texture->lease));
-    resources_.textures.emplace(id, texture);
+    resources_.add(id, texture);
 }
 void VulkanDriver::createView(View id, const ViewDescriptor& d) {
-    resources_.views.emplace(id, std::make_shared<VulkanView>(device_, resources_.textures.at(d.texture), d));
+    auto texture = resources_.get<VulkanTexture>(d.texture);
+    if (texture->lease) borrowedIds_.push_back(id.id());
+    resources_.add(id, std::make_shared<VulkanView>(device_, texture, d));
 }
 void VulkanDriver::createSampler(Sampler id, const SamplerDescriptor& d) {
-    resources_.samplers.emplace(id, samplers_.get(device_, d));
+    resources_.add(id, samplers_.get(device_, d));
 }
 void VulkanDriver::createProgram(Program id, const ProgramDescriptor& d) {
     auto program = std::make_shared<VulkanProgram>(device_);
     program->create(d);
-    resources_.programs.emplace(id, program);
+    resources_.add(id, program);
 }
 void VulkanDriver::createPipeline(Pipeline id, const PipelineState& d) {
-    resources_.pipelines.emplace(id, pipelines_.get(d, resources_.programs.at(d.program)));
+    resources_.add(id, pipelines_.get(d, resources_.get<VulkanProgram>(d.program)));
 }
 
 void VulkanDriver::upload(const Upload& u) {
-    auto dst = resources_.buffers.at(u.target);
+    auto dst = resources_.get<VulkanBuffer>(u.target);
     require(bool(u.data), "Missing upload data");
     auto size = u.data->size();
     dst->check(Usage::CopyDst, u.offset, size);
     auto src = std::make_shared<VulkanBuffer>(allocator_, BufferDescriptor{size, Usage::CopySrc}, true);
     allocator_.write(src->memory, u.data->data(), size);
-    lifetime_.retain(point_, src);
+    resources_.retain(src);
     VkBufferCopy copy{0, u.offset, size};
     VulkanSync::barrier(commands_.cmd);
     vkCmdCopyBuffer(commands_.cmd, src->buffer, dst->buffer, 1, &copy);
 }
 
 void VulkanDriver::readback(const Readback& r) {
-    auto src = resources_.buffers.at(r.source);
+    auto src = resources_.get<VulkanBuffer>(r.source);
     require(bool(r.data), "Missing readback storage");
     src->check(Usage::CopySrc, r.offset, r.size);
     auto dst = std::make_shared<VulkanBuffer>(allocator_, BufferDescriptor{r.size, Usage::CopyDst}, true);
@@ -157,8 +178,8 @@ void VulkanDriver::readback(const Readback& r) {
 }
 
 void VulkanDriver::copyBuffer(const CopyBuffer& c) {
-    auto src = resources_.buffers.at(c.source);
-    auto dst = resources_.buffers.at(c.target);
+    auto src = resources_.get<VulkanBuffer>(c.source);
+    auto dst = resources_.get<VulkanBuffer>(c.target);
     src->check(Usage::CopySrc, c.srcOffset, c.size);
     dst->check(Usage::CopyDst, c.dstOffset, c.size);
     require(src != dst || c.srcOffset + c.size <= c.dstOffset || c.dstOffset + c.size <= c.srcOffset,
@@ -169,8 +190,8 @@ void VulkanDriver::copyBuffer(const CopyBuffer& c) {
 }
 
 void VulkanDriver::pixels(const PixelBufferDescriptor& p, bool upload) {
-    auto t = resources_.textures.at(p.texture);
-    auto b = resources_.buffers.at(p.buffer);
+    auto t = resources_.get<VulkanTexture>(p.texture);
+    auto b = resources_.get<VulkanBuffer>(p.buffer);
     auto copy = t->region(p, *b, upload);
     VulkanSync::barrier(commands_.cmd);
     if (upload)
@@ -188,7 +209,7 @@ void VulkanDriver::dispatch(const Dispatch& d) {
     const auto& limit = props.limits.maxComputeWorkGroupCount;
     require(x && y && z && x <= limit[0] && y <= limit[1] && z <= limit[2], "Invalid workgroup counts");
     auto descriptors = std::make_shared<VulkanDescriptors>(device_);
-    lifetime_.retain(point_, descriptors);
+    resources_.retain(descriptors);
     descriptors->bind(commands_.cmd, resources_, d, gpu_);
     VulkanSync::barrier(commands_.cmd);
     vkCmdDispatch(commands_.cmd, x, y, z);
@@ -200,21 +221,7 @@ void VulkanDriver::barrier(const Barrier& b) {
 }
 
 void VulkanDriver::destroy(const ResourceId& id) {
-    auto retire = [&](auto& objects) {
-        using Key = typename std::decay_t<decltype(objects)>::key_type;
-        auto it = objects.find(restore<Key>(id));
-        require(it != objects.end(), "Unknown resource");
-        lifetime_.retain(point_, it->second);
-        objects.erase(it);
-    };
-    switch (id.kind) {
-    case Kind::Buffer: return retire(resources_.buffers);
-    case Kind::Texture: return retire(resources_.textures);
-    case Kind::View: return retire(resources_.views);
-    case Kind::Sampler: return retire(resources_.samplers);
-    case Kind::Program: return retire(resources_.programs);
-    case Kind::Pipeline: return retire(resources_.pipelines);
-    }
+    resources_.retire(id, point_);
 }
 
 } // namespace heisenberg::RenderHardwareInterface

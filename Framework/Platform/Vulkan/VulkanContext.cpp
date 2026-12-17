@@ -275,6 +275,10 @@ void VulkanContext::createDevice() {
         }
         devExts.push_back(ext);
     }
+    for (const auto& ext : availableExts) {
+        if (std::strcmp(ext.extensionName.data(), VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0)
+            devExts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    }
     LOG_INFO("VulkanContext: enabling {} device extensions", devExts.size());
 
     float queuePriority = 1.0f;

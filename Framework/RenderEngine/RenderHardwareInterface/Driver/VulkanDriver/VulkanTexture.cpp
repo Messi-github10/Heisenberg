@@ -44,7 +44,7 @@ void VulkanTexture::allocate(MemoryAllocator& allocator, VkPhysicalDevice gpu, T
                                                     info.usage, 0, &props), "image format");
     require(w <= props.maxExtent.width && h <= props.maxExtent.height &&
             z <= props.maxExtent.depth && d.levels <= props.maxMipLevels, "Image exceeds device limits");
-    memory = allocator.image(info, image);
+    memory = allocator.image(info, image, d.dedicated);
 }
 
 VulkanView::VulkanView(VkDevice d, std::shared_ptr<VulkanTexture> t, ViewDescriptor v)

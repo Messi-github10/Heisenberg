@@ -10,9 +10,6 @@ void DriverBase::consume(CommandBufferQueue& queue) {
                 begin(batch->point);
                 for (auto part : queue.parts(*batch)) CommandStream::replay(*this, part);
                 finish();
-                for (auto part : queue.parts(*batch))
-                    for (auto& command : part)
-                        if (auto* op = std::get_if<Cmd_destroy>(&command)) handles().recycle(op->args);
             } catch (...) {
                 failure = std::current_exception();
                 queue.close();

@@ -51,8 +51,7 @@ void VulkanCommands::submit(uint64_t point) {
     info.pSignalSemaphores = &sync.timeline;
     checkVk(renderer::synchronizedQueueSubmit(queue, 1, &info, VK_NULL_HANDLE), "queue submit");
     submitted = point;
-    sync.wait(point);
-    submitted = 0;
+
 }
 
 } // namespace heisenberg::RenderHardwareInterface

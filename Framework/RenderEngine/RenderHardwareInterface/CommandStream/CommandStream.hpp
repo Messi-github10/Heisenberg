@@ -17,6 +17,8 @@ public:
     void custom(std::function<void()> task) { commands_.emplace_back(Custom{std::move(task)}); }
     void noop() { commands_.emplace_back(NoOp{}); }
     std::span<Command> commands() { return commands_; }
+    bool empty() const { return commands_.empty(); }
+    size_t size() const { return commands_.size(); }
     void clear() { commands_.clear(); }
     static void replay(Driver&, std::span<Command>);
 private:

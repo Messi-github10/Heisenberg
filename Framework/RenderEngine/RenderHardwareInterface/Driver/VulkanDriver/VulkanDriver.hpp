@@ -2,7 +2,7 @@
 #include "../DriverBase.hpp"
 #include "VulkanDescriptors.hpp"
 #include "VulkanInterop.hpp"
-#include <RenderEngine/GpuResourceManagement/ResourceLifetime/ResourceLifetime.hpp>
+
 
 namespace heisenberg::RenderHardwareInterface {
 
@@ -32,10 +32,11 @@ private:
     VulkanResources resources_;
     VulkanPipelineCache pipelines_;
     VulkanSamplerCache samplers_;
-    ResourceLifetime lifetime_;
+    std::vector<ResourceId> borrowedIds_;
     std::vector<std::function<void()>> readbacks_;
     std::vector<std::shared_ptr<VulkanImageLease>> borrowed_;
     uint64_t point_ = 0;
+    bool gpuFinished_ = false;
     bool exportedTimeline_ = false;
 };
 

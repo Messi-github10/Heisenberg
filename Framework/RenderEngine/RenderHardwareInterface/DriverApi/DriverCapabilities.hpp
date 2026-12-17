@@ -1,6 +1,7 @@
 #pragma once
 #include "DriverTypes.hpp"
 #include <string>
+#include <RenderEngine/GpuResourceManagement/MemoryAllocator/AllocationStats.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 
@@ -11,6 +12,8 @@ struct DriverCapabilities {
     uint32_t max2D = 0, max3D = 0;
     Groups maxGroups;
     std::vector<FormatSupport> formats;
+    GpuResourceManagement::StatsReader readStats;
+    uint64_t uniformAlignment = 1, storageAlignment = 1;
 };
 
 } // namespace heisenberg::RenderHardwareInterface

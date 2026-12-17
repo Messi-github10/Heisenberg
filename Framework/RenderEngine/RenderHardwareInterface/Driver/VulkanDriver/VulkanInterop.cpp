@@ -4,11 +4,16 @@
 
 namespace heisenberg::RenderHardwareInterface {
 
+VulkanImageLease::VulkanImageLease(const filtergraph::VulkanImageRef& ref)
+    : image(ref), tracking({std::hash<VkSemaphore>{}(ref.ready.semaphore),
+                            std::hash<VkImage>{}(ref.image), ref.generation}, ref.ready.value) {}
+
 VulkanImageLease::~VulkanImageLease() {
     try { release(); } catch (...) {}
 }
 
 void VulkanImageLease::release(filtergraph::VulkanSyncPoint completed) {
+    if (!tracking.release(tracking.id(), completed.value)) return;
     // Cancellation before submission returns the provider's original ready point.
     if (auto callback = std::exchange(giveBack, {}))
         callback(completed.valid() ? completed : image.ready);
@@ -55,8 +60,7 @@ ExternalImage borrowImage(filtergraph::VulkanImageRef ref, TextureDescriptor des
                           std::function<void(filtergraph::VulkanSyncPoint)> giveBack) {
     require(ref.valid() && ref.ready.valid() && ref.layout != VK_IMAGE_LAYOUT_UNDEFINED && giveBack,
             "Invalid external image handoff");
-    auto lease = std::make_shared<VulkanImageLease>();
-    lease->image = ref;
+    auto lease = std::make_shared<VulkanImageLease>(ref);
     lease->giveBack = std::move(giveBack);
     return {desc, std::move(lease), ref.generation};
 }
@@ -64,7 +68,10 @@ ExternalImage borrowImage(filtergraph::VulkanImageRef ref, TextureDescriptor des
 std::shared_ptr<VulkanTexture> acquireImage(VulkanCommands& commands, uint32_t family,
                                             const ExternalImage& external) {
     auto lease = std::dynamic_pointer_cast<VulkanImageLease>(external.lease);
-    require(lease && !lease->claimed.exchange(true), "External image lease already consumed or incompatible");
+    require(bool(lease), "Incompatible external image lease");
+    auto identity = lease->tracking.id();
+    identity.generation = external.generation;
+    require(lease->tracking.claim(identity), "Stale or already consumed external image lease");
     const auto& ref = lease->image;
     const auto& desc = external.descriptor;
     auto usage = imageUsage(desc.usage);

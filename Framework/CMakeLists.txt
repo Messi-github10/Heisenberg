@@ -3,6 +3,7 @@ list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Test/")
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/ThreadSystem/")
 add_subdirectory(ThreadSystem)
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/(RenderEngine/(RenderHardwareInterface|GpuResourceManagement)/|Platform/Vulkan/VulkanContext.cpp$)")
+add_subdirectory(RenderEngine/GpuResourceManagement)
 add_subdirectory(RenderEngine/RenderHardwareInterface)
 
 set(VULKAN_SDK_PATH "D:/Environment/VulkanSDK" CACHE PATH
@@ -145,6 +146,7 @@ target_include_directories(HeisenbergFramework PUBLIC
 
 target_link_libraries(HeisenbergFramework PUBLIC
     HeisenbergRenderHardwareInterface
+    HeisenbergGpuResourceManagement
     HeisenbergThreadSystem
     ffmpeg
     HeisenbergUtiles

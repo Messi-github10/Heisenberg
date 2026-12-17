@@ -8,7 +8,7 @@ VulkanDescriptors::~VulkanDescriptors() { vkDestroyDescriptorPool(device, pool, 
 
 void VulkanDescriptors::bind(VkCommandBuffer cmd, const VulkanResources& resources,
                              const Dispatch& dispatch, VkPhysicalDevice gpu) {
-    const auto& pipeline = *resources.pipelines.at(dispatch.pipeline);
+    const auto& pipeline = *resources.get<VulkanPipeline>(dispatch.pipeline);
     const auto& program = *pipeline.program;
     const auto& provided = dispatch.descriptors;
     require(provided.size() == program.bindings.size(), "Wrong descriptor count");
@@ -46,7 +46,7 @@ void VulkanDescriptors::bind(VkCommandBuffer cmd, const VulkanResources& resourc
         VkDescriptorImageInfo image{};
         if (b.type == BindingType::StorageBuffer || b.type == BindingType::UniformBuffer) {
             const auto& range = std::get<BufferRange>(it->resource);
-            const auto& obj = *resources.buffers.at(range.buffer);
+            const auto& obj = *resources.get<VulkanBuffer>(range.buffer);
             const bool uniform = b.type == BindingType::UniformBuffer;
             obj.check(uniform ? Usage::Uniform : Usage::Storage, range.offset, range.size);
             require(range.size <= (uniform ? limits.maxUniformBufferRange : limits.maxStorageBufferRange) &&
@@ -56,14 +56,14 @@ void VulkanDescriptors::bind(VkCommandBuffer cmd, const VulkanResources& resourc
             write.pBufferInfo = &buffer;
         } else {
             auto binding = std::get<ImageBinding>(it->resource);
-            const auto& view = *resources.views.at(binding.view);
+            const auto& view = *resources.get<VulkanView>(binding.view);
             const bool storage = b.type == BindingType::StorageImage;
             require(has(view.texture->desc.usage, storage ? Usage::Storage : Usage::Sampled) &&
                     (!storage || view.levels == 1), "Invalid image binding");
             image.imageView = view.view;
             image.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
             if (b.type == BindingType::CombinedSampler) {
-                auto sampler = resources.samplers.at(binding.sampler);
+                auto sampler = resources.get<VulkanSampler>(binding.sampler);
                 auto s = sampler->desc;
                 if (s.minification == Filter::Linear || s.magnification == Filter::Linear || s.mip == Filter::Linear) {
                     VkFormatProperties props{};
