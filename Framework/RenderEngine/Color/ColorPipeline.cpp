@@ -1,4 +1,4 @@
-#include "ColorPipeline.hpp"
+#include "ColorConfiguration.hpp"
 #include <OpenColorIO/OpenColorIO.h>
 extern "C" {
 #include <libavutil/pixdesc.h>
@@ -131,9 +131,8 @@ std::shared_ptr<const GpuProgram> ColorProcessor::gpuProgramSnapshot() const {
     impl_->gpuSnapshot = std::make_shared<GpuProgram>(std::move(result));
     return impl_->gpuSnapshot;
 }
-struct ColorPipeline::Impl {
+struct ColorConfiguration::Impl {
     OCIO::ConstConfigRcPtr config;
-    std::unique_ptr<ColorGpuPass> gpu;
     mutable std::mutex mutex;
     struct CachedProcessor { ColorProcessor processor; uint64_t used = 0; };
     mutable std::map<std::string, CachedProcessor> processors;
@@ -153,14 +152,9 @@ struct ColorPipeline::Impl {
         config->validate();
     }
 };
-ColorPipeline::ColorPipeline() : impl_(std::make_unique<Impl>(kConfigId)) {}
-ColorPipeline::ColorPipeline(filtergraph::VulkanGraphContext context, const std::string& id)
-    : impl_(std::make_unique<Impl>(id)) { impl_->gpu = std::make_unique<ColorGpuPass>(context); }
-ColorPipeline::~ColorPipeline() = default;
-void ColorPipeline::setCancellation(std::function<bool()> cancellation) {
-    if (impl_->gpu) impl_->gpu->setCancellation(std::move(cancellation));
-}
-ColorProcessor ColorPipeline::processor(const std::string& source, const std::string& destination) const {
+ColorConfiguration::ColorConfiguration(const std::string& id) : impl_(std::make_unique<Impl>(id)) {}
+ColorConfiguration::~ColorConfiguration() = default;
+ColorProcessor ColorConfiguration::processor(const std::string& source, const std::string& destination) const {
     std::lock_guard lock(impl_->mutex);
     const std::string key = "space\n" + source + "\n" + destination;
     if (auto it = impl_->processors.find(key); it != impl_->processors.end()) {
@@ -173,7 +167,7 @@ ColorProcessor ColorPipeline::processor(const std::string& source, const std::st
     impl_->store(key, result);
     return result;
 }
-ColorProcessor ColorPipeline::lutProcessor(const std::string& filename) const {
+ColorProcessor ColorConfiguration::lutProcessor(const std::string& filename) const {
     // File contents may change under the same path; do not cache by filename.
     auto transform = OCIO::FileTransform::Create();
     transform->setSrc(filename.c_str());
@@ -184,7 +178,7 @@ ColorProcessor ColorPipeline::lutProcessor(const std::string& filename) const {
     result.impl_->cpu = result.impl_->processor->getDefaultCPUProcessor();
     return result;
 }
-ColorProcessor ColorPipeline::lutProcessor(uint32_t size,
+ColorProcessor ColorConfiguration::lutProcessor(uint32_t size,
     const std::vector<std::array<float, 3>>& samples,
     const std::array<float, 3>& domainMin,
     const std::array<float, 3>& domainMax) const {
@@ -220,7 +214,7 @@ ColorProcessor ColorPipeline::lutProcessor(uint32_t size,
     result.impl_->cpu = result.impl_->processor->getDefaultCPUProcessor();
     return result;
 }
-ColorProcessor ColorPipeline::displayProcessor(const std::string& source,
+ColorProcessor ColorConfiguration::displayProcessor(const std::string& source,
     const std::string& display, const std::string& view) const {
     std::lock_guard lock(impl_->mutex);
     const std::string key = "display\n" + source + "\n" + display + "\n" + view;
@@ -234,7 +228,7 @@ ColorProcessor ColorPipeline::displayProcessor(const std::string& source,
     impl_->store(key, result);
     return result;
 }
-ColorInputResolve ColorPipeline::resolveInput(const VideoSpec& metadata, const std::string& overrideSpace,
+ColorInputResolve ColorConfiguration::resolveInput(const VideoSpec& metadata, const std::string& overrideSpace,
     int inputPolicyVersion) const {
     if (inputPolicyVersion != 1 && inputPolicyVersion != 2)
         throw std::invalid_argument("Unsupported input color policy version: " + std::to_string(inputPolicyVersion));
@@ -279,27 +273,7 @@ ColorInputResolve ColorPipeline::resolveInput(const VideoSpec& metadata, const s
         result.diagnostics.push_back("Source range unspecified; input adapter must report its range fallback independently");
     return result;
 }
-filtergraph::VulkanSyncPoint ColorPipeline::executeSpace(const filtergraph::VulkanImageRef& input,
-    const filtergraph::VulkanImageRef& output, const std::string& source,
-    const std::string& destination, std::string* error) {
-    try {
-        if (!impl_->gpu) throw std::runtime_error("ColorPipeline has no Vulkan context; CPU is not a GPU fallback");
-        auto ready = impl_->gpu->execute(*processor(source, destination).gpuProgramSnapshot(), input, output);
-        if (error) error->clear();
-        return ready;
-    } catch (const std::exception& ex) { if (error) *error = ex.what(); return {}; }
-}
-filtergraph::VulkanSyncPoint ColorPipeline::executeDisplay(const filtergraph::VulkanImageRef& input,
-    const filtergraph::VulkanImageRef& output, const std::string& source,
-    const std::string& display, const std::string& view, std::string* error) {
-    try {
-        if (!impl_->gpu) throw std::runtime_error("ColorPipeline has no Vulkan context; CPU is not a GPU fallback");
-        auto ready = impl_->gpu->execute(*displayProcessor(source, display, view).gpuProgramSnapshot(), input, output);
-        if (error) error->clear();
-        return ready;
-    } catch (const std::exception& ex) { if (error) *error = ex.what(); return {}; }
-}
-std::vector<std::string> ColorPipeline::colorSpaces() const {
+std::vector<std::string> ColorConfiguration::colorSpaces() const {
     std::vector<std::string> result;
     for (int i = 0; i < impl_->config->getNumColorSpaces(); ++i)
         result.emplace_back(impl_->config->getColorSpaceNameByIndex(i));

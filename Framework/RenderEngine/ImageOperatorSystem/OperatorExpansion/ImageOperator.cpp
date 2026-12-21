@@ -10,9 +10,9 @@ PreparedOperator ImageOperator::prepare(const OperatorInstance& instance, Prepar
     if (instance.id != d.id || instance.version != d.version)
         throw std::invalid_argument("Operator identity or version mismatch: " + instance.id);
     auto values = normalizeParameters(d, instance.parameters);
-    const bool bypass = d.supportsBypass && isBypass(values);
+    const bool bypass = context.allowBypass && d.supportsBypass && isBypass(values);
     auto selected = program(values, context);
-    return {d, std::move(values), bypass, context.quality, std::move(selected)};
+    return {d, std::move(values), bypass, context.quality, std::move(selected), context.time};
 }
 
 ResolvedRequirements ImageOperator::resolve(const PreparedOperator& frame, const ImageSpec& reference) const {

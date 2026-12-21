@@ -1,0 +1,9 @@
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D src;
+layout(binding=1,rgba16f) writeonly uniform image2D dst;
+layout(binding=2,std140) uniform Size { int width; int height; };
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x < width && p.y < height) imageStore(dst,p,texture(src,(vec2(p)+0.5)/vec2(width,height)));
+}

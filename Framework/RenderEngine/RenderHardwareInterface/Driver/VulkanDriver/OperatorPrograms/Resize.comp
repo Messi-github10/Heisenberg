@@ -1,0 +1,30 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x=8, local_size_y=8) in;
+layout(binding=0) uniform texture2D src;
+layout(binding=1,rgba16f) writeonly uniform image2D dst;
+float sinc(float x) {
+    x *= 3.14159265359;
+    return abs(x)<0.0001 ? 1.0 : sin(x)/x;
+}
+// Separable anti-aliasing on premultiplied components.
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p,imageSize(dst)))) return;
+    ivec2 size=textureSize(src,0);
+    int axis=size.x==imageSize(dst).x ? 1 : 0;
+    float scale=float(size[axis])/float(imageSize(dst)[axis]);
+    float center=(p[axis]+0.5)*scale-0.5;
+    int last=int(floor(center+3.0*scale));
+    vec4 sum=vec4(0);
+    float total=0.0;
+    for (int i=int(ceil(center-3.0*scale));i<=last;++i) {
+        float x=(float(i)-center)/scale;
+        float w=sinc(x)*sinc(x/3.0);
+        ivec2 tap=p;
+        tap[axis]=clamp(i,0,size[axis]-1);
+        sum+=texelFetch(src,tap,0)*w;
+        total+=w;
+    }
+    imageStore(dst,p,sum/total);
+}

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Color/ColorOutput.hpp"
-#include "FilterGraph/Common/FilterCommon.hpp"
+#include <Platform/Vulkan/VulkanImage.hpp>
 #include <cstdint>
 #include <memory>
 
@@ -15,11 +15,11 @@ class RenderedFrame {
 public:
     RenderedFrame() = default;
     explicit operator bool() const;
-    filtergraph::VulkanImageRef image() const;
+    platform::VulkanImageRef image() const;
     int64_t position() const;
     bool encoded() const;
     const ColorOutputRequest& outputSelectionMetadata() const;
-    void release(filtergraph::VulkanSyncPoint done) const;
+    void release(platform::VulkanSyncPoint done) const;
 
 private:
     struct Metadata {
@@ -29,10 +29,14 @@ private:
         bool encoded = false;
         bool finishedRec709 = false;
     };
-    RenderedFrame(const filtergraph::VulkanGraphContext& context, VkExtent2D extent,
-                  VkImageUsageFlags usage, filtergraph::GraphImageContract contract,
+    RenderedFrame(const platform::VulkanImageContext& context, VkExtent2D extent,
+                  VkImageUsageFlags usage, effects::GraphImageContract contract,
                   int64_t position, AVRational timeBase);
-    void complete(filtergraph::VulkanSyncPoint submitted = {});
+    // A producer may signal the frame's own timeline directly. Publish only
+    // after successful submission so cancellation cannot wait on an unsignaled value.
+    platform::VulkanSyncPoint completionSignal() const;
+    void publish();
+    void complete();
     Metadata& metadata();
     const Metadata& metadata() const;
 

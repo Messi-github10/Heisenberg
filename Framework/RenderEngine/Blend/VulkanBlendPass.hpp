@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Models/BlendMode.hpp>
-#include <RenderEngine/FilterGraph/Common/FilterCommon.hpp>
+#include <Platform/Vulkan/VulkanImage.hpp>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -32,13 +32,13 @@ struct VulkanBlendCacheStats {
 // must outlive this pass and all images supplied by its caller.
 class VulkanBlendPass {
 public:
-    explicit VulkanBlendPass(filtergraph::VulkanGraphContext);
+    explicit VulkanBlendPass(platform::VulkanImageContext);
     ~VulkanBlendPass();
     VulkanBlendPass(const VulkanBlendPass&) = delete;
     VulkanBlendPass& operator=(const VulkanBlendPass&) = delete;
     void setCancellation(std::function<bool()>);
-    filtergraph::VulkanSyncPoint execute(const filtergraph::VulkanImageRef& backdrop,
-        const filtergraph::VulkanImageRef& source, const filtergraph::VulkanImageRef& output,
+    platform::VulkanSyncPoint execute(const platform::VulkanImageRef& backdrop,
+        const platform::VulkanImageRef& source, const platform::VulkanImageRef& output,
         const VulkanBlendParameters& = {});
     VulkanBlendCacheStats cacheStats() const;
 private:

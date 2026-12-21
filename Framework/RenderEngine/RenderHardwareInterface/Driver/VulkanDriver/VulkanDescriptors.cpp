@@ -1,10 +1,64 @@
 #include "VulkanDescriptors.hpp"
 #include <algorithm>
-#include <set>
 
 namespace heisenberg::RenderHardwareInterface {
 
-VulkanDescriptors::~VulkanDescriptors() { vkDestroyDescriptorPool(device, pool, nullptr); }
+VulkanDescriptors::~VulkanDescriptors() {
+    for (auto& [_, group] : groups_)
+        for (auto& slot : group.sets) vkDestroyDescriptorPool(device, slot.pool, nullptr);
+}
+
+void VulkanDescriptors::begin() {
+    for (auto it = groups_.begin(); it != groups_.end();) {
+        auto& group = it->second;
+        // Resources retired in the last submission were collected at finish.
+        // No program can expire during recording on this driver thread.
+        std::erase_if(group.sets, [&](const Set& slot) {
+            if (group.used && !slot.owner.expired()) return false;
+            vkDestroyDescriptorPool(device, slot.pool, nullptr);
+            return true;
+        });
+        if (group.sets.empty()) {
+            it = groups_.erase(it);
+        } else {
+            group.used = 0;
+            ++it;
+        }
+    }
+}
+
+VkDescriptorSet VulkanDescriptors::acquire(const std::shared_ptr<VulkanProgram>& owner) {
+    const auto& program = *owner;
+    Layout key;
+    for (auto b : program.bindings) key.emplace_back(b.slot, b.type);
+    auto& group = groups_[key];
+    if (group.used < group.sets.size()) return group.sets[group.used++].handle;
+    group.sets.reserve(group.sets.size() + 1);
+    Set slot;
+    slot.owner = owner;
+    std::map<VkDescriptorType, uint32_t> counts;
+    for (auto b : program.bindings) ++counts[descriptorType(b.type)];
+    std::vector<VkDescriptorPoolSize> sizes;
+    for (auto [type, count] : counts) sizes.push_back({type, count});
+    VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    info.maxSets = 1;
+    info.poolSizeCount = static_cast<uint32_t>(sizes.size());
+    info.pPoolSizes = sizes.data();
+    checkVk(vkCreateDescriptorPool(device, &info, nullptr, &slot.pool), "descriptor pool");
+    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    alloc.descriptorPool = slot.pool;
+    alloc.descriptorSetCount = 1;
+    alloc.pSetLayouts = &program.layout;
+    auto result = vkAllocateDescriptorSets(device, &alloc, &slot.handle);
+    if (result != VK_SUCCESS) {
+        vkDestroyDescriptorPool(device, slot.pool, nullptr);
+        checkVk(result, "descriptor set");
+    }
+    group.sets.push_back(slot);
+
+    ++group.used;
+    return slot.handle;
+}
 
 void VulkanDescriptors::bind(VkCommandBuffer cmd, const VulkanResources& resources,
                              const Dispatch& dispatch, VkPhysicalDevice gpu) {
@@ -15,21 +69,7 @@ void VulkanDescriptors::bind(VkCommandBuffer cmd, const VulkanResources& resourc
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline);
     if (provided.empty()) return;
 
-    std::map<VkDescriptorType, uint32_t> counts;
-    for (auto b : program.bindings) ++counts[descriptorType(b.type)];
-    std::vector<VkDescriptorPoolSize> sizes;
-    for (auto [type, count] : counts) sizes.push_back({type, count});
-    VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    info.maxSets = 1;
-    info.poolSizeCount = static_cast<uint32_t>(sizes.size());
-    info.pPoolSizes = sizes.data();
-    checkVk(vkCreateDescriptorPool(device, &info, nullptr, &pool), "descriptor pool");
-    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    alloc.descriptorPool = pool;
-    alloc.descriptorSetCount = 1;
-    alloc.pSetLayouts = &program.layout;
-    VkDescriptorSet set{};
-    checkVk(vkAllocateDescriptorSets(device, &alloc, &set), "descriptor set");
+    const auto set = acquire(pipeline.program);
 
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(gpu, &properties);

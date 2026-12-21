@@ -1,0 +1,13 @@
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D src;
+layout(binding=1) uniform sampler2D lut;
+layout(binding=2,rgba16f) writeonly uniform image2D first;
+layout(binding=3,rgba16f) writeonly uniform image2D second;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p,imageSize(first)))) return;
+    vec4 c = texelFetch(src,p,0);
+    imageStore(first,p,c);
+    imageStore(second,p,vec4(texelFetch(lut,ivec2(0),0).rgb,c.a));
+}

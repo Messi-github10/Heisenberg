@@ -3,6 +3,7 @@
 
 namespace heisenberg::ImageOperatorSystem {
 
+void registerLogGrade(OperatorRegistry&);
 void registerExposure(OperatorRegistry&);
 void registerGaussianBlur(OperatorRegistry&);
 void registerNormalBlend(OperatorRegistry&);

@@ -181,7 +181,7 @@ void MainWindow::setupUi() {
     openProjectAction->setShortcut(QKeySequence::Open);
     auto* openVideoAction = fileMenu->addAction(
         style()->standardIcon(QStyle::SP_FileIcon), tr("Open Media..."));
-    auto* openGraphAction = fileMenu->addAction(tr("Open Filter Graph..."));
+    auto* openGraphAction = fileMenu->addAction(tr("Open Effect Graph..."));
     auto* importAction = fileMenu->addAction(tr("Import Media..."));
     importAction->setShortcut(QKeySequence("Ctrl+I"));
     fileMenu->addSeparator();
@@ -509,9 +509,9 @@ void MainWindow::setupUi() {
     });
     connect(openGraphAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getOpenFileName(
-            this, tr("Open Filter Graph"), QString(),
-            tr("Filter Graphs (*.json);;All Files (*)"));
-        if (!path.isEmpty()) emit openFilterGraphRequested(path);
+            this, tr("Open Effect Graph"), QString(),
+            tr("Effect Graphs (*.json);;All Files (*)"));
+        if (!path.isEmpty()) emit openEffectGraphRequested(path);
     });
     connect(addVideoTrack, &QAction::triggered, timelineWidget_, &TimelineWidget::addVideoTrack);
     connect(addAudioTrack, &QAction::triggered, timelineWidget_, &TimelineWidget::addAudioTrack);
@@ -685,12 +685,12 @@ void MainWindow::setPlayingState(bool playing) {
     timelineWidget_->setPlaying(playing);
 }
 
-void MainWindow::setFilterGraphPath(const QString& path) {
-    statusBar()->showMessage(tr("Filter graph: %1").arg(QFileInfo(path).fileName()), 3500);
+void MainWindow::setEffectGraphPath(const QString& path) {
+    statusBar()->showMessage(tr("Effect graph: %1").arg(QFileInfo(path).fileName()), 3500);
 }
 
-void MainWindow::setFilterGraphError(const QString& message) {
-    statusBar()->showMessage(tr("Filter graph failed: %1").arg(message), 6000);
+void MainWindow::setEffectGraphError(const QString& message) {
+    statusBar()->showMessage(tr("Effect graph failed: %1").arg(message), 6000);
 }
 
 void MainWindow::updateProjectTitle() {

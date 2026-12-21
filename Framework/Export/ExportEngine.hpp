@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Project/VideoProject.hpp>
-#include <RenderEngine/FilterGraph/Vulkan/Graph/VulkanGraphDocument.hpp>
+#include <Compositing/EffectGraph/EffectGraph.hpp>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -21,7 +21,7 @@ struct ExportRequest {
     std::string preset = "medium";
     bool overwrite = false;
     bool hardwareDecode = false;
-    std::optional<filtergraph::VulkanGraphDocument> filterGraph;
+    std::optional<effects::EffectGraph> effectGraph;
 };
 
 struct ExportProgress {

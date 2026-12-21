@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Common/NonCopy.hpp>
-#include <RenderEngine/FilterGraph/Common/FilterCommon.hpp>
+#include <Platform/Vulkan/VulkanImage.hpp>
 #include <vulkan/vulkan.h>
 #include <memory>
 
@@ -23,10 +23,11 @@ public:
     void shutdown();
 
     bool processFrame(const AVFrame* hwFrame,
-                      filtergraph::VulkanImageRef& out);
+                      platform::VulkanImageRef& out);
     bool processRgbFrame(const AVFrame* hwFrame,
-                         filtergraph::VulkanImageRef& out);
-    void releaseFrame(const filtergraph::VulkanSyncPoint& done);
+                         platform::VulkanImageRef& out);
+    static constexpr size_t poolSize = 6;
+    void releaseFrame(const platform::VulkanImageRef& borrowed, const platform::VulkanSyncPoint& done);
     bool resize(int width, int height);
 
 private:

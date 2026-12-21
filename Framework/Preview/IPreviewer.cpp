@@ -204,15 +204,15 @@ public:
         if (playback_) playback_->setHardwareDecode(enabled);
     }
 
-    void openFilterGraph(const std::string& path) override {
+    void openEffectGraph(const std::string& path) override {
         render_.post([this, path] {
             std::string error;
-            if (!loadFilterGraph(path, &error)) {
-                LOG_ERROR("IPreviewer: filter graph load failed: {}", error);
-                notifyListener([error](Listener& listener) { listener.onFilterGraphFailed(error); });
+            if (!loadEffectGraph(path, &error)) {
+                LOG_ERROR("IPreviewer: effect graph load failed: {}", error);
+                notifyListener([error](Listener& listener) { listener.onEffectGraphFailed(error); });
                 return;
             }
-            LOG_INFO("IPreviewer: loaded filter graph '{}'", path);
+            LOG_INFO("IPreviewer: loaded effect graph '{}'", path);
         });
     }
 
@@ -223,7 +223,7 @@ public:
         render_.postSync([this, nodeId, name, value, &success] {
             if (!renderEngine_) return;
             success = renderEngine_->setNodeParameter(nodeId, name, value);
-            if (success) graphDocument_ = renderEngine_->filterGraphSnapshot();
+            if (success) graphDocument_ = renderEngine_->effectGraphSnapshot();
             if (success) presentCurrentFrame();
         });
         return success;
@@ -308,14 +308,14 @@ public:
         return playback_ ? playback_->snapshot().frameCount : 0;
     }
 
-    std::string filterGraphPath() const override {
+    std::string effectGraphPath() const override {
         std::string result;
-        render_.postSync([this, &result] { result = filterGraphPath_; });
+        render_.postSync([this, &result] { result = effectGraphPath_; });
         return result;
     }
 
-    filtergraph::VulkanGraphDocument filterGraphSnapshot() const override {
-        filtergraph::VulkanGraphDocument snapshot;
+    effects::EffectGraph effectGraphSnapshot() const override {
+        effects::EffectGraph snapshot;
         render_.postSync([this, &snapshot] { snapshot = graphDocument_; });
         return snapshot;
     }
@@ -490,14 +490,22 @@ private:
         std::vector<std::string> diagnostics; request.diagnostics = &diagnostics;
         std::string error;
         lastRendered_ = {};
+        renderer::ColorOutputRequest output;
+        if (request.plan) {
+            output.display = request.plan->colorSettings.previewOutput.display;
+            output.view = request.plan->colorSettings.previewOutput.view;
+            if (request.plan->colorSettings.inputPolicyVersion == 2 &&
+                output.display == "sRGB - Display" && output.view == "Un-tone-mapped")
+                output.intent = renderer::ColorOutputIntent::CodePreserving;
+        } else output.intent = renderer::ColorOutputIntent::CodePreserving;
         auto renderStart = Clock::now();
-        auto working = renderEngine_->render(request, &error);
+        lastRendered_ = renderEngine_->renderOutput(request, output, &error);
         double renderMs = elapsedMs(renderStart);
         bool fallback = false;
         CompositionPlan fallbackPlan;
-        if (!working) {
+        if (!lastRendered_) {
             LOG_ERROR("IPreviewer: composition render failed: {}", error);
-            notifyListener([error](Listener& listener) { listener.onFilterGraphFailed(error); });
+            notifyListener([error](Listener& listener) { listener.onEffectGraphFailed(error); });
             // Do not leave a stale successful frame visible after a failed request.
             request.blank = true; request.source.reset(); request.layers.clear();
             if (request.plan) {
@@ -508,26 +516,14 @@ private:
             }
             fallback = true;
             renderStart = Clock::now();
-            working = renderEngine_->render(request, nullptr);
+            lastRendered_ = renderEngine_->renderOutput(request, output, &error);
             renderMs += elapsedMs(renderStart);
         }
-        renderer::ColorOutputRequest output;
-        if (request.plan) {
-            output.display = request.plan->colorSettings.previewOutput.display;
-            output.view = request.plan->colorSettings.previewOutput.view;
-            if (request.plan->colorSettings.inputPolicyVersion == 2 &&
-                output.display == "sRGB - Display" && output.view == "Un-tone-mapped")
-                output.intent = renderer::ColorOutputIntent::CodePreserving;
-        } else output.intent = renderer::ColorOutputIntent::CodePreserving;
-        double outputMs = -1.0;
-        if (working) {
-            const auto outputStart = Clock::now();
-            lastRendered_ = renderEngine_->output(working, output, &error);
-            outputMs = elapsedMs(outputStart);
-        }
+        // The output transform is part of renderMs, with no separate GPU submission.
+        constexpr double outputMs = -1.0;
         if (!lastRendered_) {
             LOG_ERROR("IPreviewer: output transform failed: {}", error);
-            notifyListener([error](Listener& listener) { listener.onFilterGraphFailed(error); });
+            notifyListener([error](Listener& listener) { listener.onEffectGraphFailed(error); });
             recordPlaybackTiming(packet, renderMs, outputMs, -1.0, elapsedMs(totalStart), fallback, false);
             return;
         }
@@ -548,7 +544,7 @@ private:
         for (const auto& diagnostic : diagnostics) {
             if (!reportedDiagnostics_.emplace(diagnosticSource, diagnostic).second) continue;
             LOG_WARN("IPreviewer: {}", diagnostic);
-            notifyListener([diagnostic](Listener& listener) { listener.onFilterGraphFailed(diagnostic); }, packet.generation);
+            notifyListener([diagnostic](Listener& listener) { listener.onEffectGraphFailed(diagnostic); }, packet.generation);
         }
         const auto presentStart = Clock::now();
         const bool presented = renderEngine_->present(lastRendered_);
@@ -561,9 +557,9 @@ private:
         notifyListener([seconds](Listener& listener) { listener.onFramePresented(seconds); }, generation);
     }
 
-    bool loadFilterGraph(const std::string& path, std::string* error) {
+    bool loadEffectGraph(const std::string& path, std::string* error) {
         if (path.empty()) {
-            if (error) *error = "Filter graph path is empty";
+            if (error) *error = "Effect graph path is empty";
             return false;
         }
         if (!renderEngine_ || !renderEngine_->hasSurface()) {
@@ -571,12 +567,12 @@ private:
             return false;
         }
 
-        filtergraph::VulkanGraphDocument graphDocument;
+        effects::EffectGraph graphDocument;
         if (!graphDocument.loadFromJsonFile(path, error)) return false;
-        if (!renderEngine_->setFilterGraphSnapshot(graphDocument, error)) return false;
+        if (!renderEngine_->setEffectGraphSnapshot(graphDocument, error)) return false;
         graphDocument_ = std::move(graphDocument);
-        filterGraphPath_ = path;
-        notifyListener([path](Listener& listener) { listener.onFilterGraphChanged(path); });
+        effectGraphPath_ = path;
+        notifyListener([path](Listener& listener) { listener.onEffectGraphChanged(path); });
         presentCurrentFrame();
         return true;
     }
@@ -585,7 +581,7 @@ private:
         renderPacket();
     }
 
-    const filtergraph::VulkanGraphNodeDesc* findDocumentNode(
+    const effects::EffectNodeDesc* findDocumentNode(
         uint64_t nodeId) const {
         for (const auto& node : graphDocument_.nodes()) {
             if (node.id == nodeId) return &node;
@@ -601,7 +597,7 @@ private:
         if (!renderEngine_) {
             auto engine = std::make_unique<renderer::RenderEngine>();
             if (!engine->initialize(&error) ||
-                (!graphDocument_.nodes().empty() && !engine->setFilterGraphSnapshot(graphDocument_, &error))) {
+                (!graphDocument_.nodes().empty() && !engine->setEffectGraphSnapshot(graphDocument_, &error))) {
                 LOG_ERROR("IPreviewer: render engine initialization failed: {}", error);
                 return;
             }
@@ -630,7 +626,7 @@ private:
     std::unique_ptr<VideoEngine> playback_;
     std::unique_ptr<renderer::RenderEngine> renderEngine_;
     std::optional<DecodedFrame> lastPacket_;
-    filtergraph::VulkanGraphDocument graphDocument_;
+    effects::EffectGraph graphDocument_;
     renderer::RenderedFrame lastRendered_;
     std::set<std::pair<std::string, std::string>> reportedDiagnostics_;
     std::map<std::string, PlaybackStats> playbackStats_;
@@ -638,7 +634,7 @@ private:
     ColorSettings sourceColorSettings_;
     std::string sourceMediaRef_;
     uint64_t sourceColorGeneration_ = 0;
-    std::string filterGraphPath_;
+    std::string effectGraphPath_;
     int videoWidth_ = 0;
     int videoHeight_ = 0;
     bool shutdownDone_ = false;

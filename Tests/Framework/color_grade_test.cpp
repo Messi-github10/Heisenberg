@@ -2,6 +2,7 @@
 #include <Compositing/Grade/ColorGrade.hpp>
 #include <Compositing/Grade/GradeGpuPrograms.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
+#include <RenderEngine/Color/ColorPipeline.hpp>
 #include <Platform/Vulkan/VulkanQueueSync.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -13,7 +14,8 @@
 namespace {
 using namespace heisenberg;
 using namespace heisenberg::grade;
-using namespace heisenberg::filtergraph;
+using namespace heisenberg::effects;
+using namespace heisenberg::platform;
 namespace color=heisenberg::renderer::color;
 using Domain=ColorGradeProgramDomain;
 using Pixel=std::array<float,4>;
@@ -27,7 +29,7 @@ void expectPixel(const Pixel& actual,const Pixel& expected,float tolerance=1e-6f
 void checked(VkResult result) { if(result!=VK_SUCCESS) throw std::runtime_error("color grade Vulkan operation failed: "+std::to_string(int(result))); }
 class ColorGradeGpuTest : public testing::Test {
 protected:
-    VulkanGraphContext context{};
+    VulkanImageContext context{};
     VkCommandPool pool=VK_NULL_HANDLE;
     uint64_t validationBaseline=0;
     void SetUp() override {

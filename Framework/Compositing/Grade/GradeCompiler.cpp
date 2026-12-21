@@ -3,7 +3,7 @@
 #include "ColorGrade.hpp"
 #include "GradeGpuPrograms.hpp"
 #include "LutLibrary.hpp"
-#include <RenderEngine/Color/ColorPipeline.hpp>
+#include <RenderEngine/Color/ColorConfiguration.hpp>
 #include <cstring>
 #include <cmath>
 #include <map>
@@ -15,12 +15,12 @@
 namespace heisenberg::grade {
 namespace {
 
-using namespace filtergraph;
+using namespace effects;
 
 struct Operation {
     GradeDomain domain;
     std::string filterId;
-    VulkanGraphParameter parameters;
+    EffectParameter parameters;
     std::string colorSpace;
     std::shared_ptr<const GpuProgram> program;
 };
@@ -47,20 +47,20 @@ std::string topology(const GraphStage& stage) {
 
 GraphImageContract contractFor(const std::string& space) {
     auto contract = kWorkingImageContract;
-    if (space == renderer::color::kGradingSpace) contract.transfer = filtergraph::ColorTransfer::acescct;
+    if (space == renderer::color::kGradingSpace) contract.transfer = effects::ColorTransfer::acescct;
     else if (space == kColorGradeAuxiliarySpace) {
-        contract.primaries = filtergraph::ColorPrimaries::bt709;
-        contract.transfer = filtergraph::ColorTransfer::srgb;
+        contract.primaries = effects::ColorPrimaries::bt709;
+        contract.transfer = effects::ColorTransfer::srgb;
     } else if (space == renderer::color::kExportDisplay) {
-        contract.primaries = filtergraph::ColorPrimaries::bt709;
-        contract.transfer = filtergraph::ColorTransfer::bt1886;
+        contract.primaries = effects::ColorPrimaries::bt709;
+        contract.transfer = effects::ColorTransfer::bt1886;
     } else if (space != renderer::color::kWorkingSpace) {
         throw std::invalid_argument("Unsupported Grade image domain: " + space);
     }
     return contract;
 }
 
-std::shared_ptr<const GpuProgram> lutProgram(renderer::color::ColorPipeline& pipeline,
+std::shared_ptr<const GpuProgram> lutProgram(renderer::color::ColorConfiguration& pipeline,
     const LutLibrary::Snapshot& asset, float intensity) {
     thread_local std::map<std::string, std::shared_ptr<const GpuProgram>> programs;
     auto found = programs.find(asset->id);
@@ -90,7 +90,7 @@ std::shared_ptr<const GpuProgram> lutProgram(renderer::color::ColorPipeline& pip
 bool GradeCompiler::compile(const Clip& clip, int64_t clipLocalFrame,
                             CompiledGrade& output, std::string* error,
                             GradeCompileOptions options,
-                            renderer::color::ColorPipeline* suppliedPipeline,
+                            renderer::color::ColorConfiguration* suppliedPipeline,
                             const std::map<std::string, LutLibrary::Snapshot>* lutAssets) {
     output = {};
     if (error) error->clear();
@@ -102,7 +102,7 @@ bool GradeCompiler::compile(const Clip& clip, int64_t clipLocalFrame,
     if (!clip.effects->is_array()) return invalid({}, {}, "Clip effects must be an array");
 
     std::vector<Operation> operations;
-    static thread_local renderer::color::ColorPipeline fallbackPipeline;
+    static thread_local renderer::color::ColorConfiguration fallbackPipeline;
     auto& pipeline = suppliedPipeline ? *suppliedPipeline : fallbackPipeline;
     for (const auto& effect : *clip.effects) {
         if (!effect.is_object()) return invalid({}, {}, "Effect entry must be an object");
@@ -149,7 +149,7 @@ bool GradeCompiler::compile(const Clip& clip, int64_t clipLocalFrame,
                 if (!lut.contains("domain") || !lut["domain"].is_string()
                     || !parseLutDomain(lut["domain"].get<std::string>(), domain))
                     return invalid(id, "lut.domain", "LUT requires an explicit rec709 or acescct domain");
-                VulkanParameterValue amount;
+                EffectParameterValue amount;
                 const JsonValue* payload = lut.contains("intensity") ? &lut["intensity"] : nullptr;
                 if (payload && payload->is_object()) {
                     const auto validValue = [](const JsonValue& value) {
@@ -221,8 +221,8 @@ bool GradeCompiler::compile(const Clip& clip, int64_t clipLocalFrame,
             static_cast<void>(payload);
         }
 
-        auto sample = [&](const std::string& name, VulkanParameterValue fallback,
-                          VulkanParameterValue& sampled) {
+        auto sample = [&](const std::string& name, EffectParameterValue fallback,
+                          EffectParameterValue& sampled) {
             const JsonValue* payload = params.contains(name) ? &params[name] : nullptr;
             return sampleParameter(payload, fallback, clipLocalFrame, sampled,
                                    output.diagnostics, id, name, error, options);
@@ -230,7 +230,7 @@ bool GradeCompiler::compile(const Clip& clip, int64_t clipLocalFrame,
         auto numericOperation = [&](const std::string& name, float fallback,
                                     GradeDomain domain, const std::string& filter,
                                     float minimum, float maximum) {
-            VulkanParameterValue sampled;
+            EffectParameterValue sampled;
             if (!sample(name, fallback, sampled)) return false;
 
             const float value = std::get<float>(sampled);
@@ -253,7 +253,7 @@ bool GradeCompiler::compile(const Clip& clip, int64_t clipLocalFrame,
                 return invalid(id, "radius", "Specify radius or blurRadius, not both");
             }
 
-            VulkanParameterValue radius, sigma;
+            EffectParameterValue radius, sigma;
             const std::string radiusName = params.contains("blurRadius") ? "blurRadius" : "radius";
             if (!sample(radiusName, int32_t{0}, radius) || !sample("sigma", 0.0f, sigma)) return false;
 
@@ -270,10 +270,10 @@ bool GradeCompiler::compile(const Clip& clip, int64_t clipLocalFrame,
     }
 
     std::vector<GraphStage> stages;
-    auto document = VulkanGraphDocument::emptyStage();
+    auto document = EffectGraph::emptyStage();
     std::vector<ParameterUpdate> parameters;
     std::vector<ProgramUpdate> programs;
-    auto previous = kVulkanGraphInputNodeId;
+    auto previous = kEffectInputNodeId;
     std::string currentSpace = renderer::color::kWorkingSpace;
     auto appendProgram = [&](std::shared_ptr<const GpuProgram> program,
                              const std::string& inputSpace, const std::string& outputSpace) {
@@ -292,12 +292,12 @@ bool GradeCompiler::compile(const Clip& clip, int64_t clipLocalFrame,
                 stages.emplace_back();
                 stages.back().domain = operation.domain;
                 stages.back().colorSpace = space;
-                stages.back().document = VulkanGraphDocument::emptyStage(contractFor(space));
+                stages.back().document = EffectGraph::emptyStage(contractFor(space));
             }
             auto& stage = stages.back();
             const auto stagePrevious = stage.document.nodes().size() == 2
-                ? kVulkanGraphInputNodeId : stage.document.nodes().back().id;
-            VulkanGraphNodeId stageNode;
+                ? kEffectInputNodeId : stage.document.nodes().back().id;
+            EffectNodeId stageNode;
             if (operation.program) {
                 stageNode = stage.document.addProgramNode(operation.program, contractFor(space), contractFor(space));
             } else {
@@ -320,7 +320,7 @@ bool GradeCompiler::compile(const Clip& clip, int64_t clipLocalFrame,
             }
         }
         for (auto& stage : stages) {
-            if (!stage.document.connect({stage.document.nodes().back().id, 0}, {kVulkanGraphOutputNodeId, 0}))
+            if (!stage.document.connect({stage.document.nodes().back().id, 0}, {kEffectOutputNodeId, 0}))
                 throw std::runtime_error("Cannot connect Grade stage output");
             stage.topologyKey = topology(stage);
         }
@@ -329,7 +329,7 @@ bool GradeCompiler::compile(const Clip& clip, int64_t clipLocalFrame,
                 currentSpace, renderer::color::kWorkingSpace);
         if (!operations.empty()) {
             std::string graphError;
-            if (!document.connect({previous, 0}, {kVulkanGraphOutputNodeId, 0}) || !document.validate(&graphError))
+            if (!document.connect({previous, 0}, {kEffectOutputNodeId, 0}) || !document.validate(&graphError))
                 throw std::runtime_error("Invalid complete Grade DAG: " + graphError);
             std::string key = "complete-grade-v1";
             for (const auto& node : document.nodes()) {

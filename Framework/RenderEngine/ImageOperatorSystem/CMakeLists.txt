@@ -5,8 +5,10 @@ add_library(HeisenbergImageOperatorSystem STATIC
     OperatorRegistry/OperatorRegistry.cpp
     Operators/BuiltInOperators.cpp
     Operators/Color/Exposure.cpp
+    Operators/Color/LogGrade.cpp
     Operators/Filter/GaussianBlur.cpp
     Operators/Blend/NormalBlend.cpp
+    Operators/Blend/LayerComposite.cpp
     Operators/Temporal/TemporalDenoise.cpp
 )
 target_include_directories(HeisenbergImageOperatorSystem PUBLIC "${CMAKE_SOURCE_DIR}/Framework")

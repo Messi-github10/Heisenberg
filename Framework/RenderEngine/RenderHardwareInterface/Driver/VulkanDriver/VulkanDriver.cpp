@@ -7,7 +7,7 @@
 
 namespace heisenberg::RenderHardwareInterface {
 
-std::unique_ptr<DriverBase> createVulkanDriver(bool validation) {
+std::unique_ptr<DriverBase> createBackendDriver(bool validation) {
     auto& ctx = renderer::VulkanContext::instance();
     ctx.initLoader();
     ctx.createInstance(validation);
@@ -100,6 +100,8 @@ void VulkanDriver::begin(uint64_t point) {
     gpuFinished_ = false;
     point_ = point;
     commands_.begin();
+    descriptors_.begin();
+    uploadIndex_ = 0;
     VulkanSync::barrier(commands_.cmd);
 }
 
@@ -109,7 +111,7 @@ void VulkanDriver::submitBatch() {
         require(!resources_.contains(id), "Borrowed image or view escaped its batch");
     borrowedIds_.clear();
     for (const auto& lease : borrowed_)
-        VulkanSync::transition(commands_.cmd, lease->image.image, 1, VK_IMAGE_LAYOUT_GENERAL, lease->image.layout);
+        VulkanSync::transition(commands_.cmd, lease->image.image, 1, VK_IMAGE_LAYOUT_GENERAL, lease->returnLayout);
     commands_.submit(point_);
     resources_.submitted(point_);
     for (auto& lease : borrowed_) lease->tracking.submitted(point_);
@@ -170,9 +172,18 @@ void VulkanDriver::upload(const Upload& u) {
     require(bool(u.data), "Missing upload data");
     auto size = u.data->size();
     dst->check(Usage::CopyDst, u.offset, size);
-    auto src = std::make_shared<VulkanBuffer>(allocator_, BufferDescriptor{size, Usage::CopySrc}, true);
+    std::shared_ptr<VulkanBuffer> src;
+    if (has(dst->desc.usage, Usage::Uniform) && size <= 65536) {
+        if (uploadIndex_ == uploadSlots_.size()) uploadSlots_.emplace_back();
+        auto& slot = uploadSlots_[uploadIndex_++];
+        if (!slot || slot->desc.size < size)
+            slot = std::make_shared<VulkanBuffer>(allocator_, BufferDescriptor{size, Usage::CopySrc}, true);
+        src = slot;
+    } else {
+        src = std::make_shared<VulkanBuffer>(allocator_, BufferDescriptor{size, Usage::CopySrc}, true);
+        resources_.retain(src);
+    }
     allocator_.write(src->memory, u.data->data(), size);
-    resources_.retain(src);
     VkBufferCopy copy{0, u.offset, size};
     VulkanSync::barrier(commands_.cmd);
     vkCmdCopyBuffer(commands_.cmd, src->buffer, dst->buffer, 1, &copy);
@@ -246,9 +257,7 @@ void VulkanDriver::dispatch(const Dispatch& d) {
     if (d.reuseBindings) {
         require(boundPipeline_ == d.pipeline && d.descriptors.empty(), "No compatible previous dispatch");
     } else {
-        auto descriptors = std::make_shared<VulkanDescriptors>(device_);
-        resources_.retain(descriptors);
-        descriptors->bind(commands_.cmd, resources_, d, gpu_);
+        descriptors_.bind(commands_.cmd, resources_, d, gpu_);
         boundPipeline_ = d.pipeline;
     }
     if (!d.pushConstants.empty())

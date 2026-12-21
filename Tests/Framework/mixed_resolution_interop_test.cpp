@@ -251,7 +251,7 @@ protected:
         // A small readback oracle, never a readback of every timed HD frame.
         auto request = requestFor(sources,32,18); request.targetFrame = position++;
         auto working = renderer->render(request,&error); ASSERT_TRUE(working) << error;
-        EXPECT_EQ(working.image().contract,filtergraph::kWorkingImageContract);
+        EXPECT_EQ(working.image().contract,effects::kWorkingImageContract);
         ColorOutputRequest selection; selection.colorSpace = kInputSpace;
         auto output = renderer->output(working,selection,&error); ASSERT_TRUE(output) << error;
         auto pixels = renderer->download(output,DownloadFormat::RgbaFloat,&error);

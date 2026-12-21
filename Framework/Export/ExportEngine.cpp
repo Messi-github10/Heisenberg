@@ -7,7 +7,7 @@
 #include <MultiMedia/Audio/Encoder/AudioEncoder.hpp>
 #include <MultiMedia/Muxer/Muxer.hpp>
 #include <MultiMedia/Video/Encoder/VideoEncoder.hpp>
-#include <RenderEngine/Color/ColorPipeline.hpp>
+#include <RenderEngine/Color/ColorConfiguration.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <algorithm>
 #include <atomic>
@@ -79,7 +79,7 @@ private:
 };
 
 void validateAppearance(const Clip& clip, const CompositionPlan& plan,
-                        renderer::color::ColorPipeline& color) {
+                        renderer::color::ColorConfiguration& color) {
     std::string error;
     if (!validateClipAppearanceTracks(clip, &error))
         throw std::runtime_error("Invalid clip appearance: " + clip.id + ": " + error);
@@ -164,7 +164,7 @@ struct ExportEngine::Impl {
                 (plan.colorSettings.exportOutput.view != renderer::color::kColorimetricView &&
                  plan.colorSettings.exportOutput.view != renderer::color::kAcesOutputView))
                 throw std::runtime_error("This encoder output requires an SDR Rec.709 colorimetric or ACES output view");
-            renderer::color::ColorPipeline color;
+            renderer::color::ColorConfiguration color;
             for (const auto& track : plan.tracks)
                 for (const auto& clip : track.clips) validateAppearance(clip.visualSnapshot, plan, color);
             finished.warnings = plan.warnings;
@@ -183,7 +183,7 @@ struct ExportEngine::Impl {
             if (!renderer.initialize(&error))
                 throw std::runtime_error(error);
             renderer.setCancellation([this] { return cancelled.load(std::memory_order_acquire); });
-            if (request.filterGraph && !renderer.setFilterGraphSnapshot(*request.filterGraph, &error))
+            if (request.effectGraph && !renderer.setEffectGraphSnapshot(*request.effectGraph, &error))
                 throw std::runtime_error(error);
 
             finished.stage = "initialize encoding";
@@ -227,12 +227,10 @@ struct ExportEngine::Impl {
                 renderRequest.plan = sample.plan.get(); renderRequest.immutablePlan = sample.plan;
                 renderRequest.targetFrame = frame; renderRequest.layers = sample.layers;
                 renderRequest.blank = sample.blank; renderRequest.strict = true;
-                auto image = renderer.render(renderRequest, &error);
-                if (!image) throw std::runtime_error(error);
                 renderer::ColorOutputRequest target;
                 target.display = plan.colorSettings.exportOutput.display;
                 target.view = plan.colorSettings.exportOutput.view;
-                auto encoded = renderer.output(image, target, &error);
+                auto encoded = renderer.renderOutput(renderRequest, target, &error);
                 if (!encoded) throw std::runtime_error(error);
                 auto pixels = renderer.download(encoded, renderer::DownloadFormat::RgbaFloat, &error);
                 if (!pixels) throw std::runtime_error(error);

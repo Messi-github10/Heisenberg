@@ -53,7 +53,7 @@ bool sampleScalar(const JsonValue* value, const ColorGradeParameterSpec& spec,
                     return failure(diagnostics,id,path,"keyframe value outside declared range or unrepresentable",error);
         }
     }
-    filtergraph::VulkanParameterValue sampled;
+    effects::EffectParameterValue sampled;
     if (!sampleParameter(value,spec.defaultValue,frame,sampled,diagnostics,id,path,error,options)) return false;
     output = std::get<float>(sampled);
     if (output < spec.minimum || output > spec.maximum)

@@ -23,10 +23,13 @@ AudioMixer -> AudioDevice (preview) / AudioEncoder -> Muxer (export)
 ```
 
 Preview and export each run a `RenderEngine` on their own worker. Each engine
-owns its GPU context by default and coordinates color conversion, grading,
-layer blending and the filter graph. It uses `PlaceboRenderer` for image
-placement and the final preview blit. Attaching a window adds a presenter
-and swapchain. Detaching it leaves the offscreen engine and graph intact.
+owns its GPU context by default. The editable `EffectGraph` preserves project
+node IDs and connections. `RenderEngine::renderOutput` expands each snapshot
+into a [RenderGraph](Framework/RenderEngine/RenderGraph/README.md) for color
+conversion, grading, geometry, layer blending, global effects and output.
+The final pass writes directly to the frame used for preview or export.
+Attaching a window adds a presenter and swapchain. Detaching it leaves the
+offscreen engine and graph intact.
 
 `VideoProject` owns the sole editor and creates value snapshots of the project,
 manifest, package context and revision. Saving checkpoints the captured revision;

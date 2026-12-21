@@ -33,7 +33,7 @@ namespace {
 using namespace heisenberg;
 using namespace heisenberg::grade;
 using namespace heisenberg::renderer;
-using namespace heisenberg::filtergraph;
+using namespace heisenberg::effects;
 namespace color = heisenberg::renderer::color;
 namespace fs = std::filesystem;
 using Pixel = std::array<float, 4>;
@@ -57,13 +57,13 @@ const char* lutSpace(const std::string& domain) {
 
 GraphImageContract imageContract(const std::string& space) {
     auto contract = kWorkingImageContract;
-    if (space == color::kGradingSpace) contract.transfer = filtergraph::ColorTransfer::acescct;
+    if (space == color::kGradingSpace) contract.transfer = effects::ColorTransfer::acescct;
     else if (space == kColorGradeAuxiliarySpace) {
-        contract.primaries = filtergraph::ColorPrimaries::bt709;
-        contract.transfer = filtergraph::ColorTransfer::srgb;
+        contract.primaries = effects::ColorPrimaries::bt709;
+        contract.transfer = effects::ColorTransfer::srgb;
     } else if (space == color::kExportDisplay) {
-        contract.primaries = filtergraph::ColorPrimaries::bt709;
-        contract.transfer = filtergraph::ColorTransfer::bt1886;
+        contract.primaries = effects::ColorPrimaries::bt709;
+        contract.transfer = effects::ColorTransfer::bt1886;
     }
     return contract;
 }
@@ -406,7 +406,7 @@ protected:
             "colorGradeLinear", "colorGradeTone", "colorGradeAuxiliary", "heisenbergCreativeLut"};
         const std::array<std::string, 4> gradeSpaces{
             color::kWorkingSpace, color::kGradingSpace, kColorGradeAuxiliarySpace, lutDomain};
-        auto previous = kVulkanGraphInputNodeId;
+        auto previous = kEffectInputNodeId;
         for (size_t i = 0; i < 8; ++i) {
             const auto edge = std::find_if(document.edges().begin(), document.edges().end(),
                 [&](const auto& candidate) { return candidate.output.nodeId == previous; });
@@ -436,7 +436,7 @@ protected:
             previous = node->id;
         }
         EXPECT_EQ(std::count_if(document.edges().begin(), document.edges().end(), [&](const auto& edge) {
-            return edge.output.nodeId == previous && edge.input.nodeId == kVulkanGraphOutputNodeId;
+            return edge.output.nodeId == previous && edge.input.nodeId == kEffectOutputNodeId;
         }), 1);
         // The sole last conversion returns to linear AP1, not a display/view.
         EXPECT_EQ(document.nodes().back().outputContract, kWorkingImageContract);

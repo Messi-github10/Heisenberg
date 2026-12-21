@@ -10,6 +10,8 @@ public:
     GraphResourceHandle import(std::string name, gpu::ResourceSpec, ImageContract = {}, bool initialized = true);
     GraphResourceHandle persistent(std::string name, gpu::ResourceSpec, ImageContract = {}, bool initialized = true);
     void output(GraphResourceHandle);
+    // Bind the only written version directly to caller-owned storage.
+    GraphResourceHandle externalOutput(GraphResourceHandle);
     const DependencyGraph& graph() const { return graph_; }
     const Record& recorder(PassId id) const { return recorders_.at(id); }
 private:

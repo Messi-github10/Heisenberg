@@ -3,12 +3,12 @@
 #include <Models/Clip.hpp>
 #include "LutLibrary.hpp"
 #include <map>
-#include <RenderEngine/FilterGraph/Common/GpuProgram.hpp>
-#include <RenderEngine/FilterGraph/Vulkan/Graph/VulkanGraphDocument.hpp>
+#include <Common/GpuProgram.hpp>
+#include <Compositing/EffectGraph/EffectGraph.hpp>
 #include <string>
 #include <vector>
 
-namespace heisenberg::renderer::color { class ColorPipeline; }
+namespace heisenberg::renderer::color { class ColorConfiguration; }
 
 namespace heisenberg::grade {
 
@@ -22,27 +22,27 @@ struct GradeDiagnostic {
 };
 
 struct ParameterUpdate {
-    filtergraph::VulkanGraphNodeId nodeId = 0;
-    filtergraph::VulkanGraphParameter parameters;
+    effects::EffectNodeId nodeId = 0;
+    effects::EffectParameter parameters;
 };
 
 struct GraphStage {
     GradeDomain domain = GradeDomain::ACEScg;
     std::string colorSpace;
-    filtergraph::VulkanGraphDocument document;
+    effects::EffectGraph document;
     std::vector<ParameterUpdate> parameterUpdates;
     std::string topologyKey;
 };
 
 struct ProgramUpdate {
-    filtergraph::VulkanGraphNodeId nodeId = 0;
-    std::shared_ptr<const filtergraph::GpuProgram> program;
+    effects::EffectNodeId nodeId = 0;
+    std::shared_ptr<const effects::GpuProgram> program;
 };
 
 struct CompiledGrade {
     // Stages describe effect domains; execution uses the single complete DAG.
     std::vector<GraphStage> stages;
-    filtergraph::VulkanGraphDocument document;
+    effects::EffectGraph document;
     std::vector<ParameterUpdate> parameterUpdates;
     std::vector<ProgramUpdate> programUpdates;
     std::string topologyKey;
@@ -62,7 +62,7 @@ public:
     static bool compile(const Clip& clip, int64_t clipLocalFrame,
                         CompiledGrade& output, std::string* error = nullptr,
                         GradeCompileOptions options = {},
-                        renderer::color::ColorPipeline* colorPipeline = nullptr,
+                        renderer::color::ColorConfiguration* colorPipeline = nullptr,
                         const std::map<std::string, LutLibrary::Snapshot>* lutAssets = nullptr);
 };
 

@@ -53,7 +53,7 @@ signals:
     void markSourceOutRequested();
     void clearSourceRangeRequested();
     void openFileRequested(const QString& path);
-    void openFilterGraphRequested(const QString& path);
+    void openEffectGraphRequested(const QString& path);
     void hardwareDecodeToggled(bool enabled);
     void previewMediaRequested(const QString& mediaRef);
     void timelinePreviewRequested();
@@ -64,8 +64,8 @@ public slots:
     void setFrameCount(qint64 frameCount);
     void setCurrentTime(double seconds);
     void setPlayingState(bool playing);
-    void setFilterGraphPath(const QString& path);
-    void setFilterGraphError(const QString& message);
+    void setEffectGraphPath(const QString& path);
+    void setEffectGraphError(const QString& message);
 
 protected:
     void closeEvent(QCloseEvent* event) override;

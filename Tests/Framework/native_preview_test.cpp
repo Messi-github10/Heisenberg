@@ -106,7 +106,7 @@ struct PresentationListener final : heisenberg::IPreviewer::Listener {
     double seconds = -1.0;
     std::thread::id uiThread = std::this_thread::get_id();
     bool allNotificationsOnUi = true;
-    void onFilterGraphFailed(const std::string& message) override {
+    void onEffectGraphFailed(const std::string& message) override {
         ++diagnostics[message];
     }
     void onFramePresented(double value) override {
@@ -301,15 +301,15 @@ TEST(NativePreviewTest, RealWindowPresentsSourceAndTimelineOnRenderWorker) {
     ASSERT_TRUE(tasks.wait([&] { return preview->state() == heisenberg::IPreviewer::State::Paused && listener.seconds < 0.2; }));
     EXPECT_TRUE(listener.allNotificationsOnUi);
     frames = listener.frames;
-    preview->openFilterGraph(HEISENBERG_TEST_FILTER);
+    preview->openEffectGraph(HEISENBERG_TEST_FILTER);
     ASSERT_TRUE(tasks.wait([&] { return listener.frames > frames; }));
-    EXPECT_EQ(preview->filterGraphPath(), HEISENBERG_TEST_FILTER);
+    EXPECT_EQ(preview->effectGraphPath(), HEISENBERG_TEST_FILTER);
     preview->detachWindow();
     tasks.process();
     frames = listener.frames;
     preview->attachWindow(window.handle, 320, 240);
     ASSERT_TRUE(tasks.wait([&] { return listener.frames > frames; }));
-    EXPECT_EQ(preview->filterGraphPath(), HEISENBERG_TEST_FILTER);
+    EXPECT_EQ(preview->effectGraphPath(), HEISENBERG_TEST_FILTER);
     frames = listener.frames;
     ASSERT_TRUE(preview->setNodeParameter(3, "exposure", 0.5f));
     ASSERT_TRUE(tasks.wait([&] { return listener.frames > frames; }));

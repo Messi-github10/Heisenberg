@@ -222,7 +222,7 @@ protected:
         auto plan = makePlan(w,h,clip);
         auto result = renderer->render(plan,0,source.frame,&error);
         if (!result) { ADD_FAILURE() << error; return {}; }
-        EXPECT_EQ(result.image().contract,filtergraph::kWorkingImageContract);
+        EXPECT_EQ(result.image().contract,effects::kWorkingImageContract);
         EXPECT_FALSE(result.encoded());
         return renderer->download(result,DownloadFormat::RgbaFloat,&error);
     }
@@ -333,9 +333,9 @@ TEST_F(CompositionGeometryRendererTest, GradeRunsBeforeMaskAndGlobalGraphRunsAft
     global.effects = JsonValue::parse(R"([{"type":"video.basicGrade","params":{"contrast":{"value":1.2}}}])");
     grade::CompiledGrade compiled; color::ColorPipeline pipeline;
     ASSERT_TRUE(grade::GradeCompiler::compile(global,0,compiled,&error,{},&pipeline)) << error;
-    ASSERT_TRUE(renderer->setFilterGraphSnapshot(compiled.document,&error)) << error;
+    ASSERT_TRUE(renderer->setEffectGraphSnapshot(compiled.document,&error)) << error;
     auto filtered = render(source,clip,96,80); ASSERT_TRUE(filtered) << error;
-    ASSERT_TRUE(renderer->setFilterGraphSnapshot({},&error));
+    ASSERT_TRUE(renderer->setEffectGraphSnapshot({},&error));
     Pattern composite(96,80,[&](int x,int y) { return pixel(*actual,x,y); });
     auto expected = render(composite,global,96,80); ASSERT_TRUE(expected) << error;
     for (int y=0;y<80;++y) for (int x=0;x<96;++x) {

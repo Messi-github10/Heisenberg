@@ -98,7 +98,7 @@ void checkInterop(bool tenBit) {
     RenderEngine renderer; std::string error;
     ASSERT_TRUE(renderer.initialize(fixture.gpu->plGpu(),fixture.gpu->plVulkan(),device,D3D11Context::instance().context(),&error)) << error;
     auto a=renderer.render(request(software),&error); ASSERT_TRUE(a) << error;
-    EXPECT_EQ(a.image().contract,filtergraph::kWorkingImageContract);
+    EXPECT_EQ(a.image().contract,effects::kWorkingImageContract);
     auto b=renderer.render(request(hardware),&error); ASSERT_TRUE(b) << error;
     auto ad=renderer.download(a,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(ad) << error;
     auto bd=renderer.download(b,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(bd) << error;
@@ -343,7 +343,7 @@ void checkSdrAppearance(bool tenBit, bool hardware, bool videoPreview = false) {
                     const auto after=renderer.download(working,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(after) << error;
                     compare(*before,*after,0.0f);
                     EXPECT_FALSE(working.encoded());
-                    EXPECT_EQ(working.image().contract,filtergraph::kWorkingImageContract);
+                    EXPECT_EQ(working.image().contract,effects::kWorkingImageContract);
                     EXPECT_EQ(working.outputSelectionMetadata().intent,ColorOutputIntent::Colorimetric);
                     continue;
                 }
@@ -475,7 +475,7 @@ TEST(SdrVideoPreviewTest, InputInterpretationAndOutputWhitelistDoNotLeakAcrossWo
     EXPECT_EQ(legacyOutput.outputSelectionMetadata().intent,ColorOutputIntent::Colorimetric);
     const auto ordinaryAfter=renderer.download(ordinary,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(ordinaryAfter) << error;
     compare(*ordinaryWorking,*ordinaryAfter,0.0f);
-    EXPECT_EQ(ordinary.image().contract,filtergraph::kWorkingImageContract);
+    EXPECT_EQ(ordinary.image().contract,effects::kWorkingImageContract);
     EXPECT_FALSE(ordinary.encoded());
     EXPECT_TRUE(ordinary.outputSelectionMetadata().display.empty());
     EXPECT_EQ(ordinary.outputSelectionMetadata().intent,ColorOutputIntent::Colorimetric);

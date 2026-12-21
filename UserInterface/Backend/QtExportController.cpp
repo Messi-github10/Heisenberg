@@ -72,7 +72,7 @@ void QtExportController::chooseAndExport(QWidget* parent) {
     // and subsequent editor revisions never alter this request.
     ExportRequest request;
     request.snapshot = session_->snapshot();
-    if (player_) request.filterGraph = player_->filterGraphSnapshot();
+    if (player_) request.effectGraph = player_->effectGraphSnapshot();
     const auto* timeline = request.snapshot.activeTimeline();
     if (!timeline || timeline->totalFrames() == 0) { QMessageBox::information(parent, tr("Export Timeline"), tr("The timeline is empty.")); return; }
     QDialog dialog(parent);

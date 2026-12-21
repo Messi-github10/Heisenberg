@@ -1,5 +1,5 @@
 #include "RenderedFrame.hpp"
-#include "FilterGraph/Vulkan/Resources/VulkanImageResource.hpp"
+#include <Platform/Vulkan/VulkanImageResource.hpp>
 #include <Platform/Vulkan/VulkanQueueSync.hpp>
 #include <algorithm>
 #include <mutex>
@@ -7,7 +7,8 @@
 #include <vector>
 
 namespace heisenberg::renderer {
-using namespace filtergraph;
+using namespace effects;
+using namespace heisenberg::platform;
 
 namespace {
 void require(bool ok, const char* message) {
@@ -24,7 +25,7 @@ void wait(VkDevice device, VulkanSyncPoint point) {
 } // namespace
 
 struct RenderedFrame::Storage {
-    VulkanGraphContext context;
+    VulkanImageContext context;
     VulkanImageResource resource;
     VkSemaphore completion = VK_NULL_HANDLE;
     VulkanSyncPoint ready;
@@ -33,7 +34,7 @@ struct RenderedFrame::Storage {
     int64_t position = 0;
     Metadata metadata;
 
-    explicit Storage(VulkanGraphContext ctx) : context(ctx), resource(ctx) {
+    explicit Storage(VulkanImageContext ctx) : context(ctx), resource(ctx) {
         VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO}; type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
         VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; info.pNext = &type;
         require(vkCreateSemaphore(ctx.device, &info, nullptr, &completion) == VK_SUCCESS, "Cannot create frame semaphore");
@@ -48,16 +49,10 @@ struct RenderedFrame::Storage {
         resource.reset();
         vkDestroySemaphore(context.device, completion, nullptr);
     }
-    void complete(VulkanSyncPoint submitted) {
-        wait(context.device, submitted);
-        resource.setLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        VkSemaphoreSignalInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO}; signal.semaphore = completion; signal.value = 1;
-        require(vkSignalSemaphore(context.device, &signal) == VK_SUCCESS, "Cannot signal frame ready");
-        ready = {completion, 1};
-    }
+
 };
 
-RenderedFrame::RenderedFrame(const VulkanGraphContext& context, VkExtent2D extent,
+RenderedFrame::RenderedFrame(const VulkanImageContext& context, VkExtent2D extent,
                              VkImageUsageFlags usage, GraphImageContract contract,
                              int64_t position, AVRational timeBase)
     : storage_(std::make_shared<Storage>(context)) {
@@ -66,8 +61,22 @@ RenderedFrame::RenderedFrame(const VulkanGraphContext& context, VkExtent2D exten
     storage_->metadata.timeBase = timeBase;
 }
 
-void RenderedFrame::complete(VulkanSyncPoint submitted) {
-    storage_->complete(submitted);
+VulkanSyncPoint RenderedFrame::completionSignal() const {
+    return {storage_->completion, 1};
+}
+
+void RenderedFrame::publish() {
+    storage_->resource.setLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    storage_->ready = completionSignal();
+}
+
+void RenderedFrame::complete() {
+    const auto point = completionSignal();
+    VkSemaphoreSignalInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
+    signal.semaphore = point.semaphore;
+    signal.value = point.value;
+    require(vkSignalSemaphore(storage_->context.device, &signal) == VK_SUCCESS, "Cannot signal frame ready");
+    publish();
 }
 
 RenderedFrame::Metadata& RenderedFrame::metadata() { return storage_->metadata; }

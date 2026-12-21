@@ -36,9 +36,9 @@ bool representable(const JsonValue& value, size_t type, double& result) {
 } // namespace
 
 bool sampleParameter(const JsonValue* payload,
-                     filtergraph::VulkanParameterValue fallback,
+                     effects::EffectParameterValue fallback,
                      int64_t clipLocalFrame,
-                     filtergraph::VulkanParameterValue& output,
+                     effects::EffectParameterValue& output,
                      std::vector<GradeDiagnostic>& diagnostics,
                      const std::string& effectId,
                      const std::string& parameter,

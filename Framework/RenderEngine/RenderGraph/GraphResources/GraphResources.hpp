@@ -42,7 +42,7 @@ public:
 private:
     friend class GraphExecutor;
     friend class OfflineRecordingFixture;
-    void bind(hw::DriverApi&, gpu::ResourcePool&);
+    void bind(hw::DriverApi&, gpu::ResourcePool&, bool singleBatch);
     void giveBack(hw::DriverApi&, gpu::ResourcePool&, const hw::Completion&);
     std::vector<GraphOutput> outputs(const hw::Completion&) const;
     struct Slot {

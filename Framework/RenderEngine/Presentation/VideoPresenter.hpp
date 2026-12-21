@@ -25,7 +25,7 @@ bool blitPresentationFrame(pl_gpu gpu, PlaceboRenderer& blitter, pl_tex source,
                            const pl_swapchain_frame& target,
                            std::string* error = nullptr);
 
-// Presentation only. Never uploads decoded frames, executes a filter graph, or
+// Presentation only. Never uploads decoded frames, executes a effect graph, or
 // reapplies an OCIO view. Transfer adaptation is only between the declared
 // encoded output and the actual supported SDR surface.
 class VideoPresenter : public NonCopy {

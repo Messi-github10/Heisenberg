@@ -69,16 +69,16 @@ int main(int argc, char* argv[]) {
                      &mainWindow, &MainWindow::setSourcePreview);
     QObject::connect(&playerCtrl, &heisenberg::ui::PlayerController::playbackFailed,
                      &mainWindow, &MainWindow::showError);
-    QObject::connect(&mainWindow, &MainWindow::openFilterGraphRequested,
-                     &playerCtrl, &heisenberg::ui::PlayerController::openFilterGraph);
+    QObject::connect(&mainWindow, &MainWindow::openEffectGraphRequested,
+                     &playerCtrl, &heisenberg::ui::PlayerController::openEffectGraph);
     QObject::connect(&mainWindow, &MainWindow::hardwareDecodeToggled,
                      &playerCtrl, &heisenberg::ui::PlayerController::setHardwareDecode);
-    QObject::connect(&playerCtrl, &heisenberg::ui::PlayerController::filterGraphPathChanged,
+    QObject::connect(&playerCtrl, &heisenberg::ui::PlayerController::effectGraphPathChanged,
                      &mainWindow, [&]() {
-                         mainWindow.setFilterGraphPath(playerCtrl.filterGraphPath());
+                         mainWindow.setEffectGraphPath(playerCtrl.effectGraphPath());
                      });
-    QObject::connect(&playerCtrl, &heisenberg::ui::PlayerController::filterGraphLoadFailed,
-                     &mainWindow, &MainWindow::setFilterGraphError);
+    QObject::connect(&playerCtrl, &heisenberg::ui::PlayerController::effectGraphLoadFailed,
+                     &mainWindow, &MainWindow::setEffectGraphError);
 
     QObject::connect(&playerCtrl, &heisenberg::ui::PlayerController::currentFileChanged,
                      &mainWindow, [&]() {

@@ -1,7 +1,7 @@
 #include <RenderEngine/ImageOperatorSystem/OperatorRegistry/OperatorRegistry.hpp>
 #include <RenderEngine/RenderGraph/GraphExecutor/GraphExecutor.hpp>
 #include <RenderEngine/RenderCommandSystem/CommandExecutor/CommandExecutor.hpp>
-#include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/OperatorPrograms/OperatorPrograms.hpp>
+#include <RenderEngine/RenderHardwareInterface/DriverApi/ProgramLibrary.hpp>
 #include <gtest/gtest.h>
 #include <array>
 #include <cstdlib>

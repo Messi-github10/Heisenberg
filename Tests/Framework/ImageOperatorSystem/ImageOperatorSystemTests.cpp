@@ -106,7 +106,7 @@ T constants(const rc::CommandList& list) {
 }
 
 TEST_F(ImageOperatorSystem, RegistryAndIndependentInstances) {
-    EXPECT_EQ(registry.definitions().size(), 4u);
+    EXPECT_EQ(registry.definitions().size(), 6u);
     auto filters = registry.definitions(ios::OperatorCategory::Filter);
     ASSERT_EQ(filters.size(), 1u);
     EXPECT_EQ(filters.front().get().id, "filter.gaussian_blur");

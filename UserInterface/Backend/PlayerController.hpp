@@ -24,8 +24,8 @@ class PlayerController : public QObject, public heisenberg::IPreviewer::Listener
     Q_PROPERTY(qint64  frameCount  READ frameCount  NOTIFY frameCountChanged)
     Q_PROPERTY(bool    isSeekable  READ isSeekable  NOTIFY isSeekableChanged)
     Q_PROPERTY(QString currentFile READ currentFile NOTIFY currentFileChanged)
-    Q_PROPERTY(QString filterGraphPath READ filterGraphPath
-               NOTIFY filterGraphPathChanged)
+    Q_PROPERTY(QString effectGraphPath READ effectGraphPath
+               NOTIFY effectGraphPathChanged)
 
 public:
     explicit PlayerController(EditorSession* session, QObject* parent = nullptr);
@@ -49,8 +49,8 @@ public:
     QString currentFile() const {
         return currentFile_;
     }
-    QString filterGraphPath() const {
-        return filterGraphPath_;
+    QString effectGraphPath() const {
+        return effectGraphPath_;
     }
     bool previewingSource() const {
         return previewingSource_;
@@ -59,7 +59,7 @@ public:
         return currentSourceMediaRef_;
     }
     bool sourceMarkingAvailable() const;
-    std::optional<filtergraph::VulkanGraphDocument> filterGraphSnapshot() const;
+    std::optional<effects::EffectGraph> effectGraphSnapshot() const;
     void showTimeline(qint64 focusFrame = -1);
     void previewAsset(const QString& mediaRef);
 
@@ -82,7 +82,7 @@ public slots:
 
     bool openFile(const QString& path);
     bool openPlaylist(const QString& path);
-    void openFilterGraph(const QString& path);
+    void openEffectGraph(const QString& path);
     void closeFile();
 
     void shutdown();
@@ -102,8 +102,8 @@ signals:
     void frameCountChanged();
     void isSeekableChanged();
     void currentFileChanged();
-    void filterGraphPathChanged();
-    void filterGraphLoadFailed(const QString& message);
+    void effectGraphPathChanged();
+    void effectGraphLoadFailed(const QString& message);
     void previewModeChanged(bool source, const QString& name);
     void sourceMarkingChanged();
     void playbackFailed(const QString& message);
@@ -115,8 +115,8 @@ private:
     void onDurationChanged(double seconds) override;
     void onEndOfStream() override;
     void onOpenFailed(const std::string& reason) override;
-    void onFilterGraphChanged(const std::string& path) override;
-    void onFilterGraphFailed(const std::string& message) override;
+    void onEffectGraphChanged(const std::string& path) override;
+    void onEffectGraphFailed(const std::string& message) override;
 
     bool    isPlaying_   = false;
     double  currentTime_ = 0.0;
@@ -124,7 +124,7 @@ private:
     qint64  frameCount_  = 0;
     bool    isSeekable_  = false;
     QString currentFile_;
-    QString filterGraphPath_;
+    QString effectGraphPath_;
 
     std::unique_ptr<heisenberg::IPreviewer> previewer_;
     std::shared_ptr<std::atomic<bool>> previewerAlive_;

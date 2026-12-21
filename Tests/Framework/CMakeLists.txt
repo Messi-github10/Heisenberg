@@ -1,3 +1,10 @@
+# The POST_BUILD runtime and license copies share a destination directory.
+# Serialize this directory's link steps so parallel Ninja builds cannot race.
+if(CMAKE_GENERATOR MATCHES "Ninja")
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS framework_test_link=1)
+    set(CMAKE_JOB_POOL_LINK framework_test_link)
+endif()
+
 include(GoogleTest)
 
 add_executable(HeisenbergRenderGraphCoreTests RenderGraph/RenderGraphCoreTests.cpp)
@@ -48,13 +55,12 @@ add_executable(HeisenbergRenderCommandSystemTests RenderCommandSystem/RenderComm
 target_link_libraries(HeisenbergRenderCommandSystemTests PRIVATE
     HeisenbergRenderCommandSystem HeisenbergGpuResourceManagement GTest::gtest_main)
 target_compile_definitions(HeisenbergRenderCommandSystemTests PRIVATE COMMAND_TEST_SPV="${command_test_spv}")
-add_dependencies(HeisenbergRenderCommandSystemTests HeisenbergFilterShaders HeisenbergCommandTestShader)
+add_dependencies(HeisenbergRenderCommandSystemTests HeisenbergCommandTestShader)
 heisenberg_deploy_runtime(HeisenbergRenderCommandSystemTests)
 gtest_discover_tests(HeisenbergRenderCommandSystemTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
 
 add_executable(HeisenbergGpuResourceManagementTests GpuResourceManagement/GpuResourceManagementTests.cpp)
 target_link_libraries(HeisenbergGpuResourceManagementTests PRIVATE HeisenbergGpuResourceManagement GTest::gtest_main)
-add_dependencies(HeisenbergGpuResourceManagementTests HeisenbergFilterShaders)
 heisenberg_deploy_runtime(HeisenbergGpuResourceManagementTests)
 gtest_discover_tests(HeisenbergGpuResourceManagementTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
 
@@ -71,7 +77,6 @@ gtest_discover_tests(HeisenbergRenderHardwareInterfaceInteropTests PROPERTIES TI
 add_executable(HeisenbergRenderHardwareInterfaceTests RenderHardwareInterface/RenderHardwareInterfaceTests.cpp "${render_hardware_interface_test_spv}")
 target_link_libraries(HeisenbergRenderHardwareInterfaceTests PRIVATE HeisenbergRenderHardwareInterface GTest::gtest_main)
 target_compile_definitions(HeisenbergRenderHardwareInterfaceTests PRIVATE RENDER_HARDWARE_INTERFACE_TEST_SPV="${render_hardware_interface_test_spv}")
-add_dependencies(HeisenbergRenderHardwareInterfaceTests HeisenbergFilterShaders)
 heisenberg_deploy_runtime(HeisenbergRenderHardwareInterfaceTests)
 gtest_discover_tests(HeisenbergRenderHardwareInterfaceTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
 
@@ -269,6 +274,19 @@ add_executable(HeisenbergFrameworkTests
     color_settings_test.cpp
     video_presenter_test.cpp
 )
+set(effect_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/effects")
+configure_file(fixtures/effects.json "${effect_fixture_dir}/effects.json" COPYONLY)
+foreach(shader EffectPass EffectBins EffectLookup EffectSize)
+    set(binary "${effect_fixture_dir}/${shader}.spv")
+    add_custom_command(OUTPUT "${binary}"
+        COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2
+                "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/${shader}.comp" -o "${binary}"
+        COMMAND "${SPIRV_VAL}" --target-env vulkan1.2 "${binary}"
+        DEPENDS "fixtures/${shader}.comp" VERBATIM)
+    target_sources(HeisenbergFrameworkTests PRIVATE "${binary}")
+endforeach()
+set_property(SOURCE gpu_program_graph_test.cpp multitrack_renderer_test.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS EFFECT_FIXTURE_DIR="${effect_fixture_dir}")
 add_dependencies(HeisenbergFrameworkTests HeisenbergFrameworkTestMedia)
 target_link_libraries(HeisenbergFrameworkTests PRIVATE
     HeisenbergFramework

@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "shaders": [
+    {
+      "id": "test.steps", "kind": "multi_pass", "inputs": 1, "outputs": 1, "spirv": "EffectPass.spv",
+      "passes": [{"name":"horizontal","direction":[1,0]}, {"name":"vertical","direction":[0,1]}],
+      "uniform_size": 16,
+      "parameters": [
+        {"name":"directionX","type":"int","offset":0,"exposed":false},
+        {"name":"directionY","type":"int","offset":4,"exposed":false},
+        {"name":"gain","type":"float","offset":8,"default":0.25,"min":0,"max":1},
+        {"name":"activeFlag","type":"bool","offset":12,"default":true}
+      ],
+      "resources": [
+        {"name":"src","binding":0,"kind":"storage_image","access":"read","format":"rgba16f"},
+        {"name":"dst","binding":1,"kind":"storage_image","access":"write","format":"rgba16f"},
+        {"name":"Params","binding":2,"kind":"ubo","block_size":16,"members":{"direction":0,"gain":8,"activeFlag":12}}
+      ]
+    },
+    {
+      "id":"test.bins", "kind":"readback", "inputs":1, "outputs":1, "spirv":"EffectBins.spv",
+      "output":"passthrough", "readback":{"binding":1,"size":1024,"clear":true}
+    },
+    {
+      "id":"test.lookup", "inputs":1, "outputs":2, "spirv":"EffectLookup.spv",
+      "input_bindings":["sampled_nearest"], "extra_inputs":[{"name":"lut","binding_type":"sampled_linear"}]
+    },
+    {
+      "id":"test.identity", "inputs":1, "outputs":2, "spirv":"EffectLookup.spv",
+      "input_bindings":["sampled_nearest"], "extra_inputs":[{"name":"lut","binding_type":"sampled_linear"}],
+      "auxiliary_source":"identity_lut","auxiliary_width":512,"auxiliary_height":512
+    },
+    {
+      "id":"test.size", "inputs":1, "outputs":1, "spirv":"EffectSize.spv",
+      "input_bindings":["sampled_linear"], "output_size":"parameters","uniform_size":16,
+      "parameters":[{"name":"width","offset":0,"type":"int","default":17,"min":1},
+                    {"name":"height","offset":4,"type":"int","default":19,"min":1}]
+    }
+  ]
+}

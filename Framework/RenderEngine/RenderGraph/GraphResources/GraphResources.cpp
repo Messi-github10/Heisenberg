@@ -43,8 +43,8 @@ hw::Barrier GraphResources::barrier(const Transition& t) const {
     return {idOf(slots_.at(t.slot).resource),t.before,t.after,t.range.offset,t.range.count,t.hazard == Hazard::Alias};
 }
 
-void GraphResources::bind(hw::DriverApi& api, gpu::ResourcePool& pool) {
-    if (!api.idle()) throw std::logic_error("Graph setup requires an empty recording");
+void GraphResources::bind(hw::DriverApi& api, gpu::ResourcePool& pool, bool singleBatch) {
+    if (!singleBatch && !api.idle()) throw std::logic_error("Graph setup requires an empty recording");
     const auto& graph = builder_->graph();
     const auto& allocation = plan_->allocation;
     slots_.resize(allocation.slots.size());
@@ -99,7 +99,7 @@ void GraphResources::bind(hw::DriverApi& api, gpu::ResourcePool& pool) {
             slots_[i].state.final = states[i].final;
         }
         barriers_ = BarrierPlanner::resolve(plan_->barriers,states);
-        if (!api.idle() || !allocation.aliases.groups.empty()) setup_ = api.submit();
+        if (!singleBatch && (!api.idle() || !allocation.aliases.groups.empty())) setup_ = api.submit();
     } catch (...) {
         api.cancel(); // Also rolls back loans acquired in this recording.
         throw;

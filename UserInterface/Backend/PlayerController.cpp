@@ -77,15 +77,15 @@ void PlayerController::setHardwareDecode(bool enabled) {
     if (previewer_) previewer_->setHardwareDecode(enabled);
 }
 
-std::optional<filtergraph::VulkanGraphDocument> PlayerController::filterGraphSnapshot() const {
+std::optional<effects::EffectGraph> PlayerController::effectGraphSnapshot() const {
     if (!previewer_) return std::nullopt;
-    auto graph = previewer_->filterGraphSnapshot();
+    auto graph = previewer_->effectGraphSnapshot();
     if (graph.nodes().empty() && graph.edges().empty()) return std::nullopt;
     return graph;
 }
 
-void PlayerController::openFilterGraph(const QString& path) {
-    if (previewer_) previewer_->openFilterGraph(path.toStdString());
+void PlayerController::openEffectGraph(const QString& path) {
+    if (previewer_) previewer_->openEffectGraph(path.toStdString());
 }
 
 bool PlayerController::setFilterParameter(const QString& filterId,
@@ -367,14 +367,14 @@ void PlayerController::onOpenFailed(const std::string& reason) {
     emit playbackFailed(QString::fromUtf8(reason.c_str()));
 }
 
-void PlayerController::onFilterGraphChanged(const std::string& path) {
-    filterGraphPath_ = QString::fromStdString(path);
-    emit filterGraphPathChanged();
+void PlayerController::onEffectGraphChanged(const std::string& path) {
+    effectGraphPath_ = QString::fromStdString(path);
+    emit effectGraphPathChanged();
 }
 
-void PlayerController::onFilterGraphFailed(const std::string& message) {
-    LOG_ERROR("PlayerController: filter graph load failed: {}", message);
-    emit filterGraphLoadFailed(QString::fromStdString(message));
+void PlayerController::onEffectGraphFailed(const std::string& message) {
+    LOG_ERROR("PlayerController: effect graph load failed: {}", message);
+    emit effectGraphLoadFailed(QString::fromStdString(message));
 }
 
 } // namespace ui

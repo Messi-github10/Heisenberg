@@ -33,7 +33,7 @@ TEST(RenderHardwareInterfaceInterop, D3D11FrameCanBeReacquiredAfterReturn) {
     frame.format = AV_PIX_FMT_D3D11;
     frame.data[0] = reinterpret_cast<uint8_t*>(texture.Get());
     for (int i = 0; i < 6; ++i) {
-        filtergraph::VulkanImageRef image;
+        platform::VulkanImageRef image;
         ASSERT_TRUE(provider->processRgbFrame(&frame, image));
         auto t = api.importImage(borrowD3D11(provider, image));
         auto view = api.createView({t});

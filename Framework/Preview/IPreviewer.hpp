@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Preview/VideoEngine.hpp>
-#include <RenderEngine/FilterGraph/Vulkan/Graph/VulkanGraphDocument.hpp>
+#include <Compositing/EffectGraph/EffectGraph.hpp>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -27,8 +27,8 @@ public:
         virtual void onDurationChanged(double /*seconds*/) {}
         virtual void onEndOfStream() {}
         virtual void onOpenFailed(const std::string& /*reason*/) {}
-        virtual void onFilterGraphChanged(const std::string& /*path*/) {}
-        virtual void onFilterGraphFailed(const std::string& /*message*/) {}
+        virtual void onEffectGraphChanged(const std::string& /*path*/) {}
+        virtual void onEffectGraphFailed(const std::string& /*message*/) {}
     };
 
     static void initLoader();
@@ -62,7 +62,7 @@ public:
     virtual void goToStart() = 0;
     virtual void goToEnd() = 0;
     virtual void setHardwareDecode(bool enabled) = 0;
-    virtual void openFilterGraph(const std::string& path) = 0;
+    virtual void openEffectGraph(const std::string& path) = 0;
     virtual bool setNodeParameter(uint64_t nodeId,
                                   const std::string& name,
                                   float value) = 0;
@@ -82,8 +82,8 @@ public:
     virtual bool isSeekable() const = 0;
     virtual double fps() const = 0;
     virtual int64_t frameCount() const = 0;
-    virtual std::string filterGraphPath() const = 0;
-    virtual filtergraph::VulkanGraphDocument filterGraphSnapshot() const = 0;
+    virtual std::string effectGraphPath() const = 0;
+    virtual effects::EffectGraph effectGraphSnapshot() const = 0;
 };
 
 } // namespace heisenberg

@@ -5,6 +5,8 @@
 | ID（版本 1） | 参数 | 输入顺序 | 展开 |
 | --- | --- | --- | --- |
 | `color.exposure` | `ev` 在 −32 到 32 之间 | ACEScg 当前帧 | 1 个计算 Pass，0 EV 可旁路 |
+| `color.contrast` | `contrast` 在 0 到 4 之间 | ACEScct 当前帧 | 围绕中灰调整对比度，1 可旁路 |
+| `color.saturation` | `saturation` 在 0 到 2 之间 | ACEScct 当前帧 | 按 AP1 亮度调整饱和度，1 可旁路 |
 | `filter.gaussian_blur` | 整数 `radius` 在 0 到 32 之间，`sigma` 非负，0 表示自动 | ACEScg 当前帧 | 水平和垂直各 1 个 Pass，半径 0 可旁路 |
 | `blend.normal` | `opacity` 在 0 到 1 之间，默认 1 | 背景、前景 | 1 个前景覆盖背景的 Pass |
 | `temporal.denoise` | `Quality::Final` 或 `Quality::Preview` | 按时间升序排列 | 1 个 Pass，默认五帧，预览三帧 |
@@ -37,4 +39,4 @@ cmake --build build-operators --config Debug
 ctest --test-dir build-operators -C Debug --output-on-failure
 ```
 
-独立模式只构建图编译、资源规划、抽象句柄、命令录制和算子所需的代码。完整工程另行构建 `HeisenbergImageOperatorPrograms` 和 `HeisenbergImageOperatorDeviceTests`，分别负责后端着色器编译校验和实际设备回读。
+独立模式构建图编译、资源规划、抽象句柄、命令录制、算子和可编辑的 `HeisenbergEffectGraph`，可在没有图形 SDK 的环境验证 JSON、端口、参数和环路检测。完整工程另行构建 `HeisenbergImageOperatorPrograms` 和 `HeisenbergImageOperatorDeviceTests`，分别负责后端着色器编译校验和实际设备回读。

@@ -2,6 +2,7 @@
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <Platform/Vulkan/VulkanQueueSync.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
+#include <Platform/Vulkan/VulkanImage.hpp>
 #include <gtest/gtest.h>
 #include <array>
 #include <algorithm>
@@ -20,7 +21,8 @@
 #include <vector>
 
 using namespace heisenberg::renderer::color;
-using namespace heisenberg::filtergraph;
+using namespace heisenberg::effects;
+using namespace heisenberg::platform;
 namespace {
 void vkCheck(VkResult result) {
     if (result != VK_SUCCESS) throw std::runtime_error("Vulkan test operation failed " + std::to_string(int(result)));
@@ -40,7 +42,7 @@ float halfToFloat(uint16_t value) {
 }
 class GpuFixture : public testing::Test {
 protected:
-    VulkanGraphContext context{};
+    VulkanImageContext context{};
     VkCommandPool pool = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
     uint64_t validationBaseline = 0;
@@ -363,7 +365,7 @@ TEST(ColorPipelineCpu, OutputSelectionsHaveCorrectDistinctTransferEncoding) {
     pipeline.displayProcessor(kWorkingSpace, kExportDisplay, kAcesOutputView).applyRGBA(output, 1);
     EXPECT_GT(preview[0], 0); EXPECT_NE(preview[0], output[0]); EXPECT_FLOAT_EQ(preview[3], 0.7f); EXPECT_FLOAT_EQ(output[3], 0.7f);
     EXPECT_THROW(pipeline.displayProcessor(kWorkingSpace, "missing display", kOutputView), std::exception);
-    EXPECT_THROW(ColorPipeline(VulkanGraphContext{}, "other-config"), std::invalid_argument);
+    EXPECT_THROW(ColorPipeline(VulkanImageContext{}, "other-config"), std::invalid_argument);
 }
 TEST_F(GpuFixture, AcescgAcescctBothDirectionsAndEncodedInput) {
     ColorPipeline pipeline;

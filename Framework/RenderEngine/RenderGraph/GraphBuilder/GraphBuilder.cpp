@@ -18,6 +18,21 @@ GraphResourceHandle GraphBuilder::persistent(std::string name, gpu::ResourceSpec
     return graph_.create({std::move(name),d,Source::Persistent,std::move(c),initialized,false});
 }
 
+GraphResourceHandle GraphBuilder::externalOutput(GraphResourceHandle h) {
+    auto node = graph_.index(h);
+    auto& d = graph_.resources_.at(h.id);
+    if (d.source != Source::Transient || graph_.versions_.at(h.id).size() != 2 ||
+        h.version != 1 || graph_.nodes_.at(node).inPlace)
+        throw std::invalid_argument("External output needs a single, independent write");
+    if (d.type() != ResourceType::Image)
+        throw std::invalid_argument("External image output must be a texture");
+    d.source = Source::Imported;
+    d.allowAlias = false;
+    graph_.nodes_.at(node).inPlace = true;
+    output(h);
+    return graph_.base(h.id);
+}
+
 void GraphBuilder::output(GraphResourceHandle h) {
     auto id = graph_.index(h);
     auto& outputs = graph_.outputs_;

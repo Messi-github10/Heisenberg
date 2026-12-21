@@ -1,6 +1,6 @@
 # RenderGraph
 
-RenderGraph 接收一次渲染所需的资源与 Pass 声明，将它们编译为依赖顺序、资源分配和同步计划，再交给 MultithreadedRendering 录制并提交。
+RenderGraph 接收一次渲染所需的资源与 Pass 声明，将它们编译为依赖顺序、资源分配和同步计划。预览和导出使用 `GraphExecutor::executeExternal` 在同一批命令中借入图像、执行各 Pass 并归还图像。独立的并行录制路径可通过 `GraphExecutor::work` 生成任务。
 
 ## 基本流程
 
@@ -25,4 +25,8 @@ RenderGraph 接收一次渲染所需的资源与 Pass 声明，将它们编译�
 
 ## 当前范围
 
-当前版本通过 RHI 的单队列执行，保留既有 FilterGraph 和手工 FramePlan 路径。RenderGraph 可以按需接入新路径，现有算子尚未整体迁移。外部输入支持同一 Driver 队列中已发布的前序工作，或已经完成的信号。尚未完成的外部队列信号会被拒绝，需由上游先完成跨队列同步。Pass 的资源访问应经由 `PassContext` 声明接口取得，才能进行声明与范围校验。
+预览和导出调用 `RenderEngine::renderOutput`。渲染器根据只读 `RenderSnapshot` 选取图层，展开输入色彩转换、片段调色、遮罩、缩放、混合、全局效果和输出色彩转换。需要单独保留工作空间结果的调用方仍可使用 `render` 和 `output`。两种接口共享同一个 `FrameGraph` 实现。
+
+`GraphBuilder::externalOutput` 将单次写入的最终图像绑定到调用方的存储。RHI 平台适配器处理外部图像的就绪信号和归还布局。普通资源绑定只接受同队列已发布的工作或已完成的信号。通过 `PassContext` 取得资源时会检查声明和访问范围。取消未提交的图会归还借用资源，已提交的图会等待本批完成后再报告取消。
+
+一个 `RenderSession` 由一个渲染工作线程持有，跨帧复用计划、临时资源池、程序和 LUT。同一帧内重复调用同一程序时，各节点使用独立的常量缓冲。软件帧上传、硬件解码互操作、呈现和编码前的读回由各自的平台适配器处理，耗时不等同于图内计算耗时。

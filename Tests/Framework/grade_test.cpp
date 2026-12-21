@@ -8,7 +8,7 @@
 namespace {
 using namespace heisenberg;
 using namespace heisenberg::grade;
-using namespace heisenberg::filtergraph;
+using namespace heisenberg::effects;
 
 Clip withEffects(const char* effects) {
     Clip clip;
@@ -173,7 +173,7 @@ TEST(GradeCompilerTest, LutIntensityRejectsOffFrameInvalidAndUnrepresentableValu
 }
 
 TEST(GradeParameterSamplerTest, DefaultEmptyTrackIntegerRoundingAndBooleanHold) {
-    VulkanParameterValue sampled;
+    EffectParameterValue sampled;
     std::vector<GradeDiagnostic> diagnostics;
     auto empty = JsonValue::parse(R"({"track":{"keyframes":[]}})");
     ASSERT_TRUE(sampleParameter(&empty, 3.0f, 0, sampled, diagnostics, "e", "p"));
@@ -201,7 +201,7 @@ TEST(GradeParameterSamplerTest, AdjacentExtremeFramesUseSharedLinearAndSmoothWei
         keys[1]["frame"] = start + 8;
         for (const auto* interpolation : {"linear", "smooth", "hold"}) {
             keys[0]["interpolationOut"] = interpolation;
-            VulkanParameterValue value;
+            EffectParameterValue value;
             std::vector<GradeDiagnostic> diagnostics;
             ASSERT_TRUE(sampleParameter(&payload, 0.0f, start + 2, value, diagnostics, "e", "p"));
             EXPECT_FLOAT_EQ(std::get<float>(value), std::string(interpolation) == "linear" ? 3.0f :
@@ -217,7 +217,7 @@ TEST(GradeParameterSamplerTest, FullTrackValidationRejectsUnsignedOverflowAndBad
              std::numeric_limits<uint64_t>::max()}) {
         auto candidate = payload;
         candidate["track"]["keyframes"][1]["frame"] = badFrame;
-        VulkanParameterValue value;
+        EffectParameterValue value;
         std::vector<GradeDiagnostic> diagnostics;
         std::string error;
         EXPECT_FALSE(sampleParameter(&candidate, 0.0f, -100, value, diagnostics, "e", "p", &error));
@@ -227,7 +227,7 @@ TEST(GradeParameterSamplerTest, FullTrackValidationRejectsUnsignedOverflowAndBad
              std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::max()}) {
         auto candidate = payload;
         candidate["track"]["keyframes"][1]["value"] = invalid;
-        VulkanParameterValue value;
+        EffectParameterValue value;
         std::vector<GradeDiagnostic> diagnostics;
         EXPECT_FALSE(sampleParameter(&candidate, 0.0f, -100, value, diagnostics, "e", "p"));
     }
@@ -235,7 +235,7 @@ TEST(GradeParameterSamplerTest, FullTrackValidationRejectsUnsignedOverflowAndBad
 
 TEST(GradeParameterSamplerTest, SmoothIntegerSamplesRoundAndMaxFloatsRemainFinite) {
     auto payload = JsonValue::parse(R"({"track":{"keyframes":[{"frame":0,"value":-2,"interpolationOut":"smooth"},{"frame":8,"value":2}]}})");
-    VulkanParameterValue value;
+    EffectParameterValue value;
     std::vector<GradeDiagnostic> diagnostics;
     ASSERT_TRUE(sampleParameter(&payload, int32_t{0}, 2, value, diagnostics, "e", "p"));
     EXPECT_EQ(std::get<int32_t>(value), -1);
@@ -250,7 +250,7 @@ TEST(GradeParameterSamplerTest, SmoothIntegerSamplesRoundAndMaxFloatsRemainFinit
 }
 TEST(GradeParameterSamplerTest, SignedFrameExtremesDoNotOverflowLinearSampling) {
     auto payload = JsonValue::parse(R"({"track":{"keyframes":[{"frame":-9223372036854775808,"value":1,"interpolationOut":"linear"},{"frame":9223372036854775807,"value":3}]}})");
-    VulkanParameterValue value;
+    EffectParameterValue value;
     std::vector<GradeDiagnostic> diagnostics;
     ASSERT_TRUE(sampleParameter(&payload, 0.0f, 0, value, diagnostics, "e", "p"));
     EXPECT_FLOAT_EQ(std::get<float>(value), 2.0f);

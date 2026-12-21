@@ -1,18 +1,20 @@
 #include "RenderEngine.hpp"
-#include "Color/ColorPipeline.hpp"
+#include "Color/ColorConfiguration.hpp"
 #include "Color/ColorSpaceUtils.hpp"
-#include "FilterGraph/Interface/INodeFactory.hpp"
-#include "FilterGraph/Interface/IPipeGraph.hpp"
-#include "FilterGraph/Vulkan/Graph/VulkanFilterGraph.hpp"
-#include "FilterGraph/Vulkan/Graph/VulkanGraphDocument.hpp"
-#include "FilterGraph/Vulkan/Resources/VulkanImageResource.hpp"
+#include <Compositing/EffectGraph/EffectGraph.hpp>
+#include <Platform/Vulkan/VulkanImageResource.hpp>
 #include "PlaceboRenderer.hpp"
 #include "Presentation/SwapChain.hpp"
 #include "Presentation/VideoPresenter.hpp"
 #include <Platform/GpuContext.hpp>
 #include <Platform/D3D11/D3D11Context.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
-#include "Blend/VulkanBlendPass.hpp"
+#include "FrameGraph.hpp"
+#include <Compositing/EffectGraph/EffectManifest.hpp>
+#include "MultithreadedRendering/RenderSnapshot/RenderSnapshotBuilder.hpp"
+#include "RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp"
+#include "ImageOperatorSystem/Operators/Blend/LayerComposite.hpp"
+#include <Models/BlendMode.hpp>
 #include <Compositing/CompositionPlan.hpp>
 #include <Compositing/Grade/GradeCompiler.hpp>
 #include <Models/ClipAppearance.hpp>
@@ -25,10 +27,6 @@
 
 extern "C" {
 #include <libavutil/pixdesc.h>
-#include <libplacebo/dispatch.h>
-#include <libplacebo/filters.h>
-#include <libplacebo/shaders/custom.h>
-#include <libplacebo/shaders/sampling.h>
 }
 
 #include <d3d11.h>
@@ -45,7 +43,8 @@ extern "C" {
 
 namespace heisenberg::renderer {
 namespace {
-using namespace filtergraph;
+using namespace effects;
+using namespace heisenberg::platform;
 constexpr VkImageUsageFlags imageUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
     | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
@@ -73,35 +72,6 @@ pl_tex wrap(pl_gpu gpu, const VulkanImageRef& image) {
 }
 
 
-class BorrowedTexture {
-public:
-    BorrowedTexture(pl_gpu gpu, const VulkanImageRef& image) : gpu_(gpu), image_(image) {
-        pl_vulkan_sem_params params{}; params.type = VK_SEMAPHORE_TYPE_TIMELINE;
-        done_ = pl_vulkan_sem_create(gpu_, &params);
-        require(done_ != VK_NULL_HANDLE, "Cannot create image return semaphore");
-        try { texture_ = wrap(gpu_, image_); }
-        catch (...) { pl_vulkan_sem_destroy(gpu_, &done_); throw; }
-    }
-    ~BorrowedTexture() { close(); }
-    BorrowedTexture(const BorrowedTexture&) = delete;
-    BorrowedTexture& operator=(const BorrowedTexture&) = delete;
-    pl_tex get() const { return texture_; }
-    bool close() {
-        if (!texture_) return returned_;
-        pl_vulkan_hold_params params{}; params.tex = texture_;
-        params.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        params.qf = image_.queueFamilyIndex; params.semaphore = {done_, 1};
-        returned_ = pl_vulkan_hold_ex(gpu_, &params);
-        pl_gpu_finish(gpu_);
-        pl_tex_destroy(gpu_, &texture_); pl_vulkan_sem_destroy(gpu_, &done_);
-        return returned_;
-    }
-
-private:
-    pl_gpu gpu_; VulkanImageRef image_; pl_tex texture_ = nullptr;
-    VkSemaphore done_ = VK_NULL_HANDLE; bool returned_ = false;
-};
-
 float halfToFloat(uint16_t h) {
     const uint32_t sign = (h & 0x8000u) << 16;
     uint32_t exp = (h >> 10) & 31, mantissa = h & 1023, bits;
@@ -117,38 +87,29 @@ float halfToFloat(uint16_t h) {
 }
 
 struct RenderEngine::Impl {
-    using InteropKey = std::pair<int, int>;
-
-    struct GradeCache {
-        std::string key;
-        std::unique_ptr<VulkanFilterGraph> graph;
-    };
+    using InteropKey = std::tuple<int, int, size_t>;
+    uint64_t sequence = 0;
 
     // Declared first so all dependent resources die before the imported context.
     std::unique_ptr<GpuContext> ownedContext;
     pl_gpu gpu = nullptr;
     pl_vulkan vulkan = nullptr;
-    VulkanGraphContext context;
+    VulkanImageContext context;
     ID3D11Device* d3dDevice = nullptr;
     ID3D11DeviceContext* d3dContext = nullptr;
 
     std::unique_ptr<SoftwareContext> software;
     std::unique_ptr<PlaceboRenderer> placeboRenderer;
     std::unique_ptr<VideoPresenter> presenter;
-    std::unique_ptr<color::ColorPipeline> colorPipeline;
-    std::unique_ptr<VulkanBlendPass> blendPass;
-    std::array<std::unique_ptr<VulkanImageResource>, 2> blendCanvas;
-    std::map<InteropKey, std::unique_ptr<D3D11VulkanInterop>> interops;
-
-    VulkanGraphDocument graphDocument;
-    std::unique_ptr<VulkanFilterGraph> graph;
-    std::map<std::string, GradeCache> gradeGraphs;
+    std::unique_ptr<color::ColorConfiguration> colorPipeline;
+    std::map<InteropKey, std::shared_ptr<D3D11VulkanInterop>> interops;
+    std::unique_ptr<RenderSession> session;
+    EffectGraph graphDocument;
+    EffectRuntime runtime;
+    std::map<std::pair<uint64_t,uint32_t>,RenderedFrame> auxiliary;
 
     std::shared_ptr<const CompositionPlan> appearancePlan;
     std::map<const CompositionClip*, PreparedClipAppearance> appearanceTracks;
-    pl_dispatch compositor = nullptr;
-    pl_shader_obj geometryFilterLut[2] = {nullptr, nullptr};
-
     std::thread::id owner;
     std::function<bool()> cancelled;
     bool cancellationObserved = false;
@@ -160,21 +121,37 @@ struct RenderEngine::Impl {
         presenter.reset();
         pl_gpu_finish(gpu);
         synchronizedQueueWaitIdle(context.queue);
-        for (auto& lut : geometryFilterLut) pl_shader_obj_destroy(&lut);
-        pl_dispatch_destroy(&compositor);
     }
 
-    D3D11VulkanInterop& interopFor(InteropKey key) {
+    std::shared_ptr<D3D11VulkanInterop> interopFor(InteropKey key) {
         const auto found = interops.find(key);
         if (found != interops.end()) {
-            return *found->second;
+            return found->second;
         }
 
-        auto next = std::make_unique<D3D11VulkanInterop>();
+        auto next = std::make_shared<D3D11VulkanInterop>();
         require(next->init(d3dDevice, d3dContext, context.device, context.physicalDevice,
-                           context.queue, context.queueFamilyIndex, key.first, key.second),
+                           context.queue, context.queueFamilyIndex, std::get<0>(key), std::get<1>(key)),
                 "Cannot initialize interop");
-        return *interops.emplace(key, std::move(next)).first->second;
+        return interops.emplace(key, std::move(next)).first->second;
+    }
+
+    Image appendOutput(FrameGraph& graph, Image source, const ColorOutputRequest& request,
+                       bool finishedRec709, ColorOutputRequest& resolved) {
+        if (request.colorSpace.empty()) {
+            resolved.display = request.display.empty() ? color::kPreviewDisplay : request.display;
+            resolved.view = request.view.empty() ? color::kOutputView : request.view;
+        } else resolved.colorSpace = request.colorSpace;
+        if (request.intent == ColorOutputIntent::CodePreserving && finishedRec709 &&
+            resolved.colorSpace.empty() && resolved.display == color::kPreviewDisplay && resolved.view == color::kColorimetricView) {
+            resolved.display = color::kExportDisplay;
+            resolved.intent = ColorOutputIntent::CodePreserving;
+        }
+        auto processor = resolved.colorSpace.empty()
+            ? colorPipeline->displayProcessor(color::kWorkingSpace,resolved.display,resolved.view)
+            : colorPipeline->processor(color::kWorkingSpace,resolved.colorSpace);
+        return graph.color(source,*processor.gpuProgramSnapshot(),
+            {resolved.colorSpace.empty() ? resolved.display : resolved.colorSpace,rg::AlphaMode::Straight});
     }
 
     void reportColorPath(const std::string& input, const ColorOutputRequest& output) {
@@ -249,174 +226,40 @@ struct RenderEngine::Impl {
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
     }
 
-    void clear(VulkanImageResource& resource) {
-        const auto image = resource.ref();
-        commands([&](VkCommandBuffer cmd) {
-            barrier(cmd,image,image.layout,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            VkClearColorValue black{}; black.float32[3] = 1.0f;
-            VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-            vkCmdClearColorImage(cmd,image.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&black,1,&range);
-            barrier(cmd,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        }); resource.setLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    }
-
-    void ensureBlendCanvas(VkExtent2D extent) {
-        for (auto& resource : blendCanvas) {
-            if (!resource) resource = std::make_unique<VulkanImageResource>(context);
-            require(resource->ensure(extent,imageUsage,kWorkingImageContract), "Cannot allocate blend canvas");
-        }
-    }
-
-    void draw(const pl_frame& input, RenderedFrame& output, bool fit, double sourceAspect = 0) {
-        BorrowedTexture texture(gpu, output.image()); auto target = rgb(texture.get(), output.image().extent.width, output.image().extent.height); pl_frame source = input;
+    void unpack(const pl_frame& input, RenderedFrame& output) {
+        const auto image = output.image();
+        auto texture = wrap(gpu, image);
+        auto target = rgb(texture,image.extent.width,image.extent.height);
+        auto source = input;
         source.color = target.color;
-        if (fit) {
-            const double src = sourceAspect > 0 ? sourceAspect : (source.crop.x1-source.crop.x0)/(source.crop.y1-source.crop.y0);
-            const double dst = static_cast<double>(output.image().extent.width)/output.image().extent.height;
-            if (src > dst) { const float h = static_cast<float>(output.image().extent.width/src); target.crop.y0 = (output.image().extent.height-h)*0.5f; target.crop.y1 = target.crop.y0+h; }
-            else { const float w = static_cast<float>(output.image().extent.height*src); target.crop.x0 = (output.image().extent.width-w)*0.5f; target.crop.x1 = target.crop.x0+w; }
-        }
-        pl_render_params params = pl_render_default_params; params.disable_linear_scaling = true;
-        params.background = PL_CLEAR_SKIP; params.border = PL_CLEAR_COLOR;
+        pl_render_params params = pl_render_default_params;
+        params.disable_linear_scaling = true;
+        params.background = PL_CLEAR_SKIP;
+        params.border = PL_CLEAR_COLOR;
         params.background_transparency = 1.0f;
         const bool ok = placeboRenderer->render(&source, &target, &params);
-        const bool returned = texture.close();
-        output.complete(); checkCancellation();
-        require(returned && ok, "libplacebo unpack/placement failed");
-    }
 
-    static pl_shader_va canvasCoordinates(pl_gpu gpu) {
-        static const float corners[4][2] = {{0,0},{1,0},{0,1},{1,1}};
-        pl_shader_va attribute{};
-        attribute.attr.name = "canvas_uv";
-        attribute.attr.fmt = pl_find_vertex_fmt(gpu, PL_FMT_FLOAT, 2);
-        for (int i = 0; i < 4; ++i) attribute.data[i] = corners[i];
-        return attribute;
-    }
-
-    RenderedFrame maskedPremultiplied(const RenderedFrame& input, const Clip& clip,
-                                     const Crop& crop) {
-        auto contract = kWorkingImageContract; contract.alpha = AlphaMode::premultiplied;
-        auto output = allocate(input.image().extent, contract, input.position(), input.metadata().timeBase);
-        BorrowedTexture source(gpu, input.image()), target(gpu, output.image());
-        auto shader = pl_dispatch_begin(compositor);
-        pl_sample_src sample{}; sample.tex = source.get(); sample.components = 4;
-        const bool sampled = pl_shader_sample_direct(shader, &sample);
-        const double w = input.image().extent.width, h = input.image().extent.height;
-        const double croppedW = w*(1.0-crop.left-crop.right);
-        const double croppedH = h*(1.0-crop.top-crop.bottom);
-        const double shortSide = std::min(croppedW,croppedH);
-        const float box[4] = {float(w*(crop.left+1.0-crop.right)*0.5),
-            float(h*(crop.top+1.0-crop.bottom)*0.5), float(croppedW*0.5),float(croppedH*0.5)};
-        const float edge[4] = {float(clip.edgeRounding*shortSide*0.5),float(clip.edgeSoftness*shortSide*0.5),float(w),float(h)};
-        pl_shader_var variables[2]{};
-        variables[0] = {pl_var_vec4("crop_box"),box,true};
-        variables[1] = {pl_var_vec4("crop_edge"),edge,true};
-        auto uv = canvasCoordinates(gpu);
-        pl_custom_shader mask{}; mask.input = mask.output = PL_SHADER_SIG_COLOR;
-        mask.description = "Native source crop and premultiply";
-        mask.variables = variables; mask.num_variables = 2;
-        mask.vertex_attribs = &uv; mask.num_vertex_attribs = 1;
-        mask.body = R"glsl(
-            vec2 q = abs(canvas_uv * crop_edge.zw - crop_box.xy)
-                       - crop_box.zw + vec2(crop_edge.x);
-            float sdf = length(max(q, vec2(0.0)))
-                        + min(max(q.x, q.y), 0.0) - crop_edge.x;
-            float coverage = 1.0 - smoothstep(-0.5 - crop_edge.y, 0.5, sdf);
-            color.a = clamp(color.a, 0.0, 1.0) * coverage;
-            color.rgb = color.a > 0.0 ? color.rgb * color.a : vec3(0.0);
-        )glsl";
-        const bool modified = pl_shader_custom(shader, &mask);
-        pl_dispatch_params params{}; params.shader = &shader; params.target = target.get();
-        const bool submitted = sampled && modified && pl_dispatch_finish(compositor, &params);
-        if (shader) pl_dispatch_abort(compositor, &shader);
-        const bool targetReturned = target.close(), sourceReturned = source.close();
-        require(submitted && targetReturned && sourceReturned, "Source geometry mask failed");
-        output.complete(); checkCancellation(); return output;
-    }
-
-    RenderedFrame prefilterAxis(const RenderedFrame& input, VkExtent2D extent, int axis) {
-        auto output = allocate(extent,input.image().contract,input.position(),input.metadata().timeBase);
-        BorrowedTexture source(gpu,input.image()), target(gpu,output.image());
-        auto shader = pl_dispatch_begin(compositor);
-        pl_sample_src sample{}; sample.tex = source.get(); sample.components = 4;
-        sample.new_w = extent.width; sample.new_h = extent.height;
-        pl_sample_filter_params filter{}; filter.filter = pl_filter_lanczos;
-        filter.lut = &geometryFilterLut[axis];
-        const bool sampled = pl_shader_sample_ortho2(shader,&sample,&filter);
-        pl_dispatch_params params{}; params.shader = &shader; params.target = target.get();
-        const bool submitted = sampled && pl_dispatch_finish(compositor,&params);
-        if (shader) pl_dispatch_abort(compositor,&shader);
-        const bool targetReturned = target.close(), sourceReturned = source.close();
-        require(submitted && targetReturned && sourceReturned, "Premultiplied geometry prefilter failed");
-        output.complete(); checkCancellation(); return output;
-    }
-
-    RenderedFrame prefilter(const RenderedFrame& input, VkExtent2D extent) {
-        auto filtered = input;
-        if (extent.width != filtered.image().extent.width)
-            filtered = prefilterAxis(filtered,{extent.width,filtered.image().extent.height},0);
-        if (extent.height != filtered.image().extent.height)
-            filtered = prefilterAxis(filtered,extent,1);
-        return filtered;
-    }
-
-    bool geometryBlend(const VulkanImageRef& backdrop, VulkanImageResource& target,
-                       const RenderedFrame& input, const Clip& clip,
-                       const SampledClipAppearance& appearance,
-                       double sar, double opacity, BlendMode mode) {
-        const auto& t = appearance.transform;
-        const double canvasW = backdrop.extent.width, canvasH = backdrop.extent.height;
-        const double sourceW = input.image().extent.width, sourceH = input.image().extent.height;
-        VulkanBlendParameters parameters;
-        parameters.mode = mode; parameters.opacity = float(opacity);
-        const bool identity = t == Transform{} && appearance.crop == Crop{}
-            && clip.edgeRounding == 0.0 && clip.edgeSoftness == 0.0;
-        if (identity && sourceW == canvasW && sourceH == canvasH && sar == 1.0) {
-            blendPass->execute(backdrop,input.image(),target.ref(),parameters);
-            target.setLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            checkCancellation(); return true;
+        // Hand off directly to the graph. Its import waits on this timeline.
+        // The frame also owns the signal when recording is cancelled early.
+        const auto ready = output.completionSignal();
+        pl_vulkan_hold_params hold{};
+        hold.tex = texture;
+        hold.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        hold.qf = image.queueFamilyIndex;
+        hold.semaphore = {ready.semaphore, ready.value};
+        const bool held = pl_vulkan_hold_ex(gpu, &hold);
+        if (held) {
+            pl_gpu_flush(gpu);
+            output.publish();
+        } else {
+            // No signal will be available to protect the underlying allocation.
+            pl_gpu_finish(gpu);
         }
-        const auto geometry = layerGeometry(t,canvasW,canvasH,sourceW,sourceH,sar);
-        if (!geometry.visible) return false;
-        const auto width = geometry.width, height = geometry.height;
-        auto prepared = maskedPremultiplied(input,clip,appearance.crop);
-        const VkExtent2D filtered{static_cast<uint32_t>(std::clamp(std::ceil(width),1.0,sourceW)),
-                                 static_cast<uint32_t>(std::clamp(std::ceil(height),1.0,sourceH))};
-        if (filtered.width != input.image().extent.width || filtered.height != input.image().extent.height)
-            prepared = prefilter(prepared,filtered);
-        parameters.affine = true;
-        std::ranges::copy(geometry.sourceX,parameters.sourceX.begin());
-        std::ranges::copy(geometry.sourceY,parameters.sourceY.begin());
-        blendPass->execute(backdrop,prepared.image(),target.ref(),parameters);
-        target.setLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        checkCancellation(); return true;
-    }
-
-    RenderedFrame copy(const VulkanImageRef& input, int64_t position, AVRational timeBase) {
-        waitGpu(input.ready); checkCancellation(); auto frame = allocate(input.extent, input.contract, position, timeBase);
-        commands([&](VkCommandBuffer cmd) {
-            barrier(cmd,input,input.layout,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); barrier(cmd,frame.image(),VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            VkImageCopy region{}; region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}; region.extent = {input.extent.width,input.extent.height,1};
-            vkCmdCopyImage(cmd,input.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,frame.image().image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&region);
-            barrier(cmd,input,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,input.layout); barrier(cmd,frame.image(),VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        }); frame.complete(); return frame;
-    }
-
-    RenderedFrame convert(const RenderedFrame& input, const std::string& src, const std::string& dst, GraphImageContract contract, std::string* error) {
-        auto frame = allocate(input.image().extent,contract,input.position(),input.metadata().timeBase);
-        auto done = colorPipeline->executeSpace(input.image(),frame.image(),src,dst,error);
+        pl_tex_destroy(gpu, &texture);
+        require(held && ok, "libplacebo unpack failed");
         checkCancellation();
-        require(done.valid(), error && !error->empty() ? error->c_str() : "OCIO GPU conversion failed"); frame.complete(done); return frame;
     }
 
-    RenderedFrame runGraph(VulkanFilterGraph& executable, const RenderedFrame& input, const FrameContext& timing) {
-        require(executable.input()->setVulkanInput(input.image()), "Cannot set graph input"); require(executable.graph()->run(timing), "Filter graph failed");
-        VulkanImageRef result; require(executable.output()->getVulkanOutput(result) && result.valid(), "Cannot get graph output");
-        auto owned = copy(result,input.position(),input.metadata().timeBase);
-        // copy() completed synchronously. The producer may immediately reuse its own allocation.
-        auto returned = result; returned.ready = {}; executable.output()->releaseVulkanOutput(returned); return owned;
-    }
 };
 
 RenderEngine::RenderEngine() : impl_(std::make_unique<Impl>()) {}
@@ -453,15 +296,16 @@ bool RenderEngine::initialize(pl_gpu gpu, pl_vulkan vk, ID3D11Device* device, ID
     }
     try {
         require(gpu && vk, "RenderEngine needs an external GPU context");
+        auto& shared = VulkanContext::instance();
+        require(vk->device == VkDevice(shared.device()) && vk->queue_graphics.index == shared.graphicsQueueFamily(),
+                "RenderEngine needs the platform device and graphics queue for image sharing");
         impl_->gpu = gpu; impl_->vulkan = vk; impl_->owner = std::this_thread::get_id();
         impl_->context.instance = vk->instance; impl_->context.device = vk->device; impl_->context.physicalDevice = vk->phys_device; impl_->context.queueFamilyIndex = vk->queue_graphics.index;
         vkGetDeviceQueue(vk->device,vk->queue_graphics.index,0,&impl_->context.queue); impl_->d3dDevice = device; impl_->d3dContext = context;
         impl_->software = std::make_unique<SoftwareContext>(gpu);
         impl_->placeboRenderer = std::make_unique<PlaceboRenderer>(gpu);
-        impl_->colorPipeline = std::make_unique<color::ColorPipeline>(impl_->context);
-        impl_->blendPass = std::make_unique<VulkanBlendPass>(impl_->context);
-        impl_->compositor = pl_dispatch_create(nullptr, gpu);
-        require(impl_->compositor != nullptr, "Cannot create libplacebo compositor");
+        impl_->colorPipeline = std::make_unique<color::ColorConfiguration>();
+        impl_->session = std::make_unique<RenderSession>();
         return true;
     } catch (const std::exception& e) {
         if (error) *error = e.what();
@@ -513,8 +357,6 @@ bool RenderEngine::present(const RenderedFrame& frame) {
 
 void RenderEngine::setCancellation(std::function<bool()> cancelled) {
     impl_->check(); impl_->cancelled = std::move(cancelled); impl_->cancellationObserved = false;
-    impl_->colorPipeline->setCancellation(impl_->cancelled);
-    impl_->blendPass->setCancellation(impl_->cancelled);
 }
 
 void RenderEngine::shutdown() {
@@ -542,16 +384,39 @@ RenderedFrame RenderEngine::render(const CompositionPlan& plan, int64_t frame, c
 }
 
 RenderedFrame RenderEngine::render(const RenderRequest& request, std::string* error) {
+    return renderFrame(request, nullptr, error);
+}
+
+RenderedFrame RenderEngine::renderOutput(const RenderRequest& request, const ColorOutputRequest& output,
+                                         std::string* error) {
+    return renderFrame(request, &output, error);
+}
+
+RenderedFrame RenderEngine::renderFrame(const RenderRequest& submitted, const ColorOutputRequest* output,
+                                        std::string* error) {
     try {
-        impl_->check(); impl_->checkCancellation(); if (error) error->clear(); if (request.plan) require(supportedColorSettings(request.plan->colorSettings) && request.plan->colorSettings.configId == color::kConfigId, "Unsupported composition color settings");
-        const auto& settings = request.plan ? request.plan->settings : request.settings;
-        if (!settings.valid(error)) throw std::runtime_error(error && !error->empty() ? *error : "Invalid renderer settings");
+        impl_->check();
+        impl_->checkCancellation();
+        if (error) error->clear();
+        auto normalized = submitted;
+        // The public renderer saturates finite opacity. Snapshots themselves
+        // always contain normalized values and reject NaN/Inf.
+        for (auto& layer : normalized.layers)
+            if (std::isfinite(layer.opacity)) layer.opacity = std::clamp(layer.opacity,0.0,1.0);
+        if (!normalized.source && normalized.layers.empty()) normalized.blank = true;
+        auto built = MultithreadedRendering::RenderSnapshotBuilder::build(normalized, ++impl_->sequence, 0);
+        if (!built.snapshot) throw std::invalid_argument(built.diagnostics.front());
+        const auto& request = *built.snapshot;
+        if (request.plan)
+            require(supportedColorSettings(request.plan->colorSettings) &&
+                    request.plan->colorSettings.configId == color::kConfigId, "Unsupported composition color settings");
+        const auto& settings = request.settings;
         const AVRational timeBase = settings.timeBase().toAVRational();
         VkExtent2D canvas{static_cast<uint32_t>(settings.width()),static_cast<uint32_t>(settings.height())};
         if (request.sourceMode && request.source) canvas = {static_cast<uint32_t>(request.source->get()->width),static_cast<uint32_t>(request.source->get()->height)};
         auto layers = request.layers;
         if (layers.empty() && request.source) {
-            CompositionVideoLayer layer{request.source,{},request.clipId,request.clipLocalFrame,1.0};
+            MultithreadedRendering::SnapshotLayer layer{request.source,{},request.clipId,request.clipLocalFrame,1.0};
             if (request.plan && !request.sourceMode) {
                 const auto samples = request.plan->videoSamplesAt(request.targetFrame);
                 for (const auto& sample : samples) {
@@ -565,10 +430,8 @@ RenderedFrame RenderEngine::render(const RenderRequest& request, std::string* er
             }
             layers.push_back(std::move(layer));
         }
-        require(!request.immutablePlan || request.immutablePlan.get() == request.plan,
-                "Immutable appearance plan does not match render plan");
-        const bool reuseAppearance = request.immutablePlan &&
-            impl_->appearancePlan == request.immutablePlan;
+        const bool reuseAppearance = submitted.immutablePlan &&
+            impl_->appearancePlan == submitted.immutablePlan;
         std::map<const CompositionClip*, PreparedClipAppearance> preparedAppearance;
         if (request.plan && !request.sourceMode && !reuseAppearance) {
             for (const auto& track : request.plan->tracks) {
@@ -583,14 +446,14 @@ RenderedFrame RenderEngine::render(const RenderRequest& request, std::string* er
                 }
             }
         }
-        if (request.immutablePlan && !request.sourceMode && !reuseAppearance) {
+        if (submitted.immutablePlan && !request.sourceMode && !reuseAppearance) {
             impl_->appearanceTracks = std::move(preparedAppearance);
-            impl_->appearancePlan = request.immutablePlan;
+            impl_->appearancePlan = submitted.immutablePlan;
         }
-        const auto& appearanceTracks = request.immutablePlan
+        const auto& appearanceTracks = submitted.immutablePlan
             ? impl_->appearanceTracks : preparedAppearance;
         struct Contribution {
-            CompositionVideoLayer layer;
+            MultithreadedRendering::SnapshotLayer layer;
             const CompositionClip* clip;
             BlendMode mode;
             SampledClipAppearance appearance;
@@ -648,139 +511,162 @@ RenderedFrame RenderEngine::render(const RenderRequest& request, std::string* er
             std::stable_sort(contributions.begin(),contributions.end(),[&](const auto& a, const auto& b) { return rank(a) < rank(b); });
         }
         std::set<Impl::InteropKey> activeInterops;
-        for (const auto& contribution : contributions) {
-            const auto* av = contribution.layer.frame->get();
-            if (av->format == AV_PIX_FMT_D3D11) activeInterops.emplace(av->width,av->height);
-        }
-        std::erase_if(impl_->interops,[&](const auto& entry) { return !activeInterops.contains(entry.first); });
-        std::erase_if(impl_->gradeGraphs,[&](const auto& entry) {
-            return std::none_of(contributions.begin(),contributions.end(),[&](const auto& contribution) {
-                return contribution.clip && contribution.clip->id == entry.first;
-            });
-        });
-        const auto& baseRequest = request;
-        auto prepare = [&](const Contribution& contribution) {
-        auto request = baseRequest;
-        request.source = contribution.layer.frame;
-        request.clipId = contribution.layer.clipId;
-        request.clipLocalFrame = contribution.layer.clipLocalFrame;
-        const auto* clip = contribution.clip;
-        std::string overrideSpace = request.inputColorSpace;
-        if (overrideSpace.empty() && clip && request.plan) { const auto found = request.plan->colorSettings.inputColorSpaces.find(clip->mediaRef); if (found != request.plan->colorSettings.inputColorSpaces.end()) overrideSpace = found->second; }
-        const int inputPolicyVersion = request.plan ? request.plan->colorSettings.inputPolicyVersion : 2;
-        const auto selection = impl_->colorPipeline->resolveInput(request.source->spec(),overrideSpace,inputPolicyVersion);
-        if (request.diagnostics) request.diagnostics->insert(request.diagnostics->end(),selection.diagnostics.begin(),selection.diagnostics.end());
-        const auto* av = request.source->get();
-        auto encodedContract = kWorkingImageContract; encodedContract.primaries = filtergraph::ColorPrimaries::unknown; encodedContract.transfer = filtergraph::ColorTransfer::unknown; RenderedFrame working;
-        if (av->format == AV_PIX_FMT_D3D11) {
-            require(impl_->d3dDevice && impl_->d3dContext, "D3D11 source needs interop device");
-            require(av->data[0] != nullptr, "D3D11 source needs a texture");
-            const Impl::InteropKey key{av->width,av->height};
-            auto& interop = impl_->interopFor(key);
-            D3D11_TEXTURE2D_DESC desc{}; reinterpret_cast<ID3D11Texture2D*>(av->data[0])->GetDesc(&desc); VulkanImageRef imported;
-            const bool importedOk = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT
-                ? interop.processRgbFrame(av,imported) : interop.processFrame(av,imported);
-            if (!importedOk) {
-                impl_->interops.erase(key);
-                require(false, "Cannot import D3D11 frame");
-            }
-            struct ImportedFrameReturn {
-                D3D11VulkanInterop& interop;
-                VulkanSyncPoint done;
-                ~ImportedFrameReturn() { interop.releaseFrame(done); }
-            } returned{interop,imported.ready};
-            working = impl_->allocate(imported.extent,kWorkingImageContract,request.targetFrame,timeBase);
-            auto done = impl_->colorPipeline->executeSpace(imported,working.image(),selection.colorSpace,color::kWorkingSpace,error);
-            if (done.valid()) returned.done = done;
-            require(done.valid(), error && !error->empty() ? error->c_str() : "OCIO IDT failed"); working.complete(done);
-        } else {
-            auto unpacked = impl_->allocate({static_cast<uint32_t>(av->width),static_cast<uint32_t>(av->height)},encodedContract,request.targetFrame,timeBase);
-            auto source = impl_->software->uploadAvFrame(av); require(source != nullptr, "Cannot upload source frame"); impl_->draw(*source,unpacked,false); working = impl_->convert(unpacked,selection.colorSpace,color::kWorkingSpace,kWorkingImageContract,error);
-        }
-        FrameContext timing; timing.pts = request.targetFrame; timing.frameIndex = request.clipLocalFrame; timing.timeBaseNum = timeBase.num; timing.timeBaseDen = timeBase.den; timing.timeSeconds = request.clipLocalFrame*av_q2d(timeBase);
-        if (clip) {
-            grade::CompiledGrade compiled;
-            const bool compiledOk = grade::GradeCompiler::compile(clip->visualSnapshot,request.clipLocalFrame,compiled,error,{request.strict},impl_->colorPipeline.get(), &request.plan->gradeLuts);
-            require(compiledOk, error && !error->empty() ? error->c_str() : "Grade compile failed");
-            if (request.diagnostics) for (const auto& diagnostic : compiled.diagnostics) request.diagnostics->push_back(diagnostic.message);
-            if (!compiled.neutral()) {
-                impl_->checkCancellation();
-                auto& cache = impl_->gradeGraphs[clip->id];
-                if (!cache.graph || cache.key != compiled.topologyKey) {
-                    cache.graph = std::make_unique<VulkanFilterGraph>(impl_->context,compiled.document);
-                    cache.key = compiled.topologyKey;
-                } else {
-                    for (const auto& patch : compiled.parameterUpdates)
-                        require(cache.graph->setParameters(patch.nodeId,patch.parameters), "Cannot update Grade parameters");
-                    for (const auto& patch : compiled.programUpdates)
-                        require(cache.graph->setProgram(patch.nodeId,patch.program), "Cannot update Grade GPU program");
-                }
-                working = impl_->runGraph(*cache.graph,working,timing);
-            }
-        }
-        const auto& metadata = selection.observedMetadata;
-        const auto* formatName = av_get_pix_fmt_name(metadata.format);
-        const auto repr = colorReprFromAvFrame(av);
-        std::ostringstream path;
-        const auto sourceId = !request.sourceId.empty() ? request.sourceId
-            : clip ? (!clip->mediaRef.empty() ? clip->mediaRef : clip->sourcePath) : "<anonymous>";
-        path << "source='" << sourceId << "' size=" << av->width << 'x' << av->height
-             << " pri=" << int(metadata.colorPrimaries) << " trc=" << int(metadata.colorTransfer)
-             << " matrix=" << int(metadata.colorSpace) << " range=" << int(metadata.colorRange)
-             << " format=" << int(metadata.format) << '(' << (formatName ? formatName : "unknown") << ')'
-             << " chroma=" << int(metadata.chromaLocation);
-        if (av->format == AV_PIX_FMT_D3D11) {
-            D3D11_TEXTURE2D_DESC desc{};
-            reinterpret_cast<ID3D11Texture2D*>(av->data[0])->GetDesc(&desc);
-            path << " dxgiFormat=" << int(desc.Format);
-        }
-        path << " effectiveRange=" << (repr.levels == PL_COLOR_LEVELS_FULL ? "full" : "limited");
-        if (metadata.colorRange == AVCOL_RANGE_UNSPECIFIED)
-            path << (repr.levels == PL_COLOR_LEVELS_FULL ? " (unspecified; RGB adapter uses full)"
-                                                       : " (unspecified; adapter fallback limited)");
-        path << " effectiveMatrix=" << int(repr.sys) << " interpretedInput='" << selection.colorSpace
-             << "' selectionOrigin=" << (selection.source == color::InputSelectionSource::Override ? "override"
-                 : selection.source == color::InputSelectionSource::Metadata ? "metadata" : "fallback")
-             << " policy=" << inputPolicyVersion << " working='" << color::kWorkingSpace << "'";
-        working.metadata().inputPath = path.str();
-        working.metadata().finishedRec709 = inputPolicyVersion == 2 && selection.colorSpace == color::kExportDisplay;
-        return working;
-        };
-        impl_->ensureBlendCanvas(canvas);
-        size_t currentCanvas = 0;
-        impl_->clear(*impl_->blendCanvas[currentCanvas]);
+        std::map<std::pair<int,int>, size_t> extentUses;
+        std::vector<RenderedFrame> unpackedFrames;
         bool finishedRec709 = !contributions.empty();
         std::string inputPath;
-        if (!contributions.empty()) {
-            pl_dispatch_reset_frame(impl_->compositor);
-            for (auto it = contributions.rbegin(); it != contributions.rend(); ++it) {
-                impl_->checkCancellation(); auto layer = prepare(*it);
-                finishedRec709 = finishedRec709 && layer.metadata().finishedRec709;
-                if (!inputPath.empty()) inputPath += " | ";
-                inputPath += layer.metadata().inputPath;
-                const auto* av = it->layer.frame->get();
-                const double sar = av->sample_aspect_ratio.num > 0 && av->sample_aspect_ratio.den > 0
-                    ? av_q2d(av->sample_aspect_ratio) : 1.0;
-                const Clip neutral;
-                const Clip& appearance = !request.sourceMode && it->clip ? it->clip->visualSnapshot : neutral;
-                const size_t nextCanvas = 1-currentCanvas;
-                if (impl_->geometryBlend(impl_->blendCanvas[currentCanvas]->ref(),
-                        *impl_->blendCanvas[nextCanvas],layer,appearance,it->appearance,sar,it->layer.opacity,it->mode))
-                    currentCanvas = nextCanvas;
+        FrameGraph graph(*impl_->session);
+        const ops::ImageSpec target{
+            {{canvas.width,canvas.height,1}, rhi::Format::RGBA16F, rhi::Usage::Sampled | rhi::Usage::Storage},
+            {color::kWorkingSpace, rg::AlphaMode::Straight}};
+        auto result = graph.expansion().compute("Black canvas", "generator.black", {}, target);
+        auto prepare = [&](const Contribution& contribution) {
+            const auto& source = contribution.layer.frame;
+            const auto* clip = contribution.clip;
+            std::string overrideSpace = request.inputColorSpace;
+            if (overrideSpace.empty() && clip && request.plan) { const auto found = request.plan->colorSettings.inputColorSpaces.find(clip->mediaRef); if (found != request.plan->colorSettings.inputColorSpaces.end()) overrideSpace = found->second; }
+            const int inputPolicyVersion = request.plan ? request.plan->colorSettings.inputPolicyVersion : 2;
+            const auto selection = impl_->colorPipeline->resolveInput(source->spec(),overrideSpace,inputPolicyVersion);
+            if (submitted.diagnostics) submitted.diagnostics->insert(submitted.diagnostics->end(),selection.diagnostics.begin(),selection.diagnostics.end());
+            const auto* av = source->get();
+            const rhi::TextureDescriptor desc{{uint32_t(av->width), uint32_t(av->height), 1},
+                                              rhi::Format::RGBA16F, rhi::Usage::Sampled};
+            const rg::ImageContract encoded{selection.colorSpace, rg::AlphaMode::Straight};
+            Image working;
+            if (av->format == AV_PIX_FMT_D3D11) {
+                require(impl_->d3dDevice && impl_->d3dContext, "D3D11 source needs interop device");
+                require(av->data[0] != nullptr, "D3D11 source needs a texture");
+                const auto index = extentUses[{av->width,av->height}]++;
+                const Impl::InteropKey key{av->width,av->height,index / D3D11VulkanInterop::poolSize};
+                activeInterops.insert(key);
+                auto interop = impl_->interopFor(key);
+                D3D11_TEXTURE2D_DESC native{}; reinterpret_cast<ID3D11Texture2D*>(av->data[0])->GetDesc(&native); VulkanImageRef imported;
+                const bool importedOk = native.Format == DXGI_FORMAT_R16G16B16A16_FLOAT
+                    ? interop->processRgbFrame(av,imported) : interop->processFrame(av,imported);
+                if (!importedOk) {
+                    impl_->interops.erase(key);
+                    require(false, "Cannot import D3D11 frame");
+                }
+                working = graph.input(rhi::borrowD3D11(interop,imported), encoded);
+            } else {
+                auto contract = kWorkingImageContract;
+                contract.primaries = effects::ColorPrimaries::unknown;
+                contract.transfer = effects::ColorTransfer::unknown;
+                auto& unpacked = unpackedFrames.emplace_back(impl_->allocate(
+                    {desc.size.width,desc.size.height},contract,request.targetFrame,timeBase));
+                auto uploaded = impl_->software->uploadAvFrame(av);
+                require(uploaded != nullptr, "Cannot upload source frame");
+                impl_->unpack(*uploaded,unpacked);
+                working = graph.input(rhi::borrowImage(unpacked.image(),desc,[](auto) {}), encoded);
             }
+            if (selection.colorSpace != color::kWorkingSpace) {
+                auto processor = impl_->colorPipeline->processor(selection.colorSpace, color::kWorkingSpace);
+                working = graph.color(working, *processor.gpuProgramSnapshot(), target.contract);
+            }
+            if (clip) {
+                grade::CompiledGrade compiled;
+                const bool compiledOk = grade::GradeCompiler::compile(clip->visualSnapshot,contribution.layer.clipLocalFrame,compiled,error,{request.strict},impl_->colorPipeline.get(), &request.plan->gradeLuts);
+                require(compiledOk, error && !error->empty() ? error->c_str() : "Grade compile failed");
+                if (submitted.diagnostics) for (const auto& diagnostic : compiled.diagnostics) submitted.diagnostics->push_back(diagnostic.message);
+                if (!compiled.neutral()) {
+                    impl_->checkCancellation();
+                    working = graph.effects(working,compiled.document);
+                }
+            }
+            const auto& metadata = selection.observedMetadata;
+            const auto* formatName = av_get_pix_fmt_name(metadata.format);
+            const auto repr = colorReprFromAvFrame(av);
+            std::ostringstream path;
+            const auto sourceId = !request.sourceId.empty() ? request.sourceId
+                : clip ? (!clip->mediaRef.empty() ? clip->mediaRef : clip->sourcePath) : "<anonymous>";
+            path << "source='" << sourceId << "' size=" << av->width << 'x' << av->height
+                 << " pri=" << int(metadata.colorPrimaries) << " trc=" << int(metadata.colorTransfer)
+                 << " matrix=" << int(metadata.colorSpace) << " range=" << int(metadata.colorRange)
+                 << " format=" << int(metadata.format) << '(' << (formatName ? formatName : "unknown") << ')'
+                 << " chroma=" << int(metadata.chromaLocation);
+            if (av->format == AV_PIX_FMT_D3D11) {
+                D3D11_TEXTURE2D_DESC native{};
+                reinterpret_cast<ID3D11Texture2D*>(av->data[0])->GetDesc(&native);
+                path << " dxgiFormat=" << int(native.Format);
+            }
+            path << " effectiveRange=" << (repr.levels == PL_COLOR_LEVELS_FULL ? "full" : "limited");
+            if (metadata.colorRange == AVCOL_RANGE_UNSPECIFIED)
+                path << (repr.levels == PL_COLOR_LEVELS_FULL ? " (unspecified; RGB adapter uses full)"
+                                                           : " (unspecified; adapter fallback limited)");
+            path << " effectiveMatrix=" << int(repr.sys) << " interpretedInput='" << selection.colorSpace
+                 << "' selectionOrigin=" << (selection.source == color::InputSelectionSource::Override ? "override"
+                     : selection.source == color::InputSelectionSource::Metadata ? "metadata" : "fallback")
+                 << " policy=" << inputPolicyVersion << " working='" << color::kWorkingSpace << "'";
+            if (!inputPath.empty()) inputPath += " | ";
+            inputPath += path.str();
+            finishedRec709 &= inputPolicyVersion == 2 && selection.colorSpace == color::kExportDisplay;
+            return working;
+        };
+        for (auto it = contributions.rbegin(); it != contributions.rend(); ++it) {
+            impl_->checkCancellation();
+            const auto* av = it->layer.frame->get();
+            const double sar = av->sample_aspect_ratio.num > 0 && av->sample_aspect_ratio.den > 0
+                ? av_q2d(av->sample_aspect_ratio) : 1.0;
+            const auto* clip = !request.sourceMode && it->clip ? &it->clip->visualSnapshot : nullptr;
+            const double rounding = clip ? clip->edgeRounding : 0;
+            const double softness = clip ? clip->edgeSoftness : 0;
+            const auto& t = it->appearance.transform;
+            const auto& crop = it->appearance.crop;
+            const double w = av->width, h = av->height;
+            const auto geometry = layerGeometry(t,canvas.width,canvas.height,w,h,sar);
+            if (!geometry.visible) continue;
+            auto layer = prepare(*it);
+            const bool affine = t != Transform{} || crop != Crop{} || rounding || softness ||
+                w != canvas.width || h != canvas.height || sar != 1.0;
+            if (affine) {
+                const double halfW = w*(1-crop.left-crop.right)*0.5;
+                const double halfH = h*(1-crop.top-crop.bottom)*0.5;
+                const double edge = std::min(halfW,halfH);
+                ops::LayerMask mask{{float(w*crop.left+halfW),float(h*crop.top+halfH),float(halfW),float(halfH)},
+                                    float(rounding*edge),float(softness*edge)};
+                layer = ops::prepareLayer(graph.expansion(), layer, graph.spec(layer), mask,
+                    uint32_t(std::clamp(std::ceil(geometry.width),1.0,w)),
+                    uint32_t(std::clamp(std::ceil(geometry.height),1.0,h)));
+            }
+            result = ops::compositeLayer(graph.expansion(), result, layer, target,
+                {geometry.sourceX,geometry.sourceY,float(it->layer.opacity),int32_t(it->mode),affine,affine});
         }
-        auto composite = impl_->copy(impl_->blendCanvas[currentCanvas]->ref(),request.targetFrame,timeBase);
+        impl_->runtime.time = {request.targetFrame,timeBase.num,timeBase.den,request.targetFrame,
+                               double(request.targetFrame)*timeBase.num/timeBase.den};
+        std::map<VkImage,Image> imported;
+        for (const auto& [key,frame] : impl_->auxiliary) {
+            const auto ref = frame.image();
+            auto [it, fresh] = imported.try_emplace(ref.image);
+            if (fresh) {
+                rhi::TextureDescriptor desc{{ref.extent.width,ref.extent.height,1},ref.contract.format,
+                                            rhi::Usage::Sampled | rhi::Usage::Storage};
+                it->second = graph.input(rhi::borrowSynchronous(ref,desc,false),{"ACEScg",rg::AlphaMode::Straight});
+            }
+            graph.setExternalInput(key.first,key.second,it->second);
+        }
+        result = graph.effects(result,impl_->graphDocument,[&](const auto& from, const auto& to) {
+            return impl_->colorPipeline->processor(from,to).gpuProgramSnapshot();
+        },&impl_->runtime);
+        impl_->checkCancellation();
+        ColorOutputRequest resolved;
+        auto contract = kWorkingImageContract;
+        if (output) {
+            result = impl_->appendOutput(graph,result,*output,finishedRec709,resolved);
+            contract.primaries = effects::ColorPrimaries::unknown;
+            contract.transfer = effects::ColorTransfer::unknown;
+        }
+        const auto extent = graph.spec(result).texture.size;
+        auto composite = impl_->allocate({extent.width,extent.height},contract,request.targetFrame,timeBase);
+        graph.renderTo(result,rhi::borrowDestination(composite.image(),graph.outputSpec(result).texture),impl_->cancelled);
+        composite.complete();
+        std::erase_if(impl_->interops,[&](const auto& entry) { return !activeInterops.contains(entry.first); });
+        impl_->checkCancellation();
         composite.metadata().inputPath = std::move(inputPath);
         composite.metadata().finishedRec709 = finishedRec709;
-        if (impl_->graph) {
-            FrameContext timing; timing.pts = request.targetFrame;
-            timing.frameIndex = request.sourceMode ? request.clipLocalFrame : request.targetFrame;
-            timing.timeBaseNum = timeBase.num; timing.timeBaseDen = timeBase.den;
-            timing.timeSeconds = timing.frameIndex*av_q2d(timeBase);
-            auto filtered = impl_->runGraph(*impl_->graph,composite,timing);
-            filtered.metadata().inputPath = composite.metadata().inputPath;
-            filtered.metadata().finishedRec709 = composite.metadata().finishedRec709;
-            composite = std::move(filtered);
+        if (output) {
+            composite.metadata().encoded = true;
+            composite.metadata().outputSelection = std::move(resolved);
+            impl_->reportColorPath(composite.metadata().inputPath,composite.metadata().outputSelection);
         }
         return composite;
     } catch (const std::exception& e) { if (error) *error = e.what(); return {}; }
@@ -789,22 +675,19 @@ RenderedFrame RenderEngine::render(const RenderRequest& request, std::string* er
 RenderedFrame RenderEngine::output(const RenderedFrame& input, const ColorOutputRequest& request, std::string* error) {
     try {
         impl_->check(); impl_->checkCancellation(); require(input && !input.encoded() && input.image().contract == kWorkingImageContract, "Output requires ACEScg image");
-        auto contract = kWorkingImageContract; contract.primaries = filtergraph::ColorPrimaries::unknown; contract.transfer = filtergraph::ColorTransfer::unknown;
+        auto contract = kWorkingImageContract; contract.primaries = effects::ColorPrimaries::unknown; contract.transfer = effects::ColorTransfer::unknown;
         auto frame = impl_->allocate(input.image().extent,contract,input.position(),input.metadata().timeBase);
         ColorOutputRequest resolved;
-        if (request.colorSpace.empty()) {
-            resolved.display = request.display.empty() ? color::kPreviewDisplay : request.display;
-            resolved.view = request.view.empty() ? color::kOutputView : request.view;
-        } else resolved.colorSpace = request.colorSpace;
-        if (request.intent == ColorOutputIntent::CodePreserving && input.metadata().finishedRec709 &&
-            resolved.colorSpace.empty() && resolved.display == color::kPreviewDisplay && resolved.view == color::kColorimetricView) {
-            resolved.display = color::kExportDisplay;
-            resolved.intent = ColorOutputIntent::CodePreserving;
-        }
-        auto done = resolved.colorSpace.empty() ? impl_->colorPipeline->executeDisplay(input.image(),frame.image(),color::kWorkingSpace,resolved.display,resolved.view,error)
-            : impl_->colorPipeline->executeSpace(input.image(),frame.image(),color::kWorkingSpace,resolved.colorSpace,error);
-        require(done.valid(), error && !error->empty() ? error->c_str() : "OCIO output failed");
-        frame.complete(done); frame.metadata().encoded = true;
+        FrameGraph graph(*impl_->session);
+        auto extent = input.image().extent;
+        auto source = graph.input(rhi::borrowImage(input.image(),
+            {{extent.width,extent.height,1},rhi::Format::RGBA16F,rhi::Usage::Sampled},[](auto) {}),
+            {color::kWorkingSpace,rg::AlphaMode::Straight});
+        auto result = impl_->appendOutput(graph,source,request,input.metadata().finishedRec709,resolved);
+        graph.renderTo(result,rhi::borrowDestination(frame.image(),graph.spec(result).texture),impl_->cancelled);
+        frame.complete();
+        impl_->checkCancellation();
+        frame.metadata().encoded = true;
         frame.metadata().outputSelection = std::move(resolved);
         frame.metadata().inputPath = input.metadata().inputPath;
         impl_->reportColorPath(frame.metadata().inputPath,frame.metadata().outputSelection);
@@ -927,17 +810,14 @@ std::shared_ptr<AVFrame> RenderEngine::download(
     }
 }
 
-bool RenderEngine::setFilterGraphSnapshot(
-    const VulkanGraphDocument& document, std::string* error) {
+bool RenderEngine::setEffectGraphSnapshot(
+    const EffectGraph& document, std::string* error) {
     try {
         impl_->check();
-        std::unique_ptr<VulkanFilterGraph> next;
-        if (!document.nodes().empty()) {
-            next = std::make_unique<VulkanFilterGraph>(impl_->context, document);
-        }
-
-        impl_->graph = std::move(next);
+        if (!document.nodes().empty() && !document.validate(error)) return false;
         impl_->graphDocument = document;
+        impl_->auxiliary.clear();
+        impl_->runtime.reset();
         return true;
     } catch (const std::exception& e) {
         if (error) {
@@ -947,24 +827,55 @@ bool RenderEngine::setFilterGraphSnapshot(
     }
 }
 
-VulkanGraphDocument RenderEngine::filterGraphSnapshot() const {
+EffectGraph RenderEngine::effectGraphSnapshot() const {
     return impl_->graphDocument;
+}
+
+EffectRuntime& RenderEngine::effectRuntime() {
+    impl_->check();
+    return impl_->runtime;
+}
+
+bool RenderEngine::setNodeEnabled(uint64_t id, bool value) {
+    impl_->check();
+    return impl_->graphDocument.setEnabled(id,value);
+}
+
+bool RenderEngine::setNodeVisible(uint64_t id, bool value) {
+    impl_->check();
+    return impl_->graphDocument.setVisible(id,value);
+}
+
+bool RenderEngine::setExternalInput(uint64_t id, uint32_t index, RenderedFrame frame) {
+    impl_->check();
+    auto node = impl_->graphDocument.node(id);
+    if (!node || !node->extension || index >= node->extension->extras.size()) return false;
+    if (!frame) {
+        impl_->auxiliary.erase({id,index});
+        return true;
+    }
+    auto& d = *node->extension;
+    auto ref = frame.image();
+    if (frame.encoded() || ref.contract != kWorkingImageContract ||
+        (d.width && d.width != ref.extent.width) || (d.height && d.height != ref.extent.height)) return false;
+    impl_->auxiliary[{id,index}] = std::move(frame);
+    return true;
 }
 
 bool RenderEngine::setNodeParameter(uint64_t id, const std::string& name, float value) {
     impl_->check();
-    auto next = impl_->graphDocument;
-
-    if (!impl_->graph || !next.updateParameter(id,{{name,value}}))
-        return false;
-
-    for (const auto& node : next.nodes()) {
-        if (node.id != id) continue;
-        if (!impl_->graph->setParameters(id, node.parameter)) return false;
-        impl_->graphDocument = std::move(next);
-        return true;
+    const auto* node = impl_->graphDocument.node(id);
+    if (!node || !std::isfinite(value)) return false;
+    auto it = node->parameter.find(name);
+    if (it != node->parameter.end() && std::holds_alternative<bool>(it->second)) {
+        if (value != 0 && value != 1) return false;
+        return impl_->graphDocument.updateParameter(id,{{name,value != 0}});
     }
-    return false;
+    if (it != node->parameter.end() && std::holds_alternative<int32_t>(it->second)) {
+        if (double(value) < INT32_MIN || double(value) > INT32_MAX || value != std::floor(value)) return false;
+        return impl_->graphDocument.updateParameter(id,{{name,int32_t(value)}});
+    }
+    return impl_->graphDocument.updateParameter(id,{{name,value}});
 }
 
 } // namespace heisenberg::renderer

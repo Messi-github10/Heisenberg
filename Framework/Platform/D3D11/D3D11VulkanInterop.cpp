@@ -29,7 +29,7 @@ extern "C" {
 namespace heisenberg::renderer {
 namespace {
 
-constexpr size_t kFramePoolSize = 6;
+constexpr size_t kFramePoolSize = D3D11VulkanInterop::poolSize;
 
 void logTextureDesc(const char* name, ID3D11Texture2D* texture) {
     if (!texture) {
@@ -104,6 +104,7 @@ struct D3D11VulkanInterop::Impl {
 
         VkSemaphore reuseSemaphore = VK_NULL_HANDLE;
         uint64_t reuseValue = 0;
+        uint64_t borrowedGeneration = 0;
     };
 
     ID3D11Device* d3dDevice = nullptr;
@@ -123,7 +124,6 @@ struct D3D11VulkanInterop::Impl {
     uint64_t diagnosticFrames = 0;
     std::vector<FrameResource> frames;
     size_t nextSlot = 0;
-    int currentSlot = -1;
 
     VkCommandPool commandPool = VK_NULL_HANDLE;
     VkCommandBuffer acquireCommand = VK_NULL_HANDLE;
@@ -139,7 +139,7 @@ struct D3D11VulkanInterop::Impl {
         
         FrameResource& frame = frames[nextSlot];
         nextSlot = (nextSlot + 1) % frames.size();
-        currentSlot = static_cast<int>(&frame - frames.data());
+        if (frame.borrowedGeneration) return nullptr;
         if (frame.reuseValue != 0) {
             VkSemaphoreWaitInfo waitInfo{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
             waitInfo.semaphoreCount = 1;
@@ -152,7 +152,7 @@ struct D3D11VulkanInterop::Impl {
         return &frame;
     }
 
-    bool exportToVulkan(FrameResource& frame, filtergraph::VulkanImageRef& outputImage) {
+    bool exportToVulkan(FrameResource& frame, platform::VulkanImageRef& outputImage) {
         ++frame.fenceValue;
         signalD3D11Fence(d3dContext, frame.d3dFence, frame.fenceValue);
 
@@ -224,9 +224,10 @@ struct D3D11VulkanInterop::Impl {
         outputImage.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         outputImage.queueFamilyIndex = graphicsQueueFamily;
         outputImage.ready = {readySemaphore, nextReady};
-        outputImage.contract = {filtergraph::toFormatId(filtergraph::ImageType::rgba16f),
-            filtergraph::ColorPrimaries::unknown, filtergraph::ColorTransfer::unknown,
-            filtergraph::AlphaMode::straight};
+        outputImage.generation = frame.borrowedGeneration = nextReady;
+        outputImage.contract = {effects::ImageType::RGBA16F,
+            effects::ColorPrimaries::unknown, effects::ColorTransfer::unknown,
+            effects::AlphaMode::straight};
 
         return true;
     }
@@ -669,7 +670,6 @@ void D3D11VulkanInterop::shutdown() {
     impl_->width = 0;
     impl_->height = 0;
     impl_->nextSlot = 0;
-    impl_->currentSlot = -1;
     impl_->readyValue = 0;
 }
 
@@ -691,7 +691,7 @@ bool D3D11VulkanInterop::resize(int width, int height) {
 }
 
 bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame,
-                                      filtergraph::VulkanImageRef& out) {
+                                      platform::VulkanImageRef& out) {
     if (!impl_ || !hwFrame || hwFrame->format != AV_PIX_FMT_D3D11
         || !hwFrame->data[0] || impl_->frames.empty()) return false;
 
@@ -853,7 +853,7 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame,
 }
 
 bool D3D11VulkanInterop::processRgbFrame(const AVFrame* hwFrame,
-                                         filtergraph::VulkanImageRef& out) {
+                                         platform::VulkanImageRef& out) {
     if (!impl_ || !hwFrame || hwFrame->format != AV_PIX_FMT_D3D11
         || !hwFrame->data[0] || impl_->frames.empty()) return false;
 
@@ -881,11 +881,15 @@ bool D3D11VulkanInterop::processRgbFrame(const AVFrame* hwFrame,
     return impl_->exportToVulkan(frame, out);
 }
 
-void D3D11VulkanInterop::releaseFrame(const filtergraph::VulkanSyncPoint& done) {
-    if (!impl_ || impl_->currentSlot < 0 || !done.valid()) 
-        return;
-    
-    Impl::FrameResource& frame = impl_->frames[static_cast<size_t>(impl_->currentSlot)];
+void D3D11VulkanInterop::releaseFrame(const platform::VulkanImageRef& borrowed,
+                                       const platform::VulkanSyncPoint& done) {
+    if (!impl_ || !borrowed.generation || !done.valid() ||
+        borrowed.ready.semaphore != impl_->readySemaphore) return;
+    const auto found = std::find_if(impl_->frames.begin(), impl_->frames.end(), [&](const auto& slot) {
+        return slot.image == borrowed.image && slot.borrowedGeneration == borrowed.generation;
+    });
+    if (found == impl_->frames.end()) return;
+    auto& frame = *found;
 
     if (vkWaitForFences(impl_->vkDevice, 1, &impl_->releaseFence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
         return;
@@ -930,9 +934,8 @@ void D3D11VulkanInterop::releaseFrame(const filtergraph::VulkanSyncPoint& done) 
     submitInfo.signalSemaphoreCount = 1;
     submitInfo.pSignalSemaphores = &frame.reuseSemaphore;
     
-    if (synchronizedQueueSubmit(impl_->graphicsQueue, 1, &submitInfo, impl_->releaseFence) == VK_SUCCESS) {
-        impl_->currentSlot = -1;
-    }
+    if (synchronizedQueueSubmit(impl_->graphicsQueue, 1, &submitInfo, impl_->releaseFence) == VK_SUCCESS)
+        frame.borrowedGeneration = 0;
 }
 
 } // namespace heisenberg::renderer

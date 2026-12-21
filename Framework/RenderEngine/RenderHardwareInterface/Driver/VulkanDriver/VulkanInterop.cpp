@@ -4,15 +4,15 @@
 
 namespace heisenberg::RenderHardwareInterface {
 
-VulkanImageLease::VulkanImageLease(const filtergraph::VulkanImageRef& ref)
-    : image(ref), tracking({std::hash<VkSemaphore>{}(ref.ready.semaphore),
+VulkanImageLease::VulkanImageLease(const platform::VulkanImageRef& ref)
+    : image(ref), returnLayout(ref.layout), tracking({std::hash<VkSemaphore>{}(ref.ready.semaphore),
                             std::hash<VkImage>{}(ref.image), ref.generation}, ref.ready.value) {}
 
 VulkanImageLease::~VulkanImageLease() {
     try { release(); } catch (...) {}
 }
 
-void VulkanImageLease::release(filtergraph::VulkanSyncPoint completed) {
+void VulkanImageLease::release(platform::VulkanSyncPoint completed) {
     if (!tracking.release(tracking.id(), completed.value)) return;
     // Cancellation before submission returns the provider's original ready point.
     if (auto callback = std::exchange(giveBack, {}))
@@ -24,7 +24,7 @@ ExternalImage borrowPlacebo(pl_gpu gpu, pl_tex tex, Format format, Usage usage, 
     auto& context = renderer::VulkanContext::instance();
     require(vk && vk->device == VkDevice(context.device()) && tex &&
             tex->params.h > 0 && !tex->params.d, "Expected shared-device libplacebo 2D texture");
-    filtergraph::VulkanImageRef ref;
+    platform::VulkanImageRef ref;
     ref.image = pl_vulkan_unwrap(gpu, tex, &ref.vkFormat, &ref.usage);
     ref.extent = {uint32_t(tex->params.w), uint32_t(tex->params.h)};
     ref.layout = VK_IMAGE_LAYOUT_GENERAL;
@@ -56,8 +56,27 @@ ExternalImage borrowPlacebo(pl_gpu gpu, pl_tex tex, Format format, Usage usage, 
     return external;
 }
 
-ExternalImage borrowImage(filtergraph::VulkanImageRef ref, TextureDescriptor desc,
-                          std::function<void(filtergraph::VulkanSyncPoint)> giveBack) {
+ExternalImage borrowSynchronous(platform::VulkanImageRef ref, TextureDescriptor desc, bool destination,
+                               std::function<void(platform::VulkanSyncPoint)> completed) {
+    require(ref.valid() && (destination ? has(desc.usage, Usage::Storage)
+                                       : ref.layout != VK_IMAGE_LAYOUT_UNDEFINED),
+            "Invalid synchronous external image");
+    auto lease = std::make_shared<VulkanImageLease>(ref);
+    if (destination) lease->returnLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    lease->giveBack = std::move(completed);
+    return {desc, std::move(lease), ref.generation};
+}
+
+ExternalImage borrowDestination(platform::VulkanImageRef ref, TextureDescriptor desc) {
+    require(ref.valid() && ref.layout == VK_IMAGE_LAYOUT_UNDEFINED &&
+            has(desc.usage, Usage::Storage), "Expected fresh external output");
+    auto lease = std::make_shared<VulkanImageLease>(ref);
+    lease->returnLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    return {desc, std::move(lease), ref.generation};
+}
+
+ExternalImage borrowImage(platform::VulkanImageRef ref, TextureDescriptor desc,
+                          std::function<void(platform::VulkanSyncPoint)> giveBack) {
     require(ref.valid() && ref.ready.valid() && ref.layout != VK_IMAGE_LAYOUT_UNDEFINED && giveBack,
             "Invalid external image handoff");
     auto lease = std::make_shared<VulkanImageLease>(ref);
@@ -80,8 +99,10 @@ std::shared_ptr<VulkanTexture> acquireImage(VulkanCommands& commands, uint32_t f
             desc.size.height == ref.extent.height && (ref.usage & usage) == usage &&
             (ref.queueFamilyIndex == family || ref.queueFamilyIndex == VK_QUEUE_FAMILY_IGNORED),
             "External image contract mismatch");
-    auto& value = commands.waits[ref.ready.semaphore];
-    value = std::max(value, ref.ready.value);
+    if (ref.ready.valid()) {
+        auto& value = commands.waits[ref.ready.semaphore];
+        value = std::max(value, ref.ready.value);
+    }
     auto texture = std::make_shared<VulkanTexture>();
     texture->desc = desc;
     texture->image = ref.image;

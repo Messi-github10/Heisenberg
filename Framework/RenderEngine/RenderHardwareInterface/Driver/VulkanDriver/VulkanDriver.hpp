@@ -31,6 +31,11 @@ private:
     MemoryAllocator allocator_;
     VulkanCommands commands_;
     VulkanResources resources_;
+    // Staging slots for small, frequently changing constant blocks. Each
+    // upload in one submission owns a distinct slot until finish().
+    std::vector<std::shared_ptr<VulkanBuffer>> uploadSlots_;
+    size_t uploadIndex_ = 0;
+    VulkanDescriptors descriptors_{device_};
     VulkanPipelineCache pipelines_;
     VulkanSamplerCache samplers_;
     std::vector<ResourceId> borrowedIds_;

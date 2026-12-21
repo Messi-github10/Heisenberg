@@ -4,7 +4,7 @@
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <RenderEngine/Blend/VulkanBlendPass.hpp>
-#include <RenderEngine/FilterGraph/Vulkan/Resources/VulkanImageResource.hpp>
+#include <Platform/Vulkan/VulkanImageResource.hpp>
 #include <Platform/GpuContext.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
@@ -248,10 +248,10 @@ TEST_F(BlendRendererTest, ClipGradePrecedesBlendAndGlobalGradeFollowsComposite) 
     global.effects=JsonValue::parse(R"([{"type":"video.colorGrade","schemaVersion":1,"params":{"contrast":{"value":1.2}}}])");
     grade::CompiledGrade compiled; color::ColorPipeline pipeline;
     ASSERT_TRUE(grade::GradeCompiler::compile(global,0,compiled,&error,{},&pipeline)) << error;
-    ASSERT_TRUE(renderer->setFilterGraphSnapshot(compiled.document,&error)) << error;
+    ASSERT_TRUE(renderer->setEffectGraphSnapshot(compiled.document,&error)) << error;
     auto p=plan(); p.tracks[0].clips[0].visualSnapshot.blendMode="screen";
     auto actual=download(render(p,upper,lower,.7)); ASSERT_TRUE(actual) << error;
-    ASSERT_TRUE(renderer->setFilterGraphSnapshot({},&error)) << error;
+    ASSERT_TRUE(renderer->setEffectGraphSnapshot({},&error)) << error;
     const auto mixed=compositeReference("screen",b,s,.7);
     auto reference=image(16,12,[&](int,int){return mixed;});
     p=plan(); p.tracks[0].clips[0].visualSnapshot.effects=global.effects;
@@ -287,12 +287,12 @@ TEST_F(BlendRendererTest, OneNativePipelineHandlesEveryModeAndCancellationWithou
     auto input=render(p,upper,lower); ASSERT_TRUE(input) << error;
     auto source=render(p,lower,upper); ASSERT_TRUE(source) << error;
     auto& vk=VulkanContext::instance();
-    filtergraph::VulkanGraphContext context{};
+    platform::VulkanImageContext context{};
     context.instance=vk.vkInstance(); context.physicalDevice=vk.physicalDevice(); context.device=vk.device();
     context.queue=vk.graphicsQueue(); context.queueFamilyIndex=vk.graphicsQueueFamily();
-    filtergraph::VulkanImageResource output(context);
+    platform::VulkanImageResource output(context);
     ASSERT_TRUE(output.ensure({16,12},VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_STORAGE_BIT|
-        VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,filtergraph::kWorkingImageContract));
+        VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,effects::kWorkingImageContract));
     VulkanBlendPass pass(context);
     for (const auto& descriptor : blendModes()) {
         VulkanBlendParameters parameters; parameters.mode=descriptor.mode; parameters.opacity=.65f;

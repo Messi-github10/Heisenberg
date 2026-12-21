@@ -2,6 +2,7 @@
 #include <Compositing/Grade/GradeCompiler.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
+#include <RenderEngine/FrameGraph.hpp>
 #include <Platform/GpuContext.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
@@ -92,11 +93,98 @@ protected:
         std::string error; auto result = renderer->render(plan,frame,layers,&error);
         EXPECT_TRUE(result) << error;
         if (!result) return {};
-        EXPECT_EQ(result.image().contract,filtergraph::kWorkingImageContract);
+        EXPECT_EQ(result.image().contract,effects::kWorkingImageContract);
         auto pixels = renderer->download(result,DownloadFormat::RgbaFloat,&error);
         EXPECT_TRUE(pixels) << error; return pixels;
     }
 };
+
+TEST_F(MultitrackRendererTest, ProjectExtensionsResizeReportAndReleaseAuxiliaryFrames) {
+    auto plan = planWithTracks(1);
+    RenderRequest request;
+    request.plan = &plan;
+    request.targetFrame = 3;
+    request.layers = {layer(plan,0,solid({0.5f,0.25f,0.75f,1.f}))};
+    std::string error;
+    auto table = renderer->render(request,&error);
+    ASSERT_TRUE(table) << error;
+    auto baseline = renderer->download(table,DownloadFormat::RgbaFloat,&error);
+    ASSERT_TRUE(baseline) << error;
+    auto doc = effects::EffectGraph::emptyStage();
+    ASSERT_TRUE(doc.loadManifest(EFFECT_FIXTURE_DIR "/effects.json",&error)) << error;
+    auto lookup = doc.addNode("test.lookup");
+    auto resize = doc.addNode("test.size");
+    auto bins = doc.addNode("test.bins");
+    ASSERT_TRUE(doc.connect({1,0},{lookup,0}));
+    ASSERT_TRUE(doc.connect({lookup,1},{resize,0}));
+    ASSERT_TRUE(doc.connect({resize,0},{bins,0}));
+    ASSERT_TRUE(doc.connect({bins,0},{2,0}));
+    ASSERT_TRUE(renderer->setEffectGraphSnapshot(doc,&error)) << error;
+    EXPECT_FALSE(renderer->setLutImage(resize,table));
+    ASSERT_TRUE(renderer->setLutImage(lookup,table));
+    table = {};
+    ASSERT_TRUE(renderer->setNodeParameter(resize,"width",16));
+    EXPECT_FALSE(renderer->setNodeParameter(resize,"height",1.5f));
+    request.layers = {layer(plan,0,solid({0.f,0.f,0.f,1.f}))};
+    auto output = renderer->render(request,&error);
+    ASSERT_TRUE(output) << error;
+    auto pixels = renderer->download(output,DownloadFormat::RgbaFloat,&error);
+    ASSERT_TRUE(pixels) << error;
+    ASSERT_EQ(pixels->width,16);
+    ASSERT_EQ(pixels->height,19);
+    expectPixel(at(pixels,0,0),at(baseline,0,0),0.002f);
+    auto& runtime = renderer->effectRuntime();
+    EXPECT_EQ(runtime.time.frameIndex,3);
+    EXPECT_DOUBLE_EQ(runtime.time.timeSeconds,0.125);
+    std::array<uint32_t,256> counts{};
+    ASSERT_TRUE(runtime.histogramBins(bins,counts));
+    EXPECT_EQ(*std::max_element(counts.begin(),counts.end()),16*19);
+    ASSERT_TRUE(renderer->setNodeEnabled(bins,false));
+    ASSERT_TRUE(renderer->setNodeVisible(resize,false));
+    auto full = renderer->render(request,&error);
+    ASSERT_TRUE(full) << error;
+    EXPECT_EQ(full.image().extent.width,32u);
+    EXPECT_FALSE(runtime.histogramBins(bins,counts));
+    ASSERT_TRUE(renderer->setLutImage(lookup,{}));
+    EXPECT_FALSE(renderer->render(request,&error));
+    EXPECT_NE(error.find("Missing auxiliary"),std::string::npos);
+    ASSERT_TRUE(renderer->setEffectGraphSnapshot(effects::EffectGraph::passthrough(),&error));
+    EXPECT_TRUE(renderer->render(request,&error)) << error;
+}
+
+TEST_F(MultitrackRendererTest, FusedOutputMatchesWorkingThenOutputWithProjectLogGrade) {
+    auto plan = planWithTracks();
+    plan.tracks[0].clips[0].visualSnapshot.effects = JsonValue::array({exposure(0.25,true)});
+    RenderRequest request;
+    request.plan = &plan;
+    request.targetFrame = 3;
+    request.layers = {layer(plan,0,solid({0.2f,0.3f,0.4f,0.8f}),0.5),
+                      layer(plan,1,solid({0.1f,0.7f,0.2f,1.0f}))};
+    auto document = effects::EffectGraph::emptyStage();
+    auto contrast = document.addNode("grade_contrast_acescct",{{"contrast",1.3f}});
+    ASSERT_TRUE(document.connect({1,0},{contrast,0}));
+    ASSERT_TRUE(document.connect({contrast,0},{2,0}));
+    std::string error;
+    ASSERT_TRUE(renderer->setEffectGraphSnapshot(document,&error)) << error;
+    auto working = renderer->render(request,&error);
+    ASSERT_TRUE(working) << error;
+    for (auto display : {color::kPreviewDisplay, color::kExportDisplay}) {
+        ColorOutputRequest output;
+        output.display = display;
+        auto separate = renderer->output(working,output,&error);
+        ASSERT_TRUE(separate) << error;
+        auto fused = renderer->renderOutput(request,output,&error);
+        ASSERT_TRUE(fused) << error;
+        EXPECT_TRUE(fused.encoded());
+        EXPECT_EQ(fused.position(),request.targetFrame);
+        EXPECT_EQ(fused.outputSelectionMetadata().display,display);
+        auto a = renderer->download(separate,DownloadFormat::RgbaFloat,&error);
+        auto b = renderer->download(fused,DownloadFormat::RgbaFloat,&error);
+        ASSERT_TRUE(a && b) << error;
+        for (int y=0; y<a->height; ++y) for (int x=0; x<a->width; ++x)
+            expectPixel(at(a,x,y),at(b,x,y),0.0001f);
+    }
+}
 
 TEST_F(MultitrackRendererTest, TopFirstOrderingHalfOpacityAndOpaqueBlack) {
     auto plan = planWithTracks(3);
@@ -158,9 +246,9 @@ TEST_F(MultitrackRendererTest, EachClipGradesAtItsLocalFrameAndGlobalGraphRunsAf
     global.effects = JsonValue::parse(R"([{"type":"video.colorGrade","schemaVersion":1,"params":{"contrast":{"value":1.2}}}])");
     grade::CompiledGrade compiled; color::ColorPipeline pipeline; std::string error;
     ASSERT_TRUE(grade::GradeCompiler::compile(global,0,compiled,&error,{},&pipeline)) << error;
-    ASSERT_TRUE(renderer->setFilterGraphSnapshot(compiled.document,&error)) << error;
+    ASSERT_TRUE(renderer->setEffectGraphSnapshot(compiled.document,&error)) << error;
     auto actual = render(plan,{layer(plan,0,red,1,10),layer(plan,1,blue)}); ASSERT_TRUE(actual);
-    ASSERT_TRUE(renderer->setFilterGraphSnapshot({},&error)) << error;
+    ASSERT_TRUE(renderer->setEffectGraphSnapshot({},&error)) << error;
     auto referencePlan = planWithTracks(1); referencePlan.tracks[0].clips[0].visualSnapshot = global;
     auto composite = solid({0.5f,0,0.2f,1}); ASSERT_TRUE(composite);
     auto expected = render(referencePlan,{layer(referencePlan,0,composite)}); ASSERT_TRUE(expected);

@@ -1,0 +1,15 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x=8, local_size_y=8) in;
+layout(binding=0) uniform texture2D src;
+layout(binding=1,rgba16f) writeonly uniform image2D dst;
+layout(push_constant) uniform Mask { vec4 box; float radius; float feather; };
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p,imageSize(dst)))) return;
+    vec4 c=texelFetch(src,p,0);
+    vec2 q=abs(vec2(p)+0.5-box.xy)-box.zw+radius;
+    float distanceToEdge=length(max(q,vec2(0)))+min(max(q.x,q.y),0.0)-radius;
+    c.a=clamp(c.a,0.0,1.0)*(1.0-smoothstep(-0.5-feather,0.5,distanceToEdge));
+    imageStore(dst,p,vec4(c.a>0.0 ? c.rgb*c.a : vec3(0),c.a));
+}
