@@ -26,6 +26,7 @@ Demuxer::~Demuxer() {
 
 int Demuxer::open(const std::string &url) {
     close();
+    if (interrupt(this)) return AVERROR_EXIT;
 
     AVFormatContext *ctx = avformat_alloc_context();
     if (!ctx) return AVERROR(ENOMEM);
@@ -35,7 +36,23 @@ int Demuxer::open(const std::string &url) {
         return ret;
     }
 
+    // A superseded preview may have finished opening the container. Starting
+    // stream probing with an already cancelled request yields partial metadata.
+    if (interrupt(this)) {
+        avformat_close_input(&ctx);
+        return AVERROR_EXIT;
+    }
+    // Interrupting a local probe in the middle of its first packet makes FFmpeg
+    // diagnose truncated H.264 or an unknown pixel format on a healthy file.
+    // Allow up to one 60 Hz frame for probing, without delaying network I/O.
+    const char* protocol = avio_find_protocol_name(url.c_str());
+    if (cancelled_ && ctx->pb && (ctx->pb->seekable & AVIO_SEEKABLE_NORMAL) &&
+        protocol && std::strcmp(protocol, "file") == 0) {
+        probeGraceEnd_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(16);
+    }
     ret = avformat_find_stream_info(ctx, nullptr);
+    probeGraceEnd_ = {};
+    if (interrupt(this)) ret = AVERROR_EXIT;
     if (ret < 0) {
         avformat_close_input(&ctx);
         return ret;
@@ -68,7 +85,10 @@ void Demuxer::setInterrupt(std::function<bool()> cancelled) {
 }
 int Demuxer::interrupt(void* opaque) noexcept {
     auto* self = static_cast<Demuxer*>(opaque);
-    try { return self->cancelled_ && self->cancelled_() ? 1 : 0; }
+    try {
+        if (!self->cancelled_ || !self->cancelled_()) return 0;
+        return std::chrono::steady_clock::now() >= self->probeGraceEnd_ ? 1 : 0;
+    }
     catch (...) { return 1; } // Never unwind through FFmpeg's C callback.
 }
 std::shared_ptr<Packet> Demuxer::readPacket() {

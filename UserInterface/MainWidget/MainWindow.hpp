@@ -74,6 +74,8 @@ private:
     void setupUi();
     void setupConnections();
     void finishInspectorEditing();
+    void focusColorGradePreview();
+    void seekInspectorFrame(qint64 frame);
     bool confirmDiscardChanges();
     void updateProjectTitle();
     void updatePlayerCanvas();

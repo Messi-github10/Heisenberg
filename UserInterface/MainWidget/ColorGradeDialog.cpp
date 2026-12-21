@@ -379,7 +379,18 @@ ColorGradeControls::ColorGradeControls(const JsonValue& effects, QWidget* parent
         sectionLayout->addLayout(values);
         auto sync = [wheel, hue, strength]() { wheel->setColor(hue->value(), strength->value()); };
         connect(hue, &QDoubleSpinBox::valueChanged, wheel, sync); connect(strength, &QDoubleSpinBox::valueChanged, wheel, sync);
-        connect(wheel, &ColorWheelWidget::colorChanged, this, [hue, strength](double h, double s) { hue->setValue(h); strength->setValue(s); }); sync();
+        connect(wheel, &ColorWheelWidget::colorChanged, this, [this, hue, strength](double h, double s) {
+            const auto previousHue = hue->value();
+            const auto previousStrength = strength->value();
+            // Both spin boxes still update the model, but publish one complete wheel sample.
+            {
+                const QSignalBlocker batch(this);
+                hue->setValue(h);
+                strength->setValue(s);
+            }
+            if (previousHue != hue->value() || previousStrength != strength->value()) emit effectsChanged();
+        });
+        sync();
         connect(wheel, &ColorWheelWidget::editingFinished, this, &ColorGradeControls::requestEditFinished);
         connect(reset, &QToolButton::clicked, this, [this, hue, strength, master, lift] {
             hue->setValue(0); strength->setValue(0); master->setValue(lift ? 0 : 1); requestEditFinished();

@@ -37,6 +37,14 @@ PlayerController::PlayerController(EditorSession* session, QObject* parent)
         if (ref == currentSourceMediaRef_) emit sourceMarkingChanged();
     });
     connect(session_, &EditorSession::timelineChanged, this, &PlayerController::showTimeline);
+    connect(session_, &EditorSession::clipEffectsPreviewChanged, this, [this](const QString& id) {
+        if (!previewer_) return;
+        const auto* timeline = session_->editor().activeTimeline();
+        const auto* clip = timeline ? timeline->clipById(id.toStdString()) : nullptr;
+        if (!clip) return;
+        if (!previewingSource_ && previewer_->previewClipEffects(clip->id, clip->effects)) return;
+        showTimeline();
+    });
 }
 
 PlayerController::~PlayerController() {
@@ -159,27 +167,34 @@ void PlayerController::showTimeline(qint64 focusFrame) {
     emit previewModeChanged(false, timeline ? QString::fromUtf8(timeline->name.c_str()) : tr("Timeline"));
     scrubRequested_ = false;
     pendingScrubFrame_ = -1;
-    if (focusFrame >= 0 && timeline) timelineTime_ = static_cast<double>(focusFrame) / timeline->fps;
-    pendingPosition_ = timelineTime_;
-    currentTime_ = timelineTime_;
-    duration_ = timeline ? static_cast<double>(timeline->totalFrames()) / timeline->fps : 0.0;
+    // A grade drag can replace the plan again before the first paused callback.
+    // Open directly at the playhead so a frame from time zero can never flash.
+    pendingPosition_ = -1.0;
     frameCount_ = timeline ? timeline->totalFrames() : 0;
+    duration_ = timeline ? static_cast<double>(frameCount_) / timeline->fps : 0.0;
+    qint64 initialFrame = 0;
+    if (timeline && frameCount_ > 0) {
+        const auto requested = focusFrame >= 0 ? focusFrame : std::llround(timelineTime_ * timeline->fps);
+        initialFrame = std::clamp<qint64>(requested, 0, frameCount_ - 1);
+        timelineTime_ = static_cast<double>(initialFrame) / timeline->fps;
+    } else {
+        timelineTime_ = 0.0;
+    }
+    currentTime_ = timelineTime_;
     emit durationChanged();
     emit frameCountChanged();
     emit currentTimeChanged();
-    if (!timeline || timeline->totalFrames() == 0) {
-        pendingPosition_ = -1.0;
+    if (!timeline || frameCount_ == 0) {
         closeFile();
         return;
     }
     CompositionPlan plan;
     std::string error;
     if (!CompositionBuilder::build(snapshot, plan, &error)) {
-        pendingPosition_ = -1.0;
         emit playbackFailed(QString::fromUtf8(error.c_str()));
         return;
     }
-    previewer_->openComposition(plan);
+    previewer_->openComposition(plan, initialFrame);
 }
 
 void PlayerController::closeFile() {
@@ -252,8 +267,7 @@ void PlayerController::togglePlayPause() {
 }
 void PlayerController::seek(double seconds) {
     if (!previewer_) return;
-    // A newer explicit selection supersedes the initial timeline focus. Do not
-    // let the asynchronous open's Paused notification seek back to that focus.
+    // An explicit seek can arrive while the current request is still loading.
     if (previewer_->state() == IPreviewer::State::Loading) {
         pendingPosition_ = seconds;
         return;
@@ -270,6 +284,8 @@ void PlayerController::seekTimelineFrame(qint64 frame) {
         showTimeline(frame);
         return;
     }
+    // An inspector edit may reopen the composition before the seek callback arrives.
+    timelineTime_ = seconds;
     pause();
     seek(seconds);
 }
@@ -290,9 +306,10 @@ void PlayerController::endScrub(qint64 frame) {
     scrubRequested_ = false;
     pendingScrubFrame_ = -1;
     if (!previewer_) return;
+    const auto* timeline = session_->editor().activeTimeline();
+    if (timeline) timelineTime_ = static_cast<double>(frame) / timeline->fps;
     if (previewer_->state() == IPreviewer::State::Loading) {
-        const auto* timeline = session_->editor().activeTimeline();
-        if (timeline) pendingPosition_ = static_cast<double>(frame) / timeline->fps;
+        if (timeline) pendingPosition_ = timelineTime_;
         return;
     }
     previewer_->endScrub(frame);
@@ -373,8 +390,11 @@ void PlayerController::onEffectGraphChanged(const std::string& path) {
 }
 
 void PlayerController::onEffectGraphFailed(const std::string& message) {
-    LOG_ERROR("PlayerController: effect graph load failed: {}", message);
     emit effectGraphLoadFailed(QString::fromStdString(message));
+}
+
+void PlayerController::onRenderFailed(const std::string& message) {
+    emit playbackFailed(tr("Preview render failed: %1").arg(QString::fromStdString(message)));
 }
 
 } // namespace ui

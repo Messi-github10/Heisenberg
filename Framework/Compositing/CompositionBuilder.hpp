@@ -18,6 +18,9 @@ public:
                       CompositionPlan& result, std::string* error = nullptr);
     static bool build(const ProjectSnapshot& snapshot, CompositionPlan& result,
                       std::string* error = nullptr);
+    // Derive a preview snapshot without modifying the decoder's immutable plan.
+    static std::shared_ptr<const CompositionPlan> withClipEffects(
+        const CompositionPlan& plan, const std::string& clipId, std::optional<JsonValue> effects);
 };
 
 } // namespace heisenberg

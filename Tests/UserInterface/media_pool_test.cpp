@@ -2,10 +2,12 @@
 #include <Models/ProjectCodec.hpp>
 #include <Backend/PlayerController.hpp>
 #include <MainWidget/MediaPoolWidget.hpp>
+#include <MainWidget/MediaInfoPanel.hpp>
 #include <MainWidget/TimelineWidget.hpp>
 #include <MainWidget/MainWindow.hpp>
 #include <MainWidget/VideoWidget.hpp>
 #include <QFileDialog>
+#include <QFormLayout>
 #include <QFileInfo>
 #include <QTimer>
 #include <QDir>
@@ -33,6 +35,47 @@
 #include <cmath>
 
 using heisenberg::ui::EditorSession;
+
+TEST(MediaInfoPanelTest, RepeatedRefreshRemovesWholeRowsIncludingSections) {
+    MediaInfoPanel panel;
+    auto* form = panel.findChild<QFormLayout*>();
+    ASSERT_NE(form, nullptr);
+    heisenberg::ui::MediaInfoReport report;
+    report.loaded = true;
+    report.fields = {{"#", "Video"}, {"Codec", "H.264"}};
+    for (int i = 0; i < 3; ++i) {
+        panel.showTimelineHint();
+        panel.showLoading("clip.mp4");
+        EXPECT_EQ(form->rowCount(), 0);
+        panel.showProbe(report);
+        EXPECT_EQ(form->rowCount(), 2);
+        EXPECT_EQ(form->count(), 3);
+    }
+    panel.showTimelineHint();
+    EXPECT_EQ(form->rowCount(), 0);
+    EXPECT_EQ(form->count(), 0);
+}
+
+TEST(PlayerControllerTest, RenderWarningsAndFailuresAreSeparateFromEffectGraphErrors) {
+    EditorSession session;
+    heisenberg::ui::PlayerController player(&session);
+    heisenberg::IPreviewer::Listener& listener = player;
+    QStringList renderErrors, graphErrors;
+    QObject::connect(&player, &heisenberg::ui::PlayerController::playbackFailed,
+                     [&](const QString& error) { renderErrors.push_back(error); });
+    QObject::connect(&player, &heisenberg::ui::PlayerController::effectGraphLoadFailed,
+                     [&](const QString& error) { graphErrors.push_back(error); });
+    listener.onRenderDiagnostic("Source range unspecified");
+    EXPECT_TRUE(renderErrors.isEmpty());
+    EXPECT_TRUE(graphErrors.isEmpty());
+    listener.onRenderFailed("frame failed");
+    EXPECT_TRUE(graphErrors.isEmpty());
+    ASSERT_EQ(renderErrors.size(), 1);
+    EXPECT_TRUE(renderErrors.front().contains("frame failed"));
+    listener.onEffectGraphFailed("bad graph");
+    EXPECT_EQ(graphErrors, QStringList{"bad graph"});
+    EXPECT_EQ(renderErrors.size(), 1);
+}
 
 namespace {
 bool waitFor(const std::function<bool()>& condition) {

@@ -225,7 +225,8 @@ EditResult EditorSession::beginClipEffectsTransaction(const QString& clipId) {
 
 EditResult EditorSession::updateClipEffectsTransaction(std::optional<JsonValue> effects) {
     auto result = project_.editor().updateClipEffectsTransaction(std::move(effects));
-    if (result.changed()) emit timelineChanged(-1);
+    // The timeline structure and media remain unchanged until commit or cancel.
+    if (result.changed()) emit clipEffectsPreviewChanged(QString::fromStdString(result.affectedIds.front()));
     return result;
 }
 

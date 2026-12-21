@@ -102,8 +102,11 @@ bool GradeCompiler::compile(const Clip& clip, int64_t clipLocalFrame,
     if (!clip.effects->is_array()) return invalid({}, {}, "Clip effects must be an array");
 
     std::vector<Operation> operations;
-    static thread_local renderer::color::ColorConfiguration fallbackPipeline;
-    auto& pipeline = suppliedPipeline ? *suppliedPipeline : fallbackPipeline;
+    if (!suppliedPipeline) {
+        static thread_local renderer::color::ColorConfiguration fallbackPipeline;
+        suppliedPipeline = &fallbackPipeline;
+    }
+    auto& pipeline = *suppliedPipeline;
     for (const auto& effect : *clip.effects) {
         if (!effect.is_object()) return invalid({}, {}, "Effect entry must be an object");
 

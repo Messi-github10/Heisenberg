@@ -93,6 +93,7 @@ public:
 signals:
     void projectChanged();
     void mediaChanged();
+    void clipEffectsPreviewChanged(const QString& clipId);
     void timelineChanged(qint64 focusFrame);
     void dirtyChanged(bool dirty);
     void sourceRangeChanged(const QString& mediaRef);

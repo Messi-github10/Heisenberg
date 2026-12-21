@@ -200,6 +200,85 @@ TEST_F(ColorGradePanelTest, TimelineSelectionUsesPersistentInspectorAndNeverOpen
     expectNoPendingTransaction(session, firstId);
 }
 
+TEST_F(ColorGradePanelTest, GradePreviewFollowsClicksAndEditsOnlyOutsideTheClip) {
+    MainWindow window(&session);
+    window.show();
+    QCoreApplication::processEvents();
+    auto* inspector = window.findChild<QTabWidget*>("previewInspector");
+    auto* panel = window.findChild<ColorGradePanel*>();
+    ASSERT_NE(inspector, nullptr);
+    ASSERT_NE(panel, nullptr);
+    auto& timeline = *window.timelineWidget();
+    QList<qint64> seeks;
+    QObject::connect(&window, &MainWindow::timelineSeekRequested, &window,
+                     [&](qint64 frame) { seeks.push_back(frame); });
+    inspector->setCurrentWidget(panel);
+    EXPECT_TRUE(seeks.isEmpty());
+    selectClip(timeline, {420, 68});
+    ASSERT_EQ(panel->clipId(), secondId);
+    EXPECT_EQ(seeks, QList<qint64>{60});
+    timeline.setCurrentFrame(65);
+    selectClip(timeline, {420, 68});
+    timeline.editSelectedClipColorGrade();
+    EXPECT_EQ(timeline.currentFrame(), 65);
+    EXPECT_EQ(seeks.size(), 1);
+
+    timeline.setCurrentFrame(0);
+    timeline.editSelectedClipColorGrade();
+    EXPECT_EQ(timeline.currentFrame(), 60);
+    EXPECT_EQ(seeks.size(), 2);
+    selectClip(timeline);
+    ASSERT_EQ(panel->clipId(), firstId);
+    EXPECT_EQ(timeline.currentFrame(), 0);
+    EXPECT_EQ(seeks.size(), 3);
+
+    timeline.setCurrentFrame(session.editor().activeTimeline()->clipById(firstId.toStdString())->endFrame());
+    auto* exposure = panel->findChild<QDoubleSpinBox*>("colorGrade_exposure");
+    ASSERT_NE(exposure, nullptr);
+    exposure->setValue(.5);
+    exposure->setValue(.75);
+    panel->finishEditing();
+    EXPECT_EQ(timeline.currentFrame(), 0);
+    EXPECT_EQ(seeks, (QList<qint64>{60, 60, 0, 0}));
+    EXPECT_EQ(effects(secondId), std::optional<JsonValue>(secondEffects));
+}
+
+TEST_F(ColorGradePanelTest, WheelPublishesOneCompleteSamplePerMoveAndOnlyCommitsOnRelease) {
+    ColorGradePanel panel(&session);
+    panel.setClip(firstId);
+    auto* wheel = panel.findChild<ColorWheelWidget*>("colorGrade_liftWheel");
+    ASSERT_NE(wheel, nullptr);
+    int previews = 0, reloads = 0;
+    QObject::connect(&session, &EditorSession::clipEffectsPreviewChanged, &panel, [&](const QString& id) {
+        EXPECT_EQ(id, firstId);
+        ++previews;
+    });
+    QObject::connect(&session, &EditorSession::timelineChanged, &panel, [&](qint64) { ++reloads; });
+    wheel->colorChanged(90, .25);
+    wheel->colorChanged(180, .75);
+    wheel->colorChanged(180, .75);
+    EXPECT_EQ(previews, 2);
+    EXPECT_EQ(reloads, 0);
+    const auto edited = effects(firstId);
+    ASSERT_TRUE(edited);
+    EXPECT_EQ((*edited)[1]["params"]["liftHue"]["value"], 180);
+    EXPECT_EQ((*edited)[1]["params"]["liftStrength"]["value"], .75);
+    wheel->editingFinished();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(reloads, 1);
+    expectNoPendingTransaction(session, firstId);
+    session.undo();
+    EXPECT_EQ(effects(firstId), std::optional<JsonValue>(firstEffects));
+    session.redo();
+    EXPECT_EQ(effects(firstId), edited);
+    wheel = panel.findChild<ColorWheelWidget*>("colorGrade_liftWheel");
+    ASSERT_NE(wheel, nullptr);
+    wheel->colorChanged(30, .1);
+    panel.cancelEditing();
+    EXPECT_EQ(effects(firstId), edited);
+    EXPECT_EQ(effects(secondId), std::optional<JsonValue>(secondEffects));
+}
+
 TEST_F(ColorGradePanelTest, MultiplePreviewValuesCommitAsOneUndoAndRedoRefreshesControls) {
     ColorGradePanel panel(&session);
     panel.setClip(firstId);

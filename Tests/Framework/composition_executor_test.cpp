@@ -306,6 +306,17 @@ TEST(CompositionExecutorTest, StrictFailurePreviewFallbackAndCancellationAreDist
     EXPECT_TRUE(executor.audioSamples(26001, 27001, {6}));
 }
 
+TEST(CompositionExecutorTest, CancelledProbeNeverPublishesPartialStreamsAndCanReopen) {
+    demuxer::DemuxContext demux;
+    demux.setInterrupt([] { return true; });
+    EXPECT_EQ(demux.open(HEISENBERG_TEST_MEDIA), AVERROR_EXIT);
+    EXPECT_FALSE(demux.isOpen());
+    EXPECT_TRUE(demux.streams().empty());
+    demux.setInterrupt({});
+    ASSERT_GE(demux.open(HEISENBERG_TEST_MEDIA), 0);
+    EXPECT_FALSE(demux.streams().empty());
+}
+
 TEST(CompositionExecutorTest, DemuxInterruptDoesNotMasqueradeAsEof) {
     Wave wave;
     demuxer::DemuxContext demux;

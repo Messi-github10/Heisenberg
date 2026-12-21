@@ -37,6 +37,20 @@ void pinGradeLuts(const Clip& clip, CompositionPlan& plan) {
 }
 } // namespace
 
+std::shared_ptr<const CompositionPlan> CompositionBuilder::withClipEffects(
+    const CompositionPlan& plan, const std::string& clipId, std::optional<JsonValue> effects) {
+    auto preview = std::make_shared<CompositionPlan>(plan);
+    for (auto& track : preview->tracks) {
+        for (auto& clip : track.clips) {
+            if (clip.id != clipId) continue;
+            clip.visualSnapshot.effects = std::move(effects);
+            pinGradeLuts(clip.visualSnapshot, *preview);
+            return preview;
+        }
+    }
+    return {};
+}
+
 bool CompositionBuilder::build(const Timeline& timeline, const MediaManifest& manifest,
                                const std::string& projectDir, CompositionPlan& result,
                                std::string* error) {

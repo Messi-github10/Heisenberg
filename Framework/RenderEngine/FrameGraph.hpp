@@ -24,12 +24,14 @@ public:
     RenderSession(const RenderSession&) = delete;
     RenderSession& operator=(const RenderSession&) = delete;
     size_t programCount() const;
+    void prepareColorProgram(std::shared_ptr<const effects::GpuProgram> program,
+                             std::function<void(std::function<void()>)> postToRenderThread);
     std::string_view backend() const;
     const rhi::DriverCapabilities& capabilities() const;
 private:
     friend class FrameGraph;
     struct Impl;
-    std::unique_ptr<Impl> impl_;
+    std::shared_ptr<Impl> impl_;
 };
 
 // Owned by the caller, one per active effect document. Snapshots hold no device handles.

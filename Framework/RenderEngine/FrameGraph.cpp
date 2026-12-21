@@ -2,6 +2,7 @@
 #include <Compositing/EffectGraph/EffectManifest.hpp>
 #include <bit>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/ProgramLibrary.hpp>
+#include <ThreadSystem/JobSystem/JobSystem.hpp>
 #include <algorithm>
 #include <cstring>
 #include <set>
@@ -23,6 +24,10 @@ struct Kernel {
     size_t uniformSize = 0;
     uint64_t lastUsed = 0;
 };
+
+std::string colorProgramId(const effects::GpuProgram& program, rhi::Format output) {
+    return (output == rhi::Format::RGBA32F ? "color.program32/" : "color.program16/") + program.cacheId;
+}
 
 rg::ImageContract contract(const effects::GraphImageContract& c) {
     using Transfer = effects::ColorTransfer;
@@ -80,6 +85,7 @@ struct RenderSession::Impl {
     std::unique_ptr<rg::GraphExecutor> executor;
     ops::OperatorRegistry operators;
     std::map<std::string, Kernel> programs;
+    std::map<std::string, JobHandle> preparing;
     std::vector<std::pair<size_t, rhi::Buffer>> uniforms;
     size_t used = 0;
     uint64_t frame = 0;
@@ -100,6 +106,7 @@ struct RenderSession::Impl {
         executor = std::make_unique<rg::GraphExecutor>(*api);
     }
     ~Impl() {
+        for (auto& [id, job] : preparing) job.cancel();
         api->close();
         threads.shutdown();
     }
@@ -148,6 +155,15 @@ struct RenderSession::Impl {
         }
     }
 
+    rhi::ProgramDescriptor colorDescriptor(const std::string& id, const effects::GpuProgram& program, rhi::Format format) {
+        if (auto job = preparing.extract(id); job) {
+            auto result = job.mapped().get();
+            if (result.status == JobStatus::Succeeded)
+                return std::move(*std::static_pointer_cast<rhi::ProgramDescriptor>(result.output));
+        }
+        return rhi::colorProgram(program, format);
+    }
+
     Kernel& kernel(const std::string& id, const effects::GpuProgram* color = nullptr, rhi::Format format = rhi::Format::RGBA16F,
                    const effects::EffectDefinition* extension = nullptr, std::vector<rhi::Binding> layout = {}) {
         auto& k = programs[id];
@@ -155,7 +171,7 @@ struct RenderSession::Impl {
             k = {};
             auto desc = extension ? rhi::manifestProgram(extension->binary,std::move(layout),
                                                        extension->uniformSize,extension->resources)
-                      : color ? rhi::colorProgram(*color,format) : rhi::imageOperatorProgram(id);
+                      : color ? colorDescriptor(id,*color,format) : rhi::imageOperatorProgram(id);
             k.layout = desc.bindings;
             if (color) {
                 k.uniformSize = color->uniformData.size();
@@ -194,12 +210,44 @@ struct RenderSession::Impl {
     }
 };
 
-RenderSession::RenderSession(size_t capacity) : impl_(std::make_unique<Impl>(capacity)) {}
+RenderSession::RenderSession(size_t capacity) : impl_(std::make_shared<Impl>(capacity)) {}
 RenderSession::Stats RenderSession::stats() const { return impl_->stats; }
 RenderSession::~RenderSession() = default;
 std::string_view RenderSession::backend() const { return rhi::operatorBackend(); }
 const rhi::DriverCapabilities& RenderSession::capabilities() const { return impl_->api->capabilities(); }
 size_t RenderSession::programCount() const { return impl_->programs.size(); }
+
+void RenderSession::prepareColorProgram(std::shared_ptr<const effects::GpuProgram> program,
+                                        std::function<void(std::function<void()>)> postToRenderThread) {
+    const auto id = colorProgramId(*program, rhi::Format::RGBA16F);
+    if (impl_->programs.contains(id) || impl_->preparing.contains(id)) return;
+    // Only compile CPU-side code here. Device objects, LUTs and current uniform
+    // values still belong to the normal render-thread recording.
+    JobSubmission work;
+    work.category = JobCategory::Background;
+    auto descriptor = std::make_shared<rhi::ProgramDescriptor>();
+    work.output = descriptor;
+    work.graph.emplace([program, descriptor] {
+        *descriptor = rhi::colorProgram(*program, rhi::Format::RGBA16F);
+    });
+    work.post = std::move(postToRenderThread);
+    work.onComplete = [owner = std::weak_ptr(impl_), id, program](JobResult result) {
+        auto session = owner.lock();
+        // A real frame may already have consumed the compiled descriptor.
+        if (!session || result.status != JobStatus::Succeeded || !session->preparing.contains(id)) return;
+        try {
+            session->begin();
+            session->kernel(id, program.get());
+            session->trim();
+            session->api->submit().wait();
+            session->publish();
+        } catch (...) {
+            session->cancel();
+            throw;
+        }
+    };
+    impl_->preparing.emplace(id, impl_->threads.jobs().submit(std::move(work)));
+}
 
 FrameGraph::FrameGraph(RenderSession& session)
     : session_(*session.impl_), graph_(std::make_shared<rg::GraphBuilder>()) {
@@ -228,7 +276,7 @@ Image FrameGraph::color(Image input, const effects::GpuProgram& program, rg::Ima
     auto bytes = program.uniformUpdate ? program.uniformUpdate() : program.uniformData;
     if (bytes.size() != program.uniformData.size())
         throw std::invalid_argument("Dynamic uniform size changed");
-    const auto id = (output == rhi::Format::RGBA32F ? "color.program32/" : "color.program16/") + program.cacheId;
+    const auto id = colorProgramId(program, output);
     auto& kernel = session_.kernel(id, &program, output);
     if (bytes.size() != kernel.uniformSize) throw std::invalid_argument("Cached uniform layout changed");
     auto desc = spec(input).texture;

@@ -426,7 +426,7 @@ bool VideoEngine::openSnapshot(const ProjectSnapshot& snapshotValue) {
     return openComposition(plan);
 }
 
-bool VideoEngine::openComposition(const CompositionPlan& plan) {
+bool VideoEngine::openComposition(const CompositionPlan& plan, int64_t initialFrame) {
     for (const auto& warning : plan.warnings) LOG_WARN("Composition: {}", warning);
     impl_->stopAudio(); uint64_t generation;
     { std::lock_guard lock(impl_->mutex);
@@ -434,6 +434,7 @@ bool VideoEngine::openComposition(const CompositionPlan& plan) {
       generation = impl_->invalidateLocked(); impl_->state = Snapshot{};
       impl_->state.generation = generation; impl_->state.state = State::Loading;
       Impl::Request command; command.kind = Impl::Request::Timeline; command.plan = plan;
+      if (plan.frameCount > 0) command.frame = std::clamp<int64_t>(initialFrame, 0, plan.frameCount - 1);
       command.generation = generation; command.hardware = impl_->hardware;
       impl_->state.warnings = command.plan.warnings;
       impl_->request = std::move(command); }

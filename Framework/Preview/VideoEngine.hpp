@@ -45,7 +45,7 @@ public:
                       const std::string& projectDir);
     bool openTimeline(const Timeline& timeline, const MediaManifest& manifest,
                       const std::string& projectDir, const ColorSettings& colorSettings);
-    bool openComposition(const CompositionPlan& plan);
+    bool openComposition(const CompositionPlan& plan, int64_t initialFrame = 0);
     bool openSnapshot(const ProjectSnapshot& snapshot);
     void close();
     void shutdown();

@@ -576,16 +576,17 @@ void MainWindow::setupConnections() {
     });
     connect(timelineWidget_, &TimelineWidget::editRequested, this, &MainWindow::finishInspectorEditing);
     connect(clipProperties_, &ClipPropertiesPanel::editRequested, colorGrade_, &ColorGradePanel::finishEditing);
-    connect(colorGrade_, &ColorGradePanel::editRequested, clipProperties_, &ClipPropertiesPanel::finishEditing);
+    connect(colorGrade_, &ColorGradePanel::editRequested, this, [this] {
+        clipProperties_->finishEditing();
+        focusColorGradePreview();
+    });
     connect(timelineWidget_, &TimelineWidget::currentFrameChanged, clipProperties_, &ClipPropertiesPanel::setCurrentFrame);
     connect(timelineWidget_, &TimelineWidget::selectedClipsChanged, this, [this](const QStringList& ids) {
         clipProperties_->setSelectionCount(ids.size());
     });
     connect(clipProperties_, &ClipPropertiesPanel::seekFrameRequested, this, [this](qint64 frame) {
         finishInspectorEditing();
-        timelineWidget_->cancelInteraction();
-        timelineWidget_->setCurrentFrame(frame);
-        emit timelineSeekRequested(frame);
+        seekInspectorFrame(frame);
     });
     connect(clipProperties_, &ClipPropertiesPanel::editFailed, this, &MainWindow::showError);
     connect(session_, &heisenberg::ui::EditorSession::sourceRangeChanged, this, [this](const QString& ref) {
@@ -597,6 +598,8 @@ void MainWindow::setupConnections() {
         clipProperties_->setClip(id);
         colorGrade_->setClip(id);
     });
+    // Selection starts on mouse press, before we know whether this is a move or trim.
+    connect(timelineWidget_, &TimelineWidget::clipClicked, this, &MainWindow::focusColorGradePreview);
     connect(timelineWidget_, &TimelineWidget::clipPropertiesRequested, this, [this](const QString& id) {
         finishInspectorEditing();
         clipProperties_->setClip(id);
@@ -606,15 +609,35 @@ void MainWindow::setupConnections() {
     connect(timelineWidget_, &TimelineWidget::colorGradeRequested, this, [this](const QString& id) {
         finishInspectorEditing();
         colorGrade_->setClip(id);
-        inspector_->setCurrentWidget(colorGrade_);
+        if (inspector_->currentWidget() == colorGrade_) focusColorGradePreview();
+        else inspector_->setCurrentWidget(colorGrade_);
         colorGrade_->setFocus(Qt::OtherFocusReason);
     });
     connect(colorGrade_, &ColorGradePanel::editFailed, this, &MainWindow::showError);
-    connect(inspector_, &QTabWidget::currentChanged, this, [this] { finishInspectorEditing(); });
+    connect(inspector_, &QTabWidget::currentChanged, this, [this] {
+        finishInspectorEditing();
+        focusColorGradePreview();
+    });
     connect(timelineWidget_, &TimelineWidget::editFailed, this, &MainWindow::showError);
     connect(session_, &heisenberg::ui::EditorSession::timelineChanged, this, &MainWindow::updatePlayerCanvas);
     connect(session_, &heisenberg::ui::EditorSession::dirtyChanged, this, &MainWindow::updateProjectTitle);
     connect(session_, &heisenberg::ui::EditorSession::projectChanged, this, &MainWindow::updateProjectTitle);
+}
+
+void MainWindow::focusColorGradePreview() {
+    if (inspector_->currentWidget() != colorGrade_ || colorGrade_->clipId().isEmpty()) return;
+    const auto* timeline = session_->editor().activeTimeline();
+    const auto* clip = timeline ? timeline->clipById(colorGrade_->clipId().toStdString()) : nullptr;
+    if (!clip || clip->mediaType != heisenberg::ClipType::Video) return;
+    const auto frame = timelineWidget_->currentFrame();
+    if (!clip->contains(frame)) seekInspectorFrame(clip->startFrame);
+    else if (sourcePreview_) seekInspectorFrame(frame);
+}
+
+void MainWindow::seekInspectorFrame(qint64 frame) {
+    timelineWidget_->cancelInteraction();
+    timelineWidget_->setCurrentFrame(frame);
+    emit timelineSeekRequested(frame);
 }
 
 void MainWindow::finishInspectorEditing() {

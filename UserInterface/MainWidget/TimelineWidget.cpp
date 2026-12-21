@@ -1534,7 +1534,10 @@ void TimelineWidget::mouseReleaseEvent(QMouseEvent* event) {
                 if (session_ == &active && result.changed()) setSelectedClipId(move.clipId);
                 return result;
             });
-        } else if (!move.dragging) setSelectedClipId(move.clipId);
+        } else if (!move.dragging) {
+            setSelectedClipId(move.clipId);
+            emit clipClicked();
+        }
         event->accept();
         return;
     }

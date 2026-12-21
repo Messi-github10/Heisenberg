@@ -9,6 +9,7 @@
 #include <Common/NonCopy.hpp>
 #include <Common/Packet.hpp>
 #include <Common/Stream.hpp>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -66,6 +67,7 @@ private:
     std::string url_;
     std::vector<Stream> streams_;
     std::function<bool()> cancelled_;
+    std::chrono::steady_clock::time_point probeGraceEnd_{};
 };
 
 } // namespace demuxer

@@ -102,11 +102,22 @@ private:
 
 struct PresentationListener final : heisenberg::IPreviewer::Listener {
     int frames = 0;
+    int loads = 0;
+    void onStateChanged(heisenberg::IPreviewer::State state) override {
+        if (state == heisenberg::IPreviewer::State::Loading) ++loads;
+    }
     std::map<std::string, int> diagnostics;
+    std::vector<std::string> graphFailures, renderFailures;
     double seconds = -1.0;
     std::thread::id uiThread = std::this_thread::get_id();
     bool allNotificationsOnUi = true;
     void onEffectGraphFailed(const std::string& message) override {
+        graphFailures.push_back(message);
+    }
+    void onRenderFailed(const std::string& message) override {
+        renderFailures.push_back(message);
+    }
+    void onRenderDiagnostic(const std::string& message) override {
         ++diagnostics[message];
     }
     void onFramePresented(double value) override {
@@ -194,6 +205,12 @@ TEST(NativePreviewTest, ColorDiagnosticsAreReportedOnceUntilSourceOrColorChanges
         EXPECT_EQ(count, 2) << message;
         EXPECT_EQ(listener.diagnostics[message], 2) << message;
     }
+    EXPECT_TRUE(listener.graphFailures.empty());
+    EXPECT_TRUE(listener.renderFailures.empty());
+    preview->openEffectGraph("");
+    ASSERT_TRUE(tasks.wait([&] { return !listener.graphFailures.empty(); }));
+    EXPECT_EQ(listener.graphFailures.size(), 1u);
+    EXPECT_TRUE(listener.renderFailures.empty());
     preview->shutdown();
     tasks.process();
     EXPECT_EQ(heisenberg::renderer::VulkanContext::instance().validationErrorCount(), 0u);
@@ -294,6 +311,29 @@ TEST(NativePreviewTest, RealWindowPresentsSourceAndTimelineOnRenderWorker) {
     frames = listener.frames;
     preview->openTimeline(timeline, manifest, {});
     ASSERT_TRUE(tasks.wait([&] { return listener.frames > frames && preview->state() == heisenberg::IPreviewer::State::Paused; }));
+    heisenberg::CompositionPlan plan;
+    std::string error;
+    ASSERT_TRUE(heisenberg::CompositionBuilder::build(timeline, manifest, {}, plan, &error)) << error;
+    auto reopen = [&] {
+        const int before = listener.frames;
+        preview->openComposition(plan);
+        return tasks.wait([&] { return listener.frames > before && preview->state() == heisenberg::IPreviewer::State::Paused; });
+    };
+    listener.diagnostics.clear();
+    ASSERT_TRUE(reopen());
+    const auto warnings = listener.diagnostics;
+    ASSERT_FALSE(warnings.empty());
+    plan.tracks.front().clips.front().visualSnapshot.opacity = .8;
+    ASSERT_TRUE(reopen());
+    EXPECT_EQ(listener.diagnostics, warnings);
+    plan.colorSettings.inputColorSpaces[clip.mediaRef] = "Rec.1886 Rec.709 - Display";
+    ASSERT_TRUE(reopen());
+    plan.colorSettings.inputColorSpaces.clear();
+    ASSERT_TRUE(reopen());
+    for (const auto& [message, count] : warnings)
+        EXPECT_EQ(listener.diagnostics[message], 2 * count);
+    EXPECT_TRUE(listener.graphFailures.empty());
+    EXPECT_TRUE(listener.renderFailures.empty());
     preview->beginScrub();
     preview->scrubToFrame(12);
     ASSERT_TRUE(tasks.wait([&] { return listener.seconds >= 0.49; }));
@@ -400,6 +440,27 @@ TEST(NativePreviewTest, MultipleVideoAndAudioTracksSeekReplayAndReopenWithNewOrd
     preview->seek(.5);
     ASSERT_TRUE(tasks.wait([&] { return listener.seconds >= .49; }));
     int frames = listener.frames;
+    // Rebuilding the preview at the playhead must present the requested frame
+    // immediately, even when no subsequent seek or UI callback is processed.
+    preview->openComposition(plan, 12);
+    ASSERT_TRUE(tasks.wait([&] { return listener.frames > frames; }));
+    EXPECT_NEAR(listener.seconds, .5, 1e-6);
+    const int loads = listener.loads;
+    for (int i = 1; i <= 3; ++i) {
+        frames = listener.frames;
+        const auto effects = heisenberg::JsonValue::array({
+            {{"id","grade"}, {"type","video.colorGrade"}, {"schemaVersion",1}, {"enabled",true},
+             {"params",{{"liftHue",{{"value", i * 60}}},{"liftStrength",{{"value",.5}}}}}}
+        });
+        ASSERT_TRUE(preview->previewClipEffects("clip-0", effects));
+        ASSERT_TRUE(tasks.wait([&] { return listener.frames > frames; }));
+        EXPECT_EQ(listener.loads, loads);
+        EXPECT_NEAR(listener.seconds, .5, 1e-6);
+        EXPECT_EQ(preview->state(), heisenberg::IPreviewer::State::Paused);
+    }
+    EXPECT_TRUE(listener.renderFailures.empty());
+    EXPECT_FALSE(plan.tracks.front().clips.front().visualSnapshot.effects.has_value());
+    frames = listener.frames;
     std::swap(timeline.tracks[0], timeline.tracks[1]);
     timeline.tracks[0].hidden = true;
     timeline.tracks[2].muted = true;

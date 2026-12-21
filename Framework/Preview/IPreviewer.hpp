@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace heisenberg {
@@ -29,6 +30,9 @@ public:
         virtual void onOpenFailed(const std::string& /*reason*/) {}
         virtual void onEffectGraphChanged(const std::string& /*path*/) {}
         virtual void onEffectGraphFailed(const std::string& /*message*/) {}
+        // Diagnostics describe a usable frame, e.g. an assumed input color space.
+        virtual void onRenderDiagnostic(const std::string& /*message*/) {}
+        virtual void onRenderFailed(const std::string& /*message*/) {}
     };
 
     static void initLoader();
@@ -48,7 +52,8 @@ public:
     virtual void openPlaylist(const std::string& path) = 0;
     virtual void openTimeline(const Timeline& timeline, const MediaManifest& manifest,
                               const std::string& projectDir) = 0;
-    virtual void openComposition(const CompositionPlan& plan) = 0;
+    // The first presented frame belongs to the requested timeline position.
+    virtual void openComposition(const CompositionPlan& plan, int64_t initialFrame = 0) = 0;
     virtual void close() = 0;
     virtual void play() = 0;
     virtual void pause() = 0;
@@ -84,6 +89,8 @@ public:
     virtual int64_t frameCount() const = 0;
     virtual std::string effectGraphPath() const = 0;
     virtual effects::EffectGraph effectGraphSnapshot() const = 0;
+    // Transient edit on a stationary timeline. Commit/cancel opens the authoritative plan.
+    virtual bool previewClipEffects(std::string clipId, std::optional<JsonValue> effects) = 0;
 };
 
 } // namespace heisenberg

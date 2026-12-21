@@ -45,6 +45,7 @@ public:
     void shutdown();
     // Surface lifetime is independent of the offscreen renderer.
     bool attachSurface(void* nativeSurface, int width, int height, std::string* error = nullptr);
+    void prepareColorWheels(const std::function<void(std::function<void()>)>& postToRenderThread);
     void detachSurface();
     bool hasSurface() const;
     void resize(int width, int height);

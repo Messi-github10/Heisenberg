@@ -61,10 +61,7 @@ void MediaInfoPanel::showProbe(const heisenberg::ui::MediaInfoReport& report) {
 }
 
 void MediaInfoPanel::clearInfo() {
-    while (QLayoutItem* item = form_->takeAt(0)) {
-        if (QWidget* widget = item->widget()) widget->deleteLater();
-        delete item;
-    }
+    while (form_->rowCount() > 0) form_->removeRow(form_->rowCount() - 1);
     formHost_->hide();
     message_->clear();
     message_->hide();

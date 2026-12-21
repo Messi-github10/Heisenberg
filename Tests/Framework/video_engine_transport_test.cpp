@@ -1,7 +1,9 @@
 #include <Preview/VideoEngine.hpp>
+#include <Compositing/CompositionBuilder.hpp>
 #include <Models/Timeline.hpp>
 #include <Models/MediaManifest.hpp>
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <mutex>
@@ -26,6 +28,48 @@ template<class Predicate> bool pumpUntil(VideoEngine& engine, Predicate predicat
     }
     return false;
 }
+}
+
+TEST(VideoEngineTransportTest, ReopeningAtPlayheadDecodesBothLayersFromTheFirstPacket) {
+    MediaManifest manifest;
+    MediaManifestEntry media;
+    media.id = "video";
+    media.source.path = HEISENBERG_TEST_MEDIA;
+    media.duration = 1.0;
+    ASSERT_TRUE(manifest.add(media));
+    Timeline timeline;
+    timeline.id = "grade-preview";
+    timeline.fps = 30;
+    for (const auto start : {10, 0}) {
+        Track track;
+        track.id = start ? "top" : "bottom";
+        Clip clip;
+        clip.id = track.id + "-clip";
+        clip.mediaRef = media.id;
+        clip.startFrame = start;
+        clip.durationFrames = 30 - start;
+        track.clips.push_back(clip);
+        timeline.tracks.push_back(track);
+    }
+    CompositionPlan plan;
+    std::string error;
+    ASSERT_TRUE(CompositionBuilder::build(timeline, manifest, {}, plan, &error)) << error;
+    VideoEngine engine;
+    engine.setHardwareDecode(false);
+    std::vector<DecodedFrame> frames;
+    engine.onFrameDecoded = [&](DecodedFrame frame) { frames.push_back(std::move(frame)); };
+    for (const int target : {18, 18, 100}) {
+        frames.clear();
+        ASSERT_TRUE(engine.openComposition(plan, target));
+        ASSERT_TRUE(pumpUntil(engine, [&] { return !frames.empty(); }));
+        const auto& first = frames.front();
+        EXPECT_EQ(first.targetPosition, std::min(target, 29));
+        ASSERT_EQ(first.layers.size(), 2u);
+        EXPECT_EQ(first.layers.front().clipId, "top-clip");
+        EXPECT_EQ(first.layers.front().clipLocalFrame, first.targetPosition - 10);
+        EXPECT_EQ(first.layers.back().clipId, "bottom-clip");
+    }
+    engine.shutdown();
 }
 
 TEST(VideoEngineTransportTest, OfflineFirstSeekScrubAndEndUseRenderConsumer) {

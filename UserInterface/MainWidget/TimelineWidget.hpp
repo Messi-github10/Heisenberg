@@ -84,6 +84,7 @@ signals:
     void zoomChanged(int percent);
     void selectedClipChanged(const QString& clipId);
     void selectedClipsChanged(const QStringList& clipIds);
+    void clipClicked();
     void colorGradeRequested(const QString& clipId);
     void clipPropertiesRequested(const QString& clipId);
     void currentFrameChanged(qint64 frameIndex);

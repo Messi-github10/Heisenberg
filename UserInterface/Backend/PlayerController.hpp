@@ -117,6 +117,7 @@ private:
     void onOpenFailed(const std::string& reason) override;
     void onEffectGraphChanged(const std::string& path) override;
     void onEffectGraphFailed(const std::string& message) override;
+    void onRenderFailed(const std::string& message) override;
 
     bool    isPlaying_   = false;
     double  currentTime_ = 0.0;

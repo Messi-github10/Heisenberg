@@ -1,5 +1,6 @@
 #include "IPreviewer.hpp"
 #include "VideoEngine.hpp"
+#include <Compositing/CompositionBuilder.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <atomic>
 #include <mutex>
@@ -9,6 +10,7 @@
 #include <chrono>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -116,9 +118,15 @@ public:
         resetPresentation();
     }
 
-    void openComposition(const CompositionPlan& plan) override {
-        if (playback_) playback_->openComposition(plan);
-        resetPresentation();
+    void openComposition(const CompositionPlan& plan, int64_t initialFrame) override {
+        if (playback_) playback_->openComposition(plan, initialFrame);
+        // Inspector edits reopen the composition on every preview update.
+        // Keep warning deduplication independent of grading and playhead changes.
+        DiagnosticInputs inputs{plan.colorSettings};
+        for (const auto& track : plan.tracks)
+            for (const auto& clip : track.clips)
+                inputs.sources.emplace(clip.mediaRef, clip.sourcePath);
+        resetPresentation(std::move(inputs));
     }
 
     void close() override {
@@ -320,7 +328,51 @@ public:
         return snapshot;
     }
 
+    bool previewClipEffects(std::string clipId, std::optional<JsonValue> effects) override {
+        if (!playback_ || shutdownDone_) return false;
+        const auto snapshot = playback_->snapshot();
+        if (snapshot.state != State::Paused && snapshot.state != State::Loading) return false;
+        {
+            std::lock_guard lock(effectsMutex_);
+            pendingEffects_ = EffectsUpdate{snapshot.generation, std::move(clipId), std::move(effects)};
+            if (effectsQueued_) return true;
+            effectsQueued_ = true;
+        }
+        render_.post([this] {
+            if (applyPendingEffects(true)) renderPacket();
+        });
+        return true;
+    }
+
 private:
+    struct EffectsUpdate {
+        uint64_t generation;
+        std::string clipId;
+        std::optional<JsonValue> effects;
+    };
+
+    // Only the render worker touches the cached packet. A seek may still be
+    // decoding its first frame; leave the edit for that frame in this case.
+    bool applyPendingEffects(bool fromCommand) {
+        std::optional<EffectsUpdate> update;
+        {
+            std::lock_guard lock(effectsMutex_);
+            if (fromCommand) effectsQueued_ = false;
+            if (!pendingEffects_) return false;
+            if (!playback_->isCurrentGeneration(pendingEffects_->generation)) {
+                pendingEffects_.reset();
+                return false;
+            }
+            if (!lastPacket_ || lastPacket_->generation != pendingEffects_->generation) return false;
+            update = std::exchange(pendingEffects_, std::nullopt);
+        }
+        if (lastPacket_->sourceMode || !lastPacket_->plan) return false;
+        auto plan = CompositionBuilder::withClipEffects(*lastPacket_->plan, update->clipId, std::move(update->effects));
+        if (!plan) return false;
+        lastPacket_->plan = std::move(plan);
+        return true;
+    }
+
     struct Events {
         std::mutex mutex;
         TaskDispatcher dispatcher;
@@ -362,6 +414,7 @@ private:
         playback_->onFrameDecoded = [this](DecodedFrame packet) {
             if (!playback_->isCurrentGeneration(packet.generation)) return;
             lastPacket_ = std::move(packet);
+            applyPendingEffects(false);
             renderPacket();
         };
         playback_->onPositionChanged = [this](double seconds) {
@@ -378,12 +431,21 @@ private:
         };
     }
 
-    void resetPresentation() {
+    struct DiagnosticInputs {
+        ColorSettings color;
+        std::map<std::string, std::string> sources;
+        bool operator==(const DiagnosticInputs&) const = default;
+    };
+
+    void resetPresentation(std::optional<DiagnosticInputs> inputs = std::nullopt) {
         const uint64_t generation = playback_->snapshot().generation;
         events_->generation.store(generation, std::memory_order_release);
-        render_.post([this, generation] {
+        render_.post([this, generation, inputs = std::move(inputs)]() mutable {
             if (!playback_->isCurrentGeneration(generation)) return;
-            reportedDiagnostics_.clear();
+            if (!inputs || inputs != diagnosticInputs_) {
+                reportedDiagnostics_.clear();
+                diagnosticInputs_ = std::move(inputs);
+            }
             lastRendered_ = {};
             if (lastPacket_ && lastPacket_->generation != generation) lastPacket_.reset();
             if (lastPacket_) renderPacket();
@@ -505,7 +567,7 @@ private:
         CompositionPlan fallbackPlan;
         if (!lastRendered_) {
             LOG_ERROR("IPreviewer: composition render failed: {}", error);
-            notifyListener([error](Listener& listener) { listener.onEffectGraphFailed(error); });
+            notifyListener([error](Listener& listener) { listener.onRenderFailed(error); }, packet.generation);
             // Do not leave a stale successful frame visible after a failed request.
             request.blank = true; request.source.reset(); request.layers.clear();
             if (request.plan) {
@@ -522,8 +584,7 @@ private:
         // The output transform is part of renderMs, with no separate GPU submission.
         constexpr double outputMs = -1.0;
         if (!lastRendered_) {
-            LOG_ERROR("IPreviewer: output transform failed: {}", error);
-            notifyListener([error](Listener& listener) { listener.onEffectGraphFailed(error); });
+            LOG_ERROR("IPreviewer: blank fallback render failed: {}", error);
             recordPlaybackTiming(packet, renderMs, outputMs, -1.0, elapsedMs(totalStart), fallback, false);
             return;
         }
@@ -544,7 +605,7 @@ private:
         for (const auto& diagnostic : diagnostics) {
             if (!reportedDiagnostics_.emplace(diagnosticSource, diagnostic).second) continue;
             LOG_WARN("IPreviewer: {}", diagnostic);
-            notifyListener([diagnostic](Listener& listener) { listener.onEffectGraphFailed(diagnostic); }, packet.generation);
+            notifyListener([diagnostic](Listener& listener) { listener.onRenderDiagnostic(diagnostic); }, packet.generation);
         }
         const auto presentStart = Clock::now();
         const bool presented = renderEngine_->present(lastRendered_);
@@ -602,6 +663,15 @@ private:
                 return;
             }
             renderEngine_ = std::move(engine);
+            try {
+                renderEngine_->prepareColorWheels([this](Task task) {
+                    render_.post([this, task = std::move(task)] {
+                        if (renderEngine_ && !isPlaying()) task();
+                    });
+                });
+            } catch (const std::exception& e) {
+                LOG_WARN("IPreviewer: deferred color wheel preparation: {}", e.what());
+            }
         }
         if (!renderEngine_->attachSurface(nativeSurface, width, height, &error)) {
             LOG_ERROR("IPreviewer: surface initialization failed: {}", error);
@@ -626,8 +696,13 @@ private:
     std::unique_ptr<VideoEngine> playback_;
     std::unique_ptr<renderer::RenderEngine> renderEngine_;
     std::optional<DecodedFrame> lastPacket_;
+    // At most one render in progress and one replaceable edit waiting.
+    std::mutex effectsMutex_;
+    std::optional<EffectsUpdate> pendingEffects_;
+    bool effectsQueued_ = false;
     effects::EffectGraph graphDocument_;
     renderer::RenderedFrame lastRendered_;
+    std::optional<DiagnosticInputs> diagnosticInputs_;
     std::set<std::pair<std::string, std::string>> reportedDiagnostics_;
     std::map<std::string, PlaybackStats> playbackStats_;
     uint64_t playbackStatsGeneration_ = 0;

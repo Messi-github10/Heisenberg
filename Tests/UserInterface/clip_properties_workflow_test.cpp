@@ -41,6 +41,13 @@ bool waitProperties(const std::function<bool()>& ready) {
     }
     return ready();
 }
+void connectTimelinePreview(MainWindow& window, PlayerController& player) {
+    QObject::connect(&window, &MainWindow::timelineSeekRequested, &player, &PlayerController::seekTimelineFrame);
+    QObject::connect(&player, &PlayerController::previewModeChanged, &window, &MainWindow::setSourcePreview);
+    QObject::connect(&player, &PlayerController::durationChanged, &window, [&] { window.setDuration(player.duration()); });
+    QObject::connect(&player, &PlayerController::frameCountChanged, &window, [&] { window.setFrameCount(player.frameCount()); });
+    QObject::connect(&player, &PlayerController::currentTimeChanged, &window, [&] { window.setCurrentTime(player.currentTime()); });
+}
 class ClipPropertiesWorkflowTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -162,17 +169,66 @@ TEST_F(ClipPropertiesWorkflowTest, GradeAndAppearanceCommitEachOtherBeforePrevie
     EXPECT_DOUBLE_EQ(session.editor().activeTimeline()->clipById(id.toStdString())->opacity, 1);
 }
 
+TEST_F(ClipPropertiesWorkflowTest, GradingDelayedTopClipKeepsPreviewOnItDuringImmediateEdit) {
+    const auto placed = session.placeMedia(ref, 15, {}, true);
+    ASSERT_TRUE(placed.changed()) << placed.message;
+    const auto* active = session.editor().activeTimeline();
+    ASSERT_EQ(active->tracks.front().clips.size(), 1u);
+    const auto topId = active->tracks.front().clips.front().id;
+    ASSERT_NE(topId, id.toStdString());
+    ASSERT_TRUE(active->clipById(id.toStdString())->contains(15));
+
+    PlayerController player(&session);
+    player.setHardwareDecode(false);
+    MainWindow window(&session);
+    connectTimelinePreview(window, player);
+    window.show();
+    QCoreApplication::processEvents();
+    auto* tabs = window.findChild<QTabWidget*>("previewInspector");
+    auto* grade = window.findChild<ColorGradePanel*>();
+    ASSERT_NE(tabs, nullptr);
+    ASSERT_NE(grade, nullptr);
+    player.showTimeline(0);
+    ASSERT_TRUE(waitProperties([&] { return player.isSeekable(); }));
+    selectPropertiesClip(window.timelineWidget(), 260);
+    ASSERT_EQ(grade->clipId().toStdString(), topId);
+    EXPECT_EQ(window.timelineWidget()->currentFrame(), 0);
+    tabs->setCurrentWidget(grade);
+    EXPECT_EQ(window.timelineWidget()->currentFrame(), 15);
+
+    // An edit can reopen the composition before the asynchronous seek completes.
+    auto* exposure = grade->findChild<QDoubleSpinBox*>("colorGrade_exposure");
+    ASSERT_NE(exposure, nullptr);
+    exposure->setValue(1.5);
+    grade->finishEditing();
+    EXPECT_NEAR(player.currentTime(), .5, .001);
+    bool previewUpdated = false;
+    QObject::connect(&player, &PlayerController::currentTimeChanged, &window, [&] {
+        EXPECT_NEAR(player.currentTime(), .5, .001);
+        previewUpdated = true;
+    });
+    ASSERT_TRUE(waitProperties([&] { return previewUpdated && std::abs(player.currentTime() - .5) < .001; }));
+    // A continuous edit must not report a transient frame from the lower track.
+    for (int i = 0; i < 10; ++i) {
+        exposure->setValue(.1 * i);
+        QCoreApplication::processEvents();
+    }
+    grade->finishEditing();
+    previewUpdated = false;
+    ASSERT_TRUE(waitProperties([&] { return previewUpdated; }));
+    EXPECT_EQ(window.timelineWidget()->currentFrame(), 15);
+    EXPECT_TRUE(session.editor().activeTimeline()->clipById(topId)->effects.has_value());
+    EXPECT_FALSE(session.editor().activeTimeline()->clipById(id.toStdString())->effects.has_value());
+    player.shutdown();
+}
+
 TEST_F(ClipPropertiesWorkflowTest, NavigationSeeksActualPreviewAndReturnsFromSourceMode) {
     addOpacityKey(0);
     addOpacityKey(15);
     PlayerController player(&session);
     player.setHardwareDecode(false);
     MainWindow window(&session);
-    QObject::connect(&window, &MainWindow::timelineSeekRequested, &player, &PlayerController::seekTimelineFrame);
-    QObject::connect(&player, &PlayerController::previewModeChanged, &window, &MainWindow::setSourcePreview);
-    QObject::connect(&player, &PlayerController::durationChanged, &window, [&] { window.setDuration(player.duration()); });
-    QObject::connect(&player, &PlayerController::frameCountChanged, &window, [&] { window.setFrameCount(player.frameCount()); });
-    QObject::connect(&player, &PlayerController::currentTimeChanged, &window, [&] { window.setCurrentTime(player.currentTime()); });
+    connectTimelinePreview(window, player);
     auto* panel = window.findChild<ClipPropertiesPanel*>("clipPropertiesPanel");
     ASSERT_NE(panel, nullptr);
     panel->setClip(id);

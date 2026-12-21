@@ -17,6 +17,7 @@
 #include <Models/BlendMode.hpp>
 #include <Compositing/CompositionPlan.hpp>
 #include <Compositing/Grade/GradeCompiler.hpp>
+#include <Compositing/Grade/GradeGpuPrograms.hpp>
 #include <Models/ClipAppearance.hpp>
 #include <Models/LayerGeometry.hpp>
 #include <Platform/Software/SoftwareContext.hpp>
@@ -331,6 +332,18 @@ bool RenderEngine::attachSurface(void* nativeSurface, int width, int height, std
         if (error) *error = e.what();
         return false;
     }
+}
+
+void RenderEngine::prepareColorWheels(const std::function<void(std::function<void()>)>& postToRenderThread) {
+    impl_->check();
+    // All three wheels share one shader and a pair of color conversions.
+    const auto space = grade::kColorGradeAuxiliarySpace;
+    impl_->session->prepareColorProgram(
+        impl_->colorPipeline->processor(color::kWorkingSpace, space).gpuProgramSnapshot(), postToRenderThread);
+    impl_->session->prepareColorProgram(std::make_shared<const effects::GpuProgram>(
+        grade::makeColorGradeGpuProgram({}, grade::ColorGradeProgramDomain::Auxiliary)), postToRenderThread);
+    impl_->session->prepareColorProgram(
+        impl_->colorPipeline->processor(space, color::kWorkingSpace).gpuProgramSnapshot(), postToRenderThread);
 }
 
 bool RenderEngine::hasSurface() const {
