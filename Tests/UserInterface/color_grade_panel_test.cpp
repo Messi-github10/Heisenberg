@@ -1,5 +1,5 @@
 #include <Backend/EditorSession.hpp>
-#include <Compositing/Grade/ColorGrade.hpp>
+#include <Composition/Grade/ColorGrade.hpp>
 #include <MainWidget/ColorGradeDialog.hpp>
 #include <MainWidget/ColorGradePanel.hpp>
 #include <MainWidget/MainWindow.hpp>

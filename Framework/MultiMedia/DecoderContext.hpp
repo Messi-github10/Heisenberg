@@ -25,7 +25,7 @@ public:
     void close();
     void flush();
 
-    bool push(const MediaFrame& input);
+    bool push(const MediaFrame& input, bool discardNonReference = false);
     MediaFrame pull(uint64_t generation);
 
     bool isOpen() const;

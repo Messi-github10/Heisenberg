@@ -22,6 +22,8 @@ public:
     std::shared_ptr<AVFrame> receiveFrame() override;
 
     void flush() override;
+    bool discardNonReference(bool enabled) override;
+    bool drained() const override;
     int lastError() const override;
 
     DecoderBackend backend() const override;

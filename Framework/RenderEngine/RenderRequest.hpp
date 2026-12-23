@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Common/VideoFrame.hpp>
-#include <Compositing/CompositionExecutor.hpp>
+#include <Composition/CompositionExecutor.hpp>
 #include <Models/TimelineSettings.hpp>
 #include <cstdint>
 #include <memory>

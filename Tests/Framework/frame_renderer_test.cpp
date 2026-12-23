@@ -1,4 +1,4 @@
-#include <Compositing/FrameRenderer.hpp>
+#include <Composition/FrameRenderer.hpp>
 #include <Models/TimelineSettings.hpp>
 
 #include <gtest/gtest.h>

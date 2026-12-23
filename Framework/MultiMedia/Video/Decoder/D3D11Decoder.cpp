@@ -1,6 +1,9 @@
 #include <MultiMedia/Video/Decoder/D3D11Decoder.hpp>
 
 #include <Common/Codec.hpp>
+#include <MultiMedia/MediaSource/HardwareDecodeBudget.hpp>
+#include <dxgi1_4.h>
+#include <MultiMedia/MediaSource/DecodeBudget.hpp>
 #include <Common/Packet.hpp>
 #include <Common/Stream.hpp>
 #include <Platform/D3D11/D3D11Context.hpp>
@@ -17,6 +20,7 @@ extern "C" {
 }
 
 #include <cstring>
+#include <algorithm>
 
 namespace heisenberg::decoder {
 namespace {
@@ -35,10 +39,40 @@ void avframeDeleter(AVFrame* frame) {
     av_frame_free(&frame);
 }
 
-AVPixelFormat selectD3D11Format(AVCodecContext*, const AVPixelFormat* formats) {
-    for (const AVPixelFormat* format = formats;
-         format && *format != AV_PIX_FMT_NONE; ++format) {
-        if (*format == AV_PIX_FMT_D3D11) return *format;
+struct HardwareSetup {
+    uint64_t limit = 0;
+    int error = 0;
+};
+
+// FFmpeg drops hw_frames_ctx before format negotiation. Reserve and attach
+// the actual decoder pool here, including renegotiation on resolution changes.
+AVPixelFormat selectD3D11Format(AVCodecContext* ctx, const AVPixelFormat* formats) {
+    auto& setup = *static_cast<HardwareSetup*>(ctx->opaque);
+    setup.error = AVERROR_EXTERNAL;
+    for (auto* format = formats; format && *format != AV_PIX_FMT_NONE; ++format) {
+        if (*format != AV_PIX_FMT_D3D11) continue;
+        AVBufferRef* ref = nullptr;
+        if (avcodec_get_hw_frames_parameters(ctx, ctx->hw_device_ctx, *format, &ref) < 0) break;
+        auto* frames = reinterpret_cast<AVHWFramesContext*>(ref->data);
+        if (frames->sw_format != AV_PIX_FMT_NV12 && frames->sw_format != AV_PIX_FMT_P010) {
+            av_buffer_unref(&ref);
+            break;
+        }
+        frames->initial_pool_size = std::max(48, frames->initial_pool_size);
+        auto* d3d = reinterpret_cast<AVD3D11VAFramesContext*>(frames->hwctx);
+        d3d->BindFlags |= D3D11_BIND_DECODER | D3D11_BIND_SHADER_RESOURCE;
+        if (!media_source::HardwareDecodeBudget::reserve(*frames, setup.limit)) {
+            av_buffer_unref(&ref);
+            setup.error = AVERROR(ENOBUFS);
+            break;
+        }
+        if (av_hwframe_ctx_init(ref) < 0) {
+            av_buffer_unref(&ref);
+            break;
+        }
+        ctx->hw_frames_ctx = ref;
+        setup.error = 0;
+        return *format;
     }
     return AV_PIX_FMT_NONE;
 }
@@ -49,22 +83,27 @@ struct D3D11Decoder::Impl {
     const AVCodec* codec = nullptr;
     AVCodecContext* ctx = nullptr;
     AVBufferRef* hwDeviceCtx = nullptr;
-    AVBufferRef* hwFramesCtx = nullptr;
+    HardwareSetup setup;
+    media_source::Reservation<media_source::Resource::HardwareSessions> instance;
     bool open = false;
     int pixelFormat = AV_PIX_FMT_NONE;
     int64_t startTime = 0;
 
+    bool drained = false;
     int lastError = 0;
     int record(int result) {
+        if (setup.error) return lastError = setup.error;
         if (result < 0 && result != AVERROR(EAGAIN) && result != AVERROR_EOF) lastError = result;
         return result;
     }
 
     void close() {
+        drained = false;
         lastError = 0;
         if (ctx) avcodec_free_context(&ctx);
-        if (hwFramesCtx) av_buffer_unref(&hwFramesCtx);
+        setup = {};
         if (hwDeviceCtx) av_buffer_unref(&hwDeviceCtx);
+        instance.clear();
         codec = nullptr;
         open = false;
         pixelFormat = AV_PIX_FMT_NONE;
@@ -79,7 +118,8 @@ int D3D11Decoder::open(const Stream& stream) {
     impl_->close();
     const AVCodecID codecId = toAVCodecID(stream.codec.codecId);
     if (codecId == AV_CODEC_ID_NONE) return -1;
-    ID3D11Device* device = renderer::D3D11Context::instance().device();
+    auto pinned = renderer::D3D11Context::instance().acquireDevice();
+    auto* device = pinned.get();
     if (!device) return -2;
 
     impl_->codec = avcodec_find_decoder(codecId);
@@ -96,6 +136,12 @@ int D3D11Decoder::open(const Stream& stream) {
     }
     if (!supportsD3D11) { impl_->close(); return -4; }
 
+    if (stream.codec.width() <= 0 || stream.codec.height() <= 0 ||
+        stream.codec.width() > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+        stream.codec.height() > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || stream.codec.video.bitDepth > 10)
+        return AVERROR(ENOSYS);
+    decltype(impl_->instance) reservation;
+    if (!reservation.grow(1)) return AVERROR(ENOBUFS);
     AVBufferRef* deviceRef = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
     if (!deviceRef) return -5;
     auto* deviceContext = reinterpret_cast<AVD3D11VADeviceContext*>(
@@ -128,12 +174,7 @@ int D3D11Decoder::open(const Stream& stream) {
     impl_->ctx->width = stream.codec.width();
     impl_->ctx->height = stream.codec.height();
     impl_->ctx->pix_fmt = AV_PIX_FMT_NONE;
-    // Hardware frames are held temporarily by the video queue, the UI
-    // presentation callback and the D3D11/Vulkan interop ring.  The default
-    // FFmpeg pool (roughly decoder surfaces + a small reorder margin) is too
-    // small for that ownership model and results in "Static surface pool
-    // size exceeded" after the first few frames.
-    impl_->ctx->extra_hw_frames = 32;
+    impl_->ctx->thread_count = 1;
     impl_->ctx->time_base = {stream.codec.tbNum(), stream.codec.tbDen()};
     impl_->ctx->pkt_timebase = impl_->ctx->time_base;
     impl_->ctx->framerate = {stream.codec.fpsNum(), stream.codec.fpsDen()};
@@ -147,37 +188,34 @@ int D3D11Decoder::open(const Stream& stream) {
         impl_->ctx->extradata_size = stream.codec.extradataSize();
     }
 
-    const AVPixelFormat softwareFormat = stream.codec.bitDepth() >= 10
-        ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
-    AVBufferRef* framesRef = av_hwframe_ctx_alloc(impl_->hwDeviceCtx);
-    if (!framesRef) { impl_->close(); return -9; }
-    auto* framesContext = reinterpret_cast<AVHWFramesContext*>(framesRef->data);
-    framesContext->format = AV_PIX_FMT_D3D11;
-    framesContext->sw_format = softwareFormat;
-    framesContext->width = stream.codec.width();
-    framesContext->height = stream.codec.height();
-    // Keep a fixed array texture (required by D3D11VA), but make it large
-    // enough for decoder reordering plus queued/in-flight presentation frames.
-    framesContext->initial_pool_size = 48;
-    auto* framesD3D11 = reinterpret_cast<AVD3D11VAFramesContext*>(framesContext->hwctx);
-    framesD3D11->BindFlags = D3D11_BIND_DECODER | D3D11_BIND_SHADER_RESOURCE;
-    framesD3D11->MiscFlags = 0;
-    if (av_hwframe_ctx_init(framesRef) < 0) {
-        av_buffer_unref(&framesRef);
-        impl_->close();
-        return -10;
+    uint64_t limit = 1024ull * 1024 * 1024;
+    IDXGIDevice* dxgi = nullptr;
+    if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi)))) {
+        IDXGIAdapter* adapter = nullptr;
+        if (SUCCEEDED(dxgi->GetAdapter(&adapter))) {
+            IDXGIAdapter3* adapter3 = nullptr;
+            if (SUCCEEDED(adapter->QueryInterface(IID_PPV_ARGS(&adapter3)))) {
+                DXGI_QUERY_VIDEO_MEMORY_INFO usage{};
+                if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &usage)))
+                    limit = std::min<uint64_t>(usage.Budget / 2,
+                        media_source::HardwareDecodeBudget::usage().reservedBytes +
+                        (usage.CurrentUsage < usage.Budget ? usage.Budget - usage.CurrentUsage : 0));
+                adapter3->Release();
+            }
+            adapter->Release();
+        }
+        dxgi->Release();
     }
-    impl_->hwFramesCtx = framesRef;
-
+    impl_->setup.limit = limit;
+    impl_->ctx->opaque = &impl_->setup;
     impl_->ctx->get_format = selectD3D11Format;
     impl_->ctx->hw_device_ctx = av_buffer_ref(impl_->hwDeviceCtx);
-    impl_->ctx->hw_frames_ctx = av_buffer_ref(impl_->hwFramesCtx);
+    if (!impl_->ctx->hw_device_ctx) { impl_->close(); return AVERROR(ENOMEM); }
     const int result = avcodec_open2(impl_->ctx, impl_->codec, nullptr);
     if (result < 0) { impl_->close(); return result; }
     impl_->pixelFormat = AV_PIX_FMT_D3D11;
+    impl_->instance = std::move(reservation);
     impl_->open = true;
-    LOG_DEBUG("D3D11Decoder: opened {} ({})", impl_->codec->name,
-              softwareFormat == AV_PIX_FMT_P010 ? "p010" : "nv12");
     return 0;
 }
 
@@ -214,22 +252,56 @@ std::shared_ptr<AVFrame> D3D11Decoder::receiveFrame() {
     if (!impl_->open) { impl_->record(AVERROR(EINVAL)); return nullptr; }
     AVFrame* raw = av_frame_alloc();
     if (!raw) { impl_->record(AVERROR(ENOMEM)); return nullptr; }
-    if (impl_->record(avcodec_receive_frame(impl_->ctx, raw)) < 0) {
+    const int ret = impl_->record(avcodec_receive_frame(impl_->ctx, raw));
+    impl_->drained = ret == AVERROR_EOF;
+    if (ret < 0) {
         av_frame_free(&raw);
         return nullptr;
     }
+    auto* texture = reinterpret_cast<ID3D11Texture2D*>(raw->data[0]);
+    D3D11_TEXTURE2D_DESC desc{};
+    ID3D11Device* owner = nullptr;
+    if (raw->format == AV_PIX_FMT_D3D11 && texture && raw->hw_frames_ctx) {
+        texture->GetDesc(&desc);
+        texture->GetDevice(&owner);
+    }
+    auto* device = renderer::D3D11Context::instance().device();
+    const bool valid = owner && owner == device && SUCCEEDED(owner->GetDeviceRemovedReason())
+        && reinterpret_cast<uintptr_t>(raw->data[1]) < desc.ArraySize
+        && raw->width > 0 && raw->height > 0 && raw->width <= desc.Width && raw->height <= desc.Height
+        && desc.Format == (reinterpret_cast<AVHWFramesContext*>(raw->hw_frames_ctx->data)->sw_format
+                            == AV_PIX_FMT_P010 ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12);
+    if (owner) owner->Release();
+    if (!valid) {
+        av_frame_free(&raw);
+        impl_->record(AVERROR_EXTERNAL);
+        return {};
+    }
+    if (!media_source::HardwareDecodeBudget::retain(*raw)) {
+        av_frame_free(&raw);
+        impl_->record(AVERROR(ENOBUFS));
+        return {};
+    }
     int64_t displayPts = raw->best_effort_timestamp;
     if (displayPts == AV_NOPTS_VALUE) displayPts = raw->pts;
+    if (displayPts != AV_NOPTS_VALUE && !Stream::canNormalize(displayPts, impl_->startTime)) {
+        av_frame_free(&raw);
+        impl_->record(AVERROR_INVALIDDATA);
+        return {};
+    }
     raw->time_base = impl_->ctx->pkt_timebase;
     if (displayPts != AV_NOPTS_VALUE) raw->pts = displayPts - impl_->startTime;
     return std::shared_ptr<AVFrame>(raw, avframeDeleter);
 }
+
+bool D3D11Decoder::drained() const { return impl_->drained; }
 
 int D3D11Decoder::lastError() const {
     return impl_->lastError;
 }
 
 void D3D11Decoder::flush() {
+    impl_->drained = false;
     impl_->lastError = 0;
     if (impl_->ctx) avcodec_flush_buffers(impl_->ctx);
 }

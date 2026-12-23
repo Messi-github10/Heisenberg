@@ -2,18 +2,13 @@
 
 #include <RenderEngine/RenderGraph/GraphResources/GraphResourceDesc.hpp>
 #include <cstdint>
+#include <Common/TemporalRequirements.hpp>
 #include <vector>
 
 namespace heisenberg::ImageOperatorSystem {
 
 namespace rg = heisenberg::RenderGraph;
 namespace hw = heisenberg::RenderHardwareInterface;
-
-struct TemporalRequirements {
-    int32_t firstFrameOffset = 0;
-    int32_t lastFrameOffset = 0;
-    uint32_t warmupFrames = 0;
-};
 
 struct ImageRegion {
     int32_t x = 0, y = 0, width = 0, height = 0;

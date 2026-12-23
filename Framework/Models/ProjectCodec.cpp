@@ -1,5 +1,6 @@
 #include "ProjectCodec.hpp"
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace heisenberg {
@@ -98,6 +99,20 @@ json clipJson(const Clip& clip) {
     object["trimEndFrame"] = clip.trimEndFrame;
     object["speed"] = clip.speed;
     object["volume"] = clip.volume;
+    using Mode = AudioSelection::Mode;
+    switch (clip.audioSelection.mode) {
+    case Mode::First: break; // Existing files without this field used the first stream.
+    case Mode::Automatic: object["audioSelection"] = "auto"; break;
+    case Mode::All: object["audioSelection"] = "all"; break;
+    case Mode::Disabled: object["audioSelection"] = "off"; break;
+    case Mode::Absolute: object["audioSelection"] = {{"indices", clip.audioSelection.indices}}; break;
+    case Mode::Ordinal: object["audioSelection"] = {{"ordinals", clip.audioSelection.indices}}; break;
+    }
+    if (!clip.audioSelection.routes.empty()) {
+        auto& routes = object["audioRoutes"] = json::array();
+        for (const auto& route : clip.audioSelection.routes)
+            routes.push_back({{"input", route.input}, {"output", route.output}, {"gain", route.gain}});
+    }
     object["fadeInFrames"] = clip.fadeInFrames;
     object["fadeOutFrames"] = clip.fadeOutFrames;
     object["fadeInInterpolation"] = toString(clip.fadeInInterpolation);
@@ -145,6 +160,30 @@ Clip parseClip(const json& object) {
     clip.trimEndFrame = valueOr<int64_t>(object, "trimEndFrame", 0);
     clip.speed = valueOr(object, "speed", 1.0);
     clip.volume = valueOr(object, "volume", 1.0);
+    using Mode = AudioSelection::Mode;
+    clip.audioSelection.mode = Mode::First;
+    if (object.contains("audioSelection")) {
+        const auto& selection = object.at("audioSelection");
+        if (selection == "auto") clip.audioSelection.mode = Mode::Automatic;
+        else if (selection == "off") clip.audioSelection.mode = Mode::Disabled;
+        else if (selection == "all") clip.audioSelection.mode = Mode::All;
+        else if (selection.size() == 1 && (selection.contains("indices") || selection.contains("ordinals"))) {
+            const bool absolute = selection.contains("indices");
+            clip.audioSelection = {absolute ? Mode::Absolute : Mode::Ordinal,
+                selection.at(absolute ? "indices" : "ordinals").get<std::vector<int>>()};
+        } else throw std::runtime_error("unknown audio selection");
+    }
+    if (object.contains("audioRoutes")) {
+        const auto& routes = object.at("audioRoutes");
+        if (!routes.is_array() || routes.size() > 4096) throw std::runtime_error("invalid audio routes");
+        for (const auto& route : routes) {
+            AudioRoute entry{route.at("input").get<int>(), route.at("output").get<int>(),
+                             route.at("gain").get<float>()};
+            if (entry.input < 0 || entry.output < 0 || !std::isfinite(entry.gain))
+                throw std::runtime_error("invalid audio channel route");
+            clip.audioSelection.routes.push_back(entry);
+        }
+    }
     clip.fadeInFrames = valueOr<int64_t>(object, "fadeInFrames", 0);
     clip.fadeOutFrames = valueOr<int64_t>(object, "fadeOutFrames", 0);
     if (!interpolationFromString(valueOr(object, "fadeInInterpolation", std::string("linear")), clip.fadeInInterpolation) ||

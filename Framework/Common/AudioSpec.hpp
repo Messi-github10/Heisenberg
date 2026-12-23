@@ -34,12 +34,16 @@ struct AudioSpec {
     int channels = 0;
     ChannelLayout layout = ChannelLayout::Auto;
 
+    // A nonzero native speaker mask disambiguates equal channel counts.
+    uint64_t channelMask = 0;
+
     bool valid() const {
         return sampleRate > 0 && channels > 0;
     }
 
     bool operator==(const AudioSpec& rhs) const {
-        return sampleRate == rhs.sampleRate && channels == rhs.channels;
+        return sampleRate == rhs.sampleRate && channels == rhs.channels && layout == rhs.layout &&
+               channelMask == rhs.channelMask;
     }
     bool operator!=(const AudioSpec& rhs) const {
         return !(*this == rhs);

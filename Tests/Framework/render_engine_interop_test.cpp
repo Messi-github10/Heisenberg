@@ -1,4 +1,4 @@
-#include <Compositing/CompositionPlan.hpp>
+#include <Composition/CompositionPlan.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <RenderEngine/Presentation/VideoPresenter.hpp>
 #include <RenderEngine/PlaceboRenderer.hpp>

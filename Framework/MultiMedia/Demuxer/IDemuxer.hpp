@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <utility>
@@ -18,7 +19,14 @@ class Stream;
 
 namespace demuxer {
 
-enum class ReadStatus { Packet, End, Cancelled, Failure };
+// Relative stream ticks. Index timestamps can be DTS, so these are seek
+// candidates only. Display intervals must be verified on decoded pictures.
+struct KeyframeWindow {
+    std::optional<int64_t> earlier, before, next;
+    bool covered = false;
+};
+
+enum class ReadStatus { Packet, Again, End, Cancelled, Failure };
 struct PacketReadResult {
     ReadStatus status = ReadStatus::Failure;
     std::shared_ptr<Packet> packet;
@@ -52,6 +60,7 @@ public:
 
     virtual double duration() const = 0;
 
+    virtual KeyframeWindow keyframes(int stream, int64_t ticks) const { return {}; }
     virtual bool seekable() const = 0;
 
     virtual bool isOpen() const = 0;

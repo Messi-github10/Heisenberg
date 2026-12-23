@@ -1,5 +1,5 @@
 #include <Editor/EditorViewModel.hpp>
-#include <Compositing/CompositionBuilder.hpp>
+#include <Composition/CompositionBuilder.hpp>
 #include <Models/ProjectCodec.hpp>
 #include <Project/VideoProject.hpp>
 #include <gtest/gtest.h>

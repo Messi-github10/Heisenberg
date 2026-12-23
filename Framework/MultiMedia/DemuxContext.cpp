@@ -70,6 +70,10 @@ double DemuxContext::duration() const {
     return demuxer_ ? demuxer_->duration() : -1.0;
 }
 
+KeyframeWindow DemuxContext::keyframes(int stream, int64_t ticks) const {
+    return demuxer_ ? demuxer_->keyframes(stream, ticks) : KeyframeWindow{};
+}
+
 bool DemuxContext::seekable() const {
     return demuxer_ && demuxer_->seekable();
 }

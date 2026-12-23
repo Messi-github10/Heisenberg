@@ -1,5 +1,5 @@
 #pragma once
-#include <Compositing/EffectGraph/EffectGraph.hpp>
+#include <Composition/EffectGraph/EffectGraph.hpp>
 #include <array>
 #include <Common/ImageFormat.hpp>
 #include <RenderEngine/ImageOperatorSystem/OperatorRegistry/OperatorRegistry.hpp>

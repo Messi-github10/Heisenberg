@@ -1,5 +1,5 @@
 #include "FrameGraph.hpp"
-#include <Compositing/EffectGraph/EffectManifest.hpp>
+#include <Composition/EffectGraph/EffectManifest.hpp>
 #include <bit>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/ProgramLibrary.hpp>
 #include <ThreadSystem/JobSystem/JobSystem.hpp>
@@ -101,12 +101,14 @@ struct RenderSession::Impl {
     bool recording = false;
     explicit Impl(size_t maxPrograms) : capacity(maxPrograms) {
         ops::registerBuiltInOperators(operators);
-        threads.start(ThreadConfig{1});
+        threads.startWithApplicationJobs();
         api = std::make_unique<rhi::DriverApi>(threads, 1);
         executor = std::make_unique<rg::GraphExecutor>(*api);
     }
     ~Impl() {
         for (auto& [id, job] : preparing) job.cancel();
+        // The application pool outlives this session. Join only our own jobs.
+        for (auto& [id, job] : preparing) job.get();
         api->close();
         threads.shutdown();
     }

@@ -1,23 +1,24 @@
 #include "RenderEngine.hpp"
 #include "Color/ColorConfiguration.hpp"
 #include "Color/ColorSpaceUtils.hpp"
-#include <Compositing/EffectGraph/EffectGraph.hpp>
+#include <Composition/EffectGraph/EffectGraph.hpp>
 #include <Platform/Vulkan/VulkanImageResource.hpp>
 #include "PlaceboRenderer.hpp"
 #include "Presentation/SwapChain.hpp"
 #include "Presentation/VideoPresenter.hpp"
 #include <Platform/GpuContext.hpp>
 #include <Platform/D3D11/D3D11Context.hpp>
+#include <wrl/client.h>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include "FrameGraph.hpp"
-#include <Compositing/EffectGraph/EffectManifest.hpp>
+#include <Composition/EffectGraph/EffectManifest.hpp>
 #include "MultithreadedRendering/RenderSnapshot/RenderSnapshotBuilder.hpp"
 #include "RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp"
 #include "ImageOperatorSystem/Operators/Blend/LayerComposite.hpp"
 #include <Models/BlendMode.hpp>
-#include <Compositing/CompositionPlan.hpp>
-#include <Compositing/Grade/GradeCompiler.hpp>
-#include <Compositing/Grade/GradeGpuPrograms.hpp>
+#include <Composition/CompositionPlan.hpp>
+#include <Composition/Grade/GradeCompiler.hpp>
+#include <Composition/Grade/GradeGpuPrograms.hpp>
 #include <Models/ClipAppearance.hpp>
 #include <Models/LayerGeometry.hpp>
 #include <Platform/Software/SoftwareContext.hpp>
@@ -96,8 +97,8 @@ struct RenderEngine::Impl {
     pl_gpu gpu = nullptr;
     pl_vulkan vulkan = nullptr;
     VulkanImageContext context;
-    ID3D11Device* d3dDevice = nullptr;
-    ID3D11DeviceContext* d3dContext = nullptr;
+    Microsoft::WRL::ComPtr<ID3D11Device> d3dDevice;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3dContext;
 
     std::unique_ptr<SoftwareContext> software;
     std::unique_ptr<PlaceboRenderer> placeboRenderer;
@@ -131,7 +132,7 @@ struct RenderEngine::Impl {
         }
 
         auto next = std::make_shared<D3D11VulkanInterop>();
-        require(next->init(d3dDevice, d3dContext, context.device, context.physicalDevice,
+        require(next->init(d3dDevice.Get(), d3dContext.Get(), context.device, context.physicalDevice,
                            context.queue, context.queueFamilyIndex, std::get<0>(key), std::get<1>(key)),
                 "Cannot initialize interop");
         return interops.emplace(key, std::move(next)).first->second;

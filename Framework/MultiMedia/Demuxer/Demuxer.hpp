@@ -42,6 +42,7 @@ public:
         return streams_;
     }
     double duration() const override;
+    KeyframeWindow keyframes(int stream, int64_t ticks) const override;
     bool seekable() const override;
     bool isOpen() const override {
         return formatCtx_ != nullptr;

@@ -1,4 +1,4 @@
-#include <Compositing/CompositionBuilder.hpp>
+#include <Composition/CompositionBuilder.hpp>
 #include <Preview/IPreviewer.hpp>
 #include <Models/Timeline.hpp>
 #include <Models/MediaManifest.hpp>
@@ -269,8 +269,11 @@ TEST(NativePreviewTest, RealWindowPresentsSourceAndTimelineOnRenderWorker) {
     preview->setListener(&listener);
     preview->setHardwareDecode(false);
     preview->attachWindow(window.handle, 320, 240);
+    const auto firstRequest = std::chrono::steady_clock::now();
     preview->open(HEISENBERG_TEST_MEDIA);
     ASSERT_TRUE(tasks.wait([&] { return listener.frames > 0 && preview->state() == heisenberg::IPreviewer::State::Paused; }));
+    RecordProperty("open_to_present_callback_us", std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - firstRequest).count()));
     int frames = listener.frames;
     preview->seek(0.5);
     ASSERT_TRUE(tasks.wait([&] { return listener.frames > frames && listener.seconds >= 0.49; }));

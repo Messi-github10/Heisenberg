@@ -23,7 +23,7 @@ SnapshotResult RenderSnapshotBuilder::build(const renderer::RenderRequest& r, ui
         if (!layer.frame || !*layer.frame) errors.push_back("Missing layer frame " + layer.clipId);
         if (!std::isfinite(layer.opacity) || layer.opacity < 0 || layer.opacity > 1)
             errors.push_back("Invalid opacity for layer " + layer.clipId);
-        layers.push_back({layer.frame, layer.trackId, layer.clipId, layer.clipLocalFrame, layer.opacity});
+        layers.push_back({layer.frame, layer.trackId, layer.clipId, layer.clipLocalFrame, layer.opacity, layer.temporal});
     }
     if (errors.empty()) {
         result.snapshot = std::make_shared<const RenderSnapshot>(RenderSnapshot{

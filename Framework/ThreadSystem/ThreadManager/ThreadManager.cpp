@@ -14,7 +14,13 @@ void ThreadManager::start(ThreadConfig threads, JobSystemConfig jobs) {
     if (jobs_)
         throw std::logic_error("Thread manager already started");
     jobs.workers = threads.workerCount();
-    jobs_ = std::make_unique<JobSystem>(jobs);
+    ownedJobs_ = std::make_unique<JobSystem>(jobs);
+    jobs_ = ownedJobs_.get();
+}
+
+void ThreadManager::startWithApplicationJobs() {
+    if (jobs_) throw std::logic_error("Thread manager already started");
+    jobs_ = &JobSystem::application();
 }
 
 JobSystem& ThreadManager::jobs() const {
@@ -41,7 +47,7 @@ std::vector<ThreadSnapshot> ThreadManager::shutdown(std::function<void()> cancel
     if (!jobs_ || stopping_)
         return {};
     stopping_ = true;
-    jobs_->stopAccepting();
+    if (ownedJobs_) jobs_->stopAccepting();
     std::exception_ptr failure;
     try {
         if (cancelObsolete)
@@ -49,11 +55,12 @@ std::vector<ThreadSnapshot> ThreadManager::shutdown(std::function<void()> cancel
     } catch (...) {
         failure = std::current_exception();
     }
-    jobs_->drain();
+    if (ownedJobs_) jobs_->drain();
     std::vector<ThreadSnapshot> failures;
     registry_.stopGroup(false, failures);
     registry_.stopGroup(true, failures);
-    jobs_.reset();
+    jobs_ = nullptr;
+    ownedJobs_.reset();
     stopping_ = false;
     if (failure)
         std::rethrow_exception(failure);

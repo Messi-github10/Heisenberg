@@ -1,5 +1,5 @@
-#include <Compositing/Grade/LutLibrary.hpp>
-#include <Compositing/CompositionBuilder.hpp>
+#include <Composition/Grade/LutLibrary.hpp>
+#include <Composition/CompositionBuilder.hpp>
 #include <gtest/gtest.h>
 
 #include <atomic>

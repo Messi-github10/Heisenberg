@@ -1,8 +1,8 @@
-#include <Compositing/CompositionPlan.hpp>
-#include <Compositing/Grade/ColorGrade.hpp>
-#include <Compositing/Grade/GradeCompiler.hpp>
-#include <Compositing/Grade/GradeGpuPrograms.hpp>
-#include <Compositing/Grade/LutLibrary.hpp>
+#include <Composition/CompositionPlan.hpp>
+#include <Composition/Grade/ColorGrade.hpp>
+#include <Composition/Grade/GradeCompiler.hpp>
+#include <Composition/Grade/GradeGpuPrograms.hpp>
+#include <Composition/Grade/LutLibrary.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <Platform/GpuContext.hpp>

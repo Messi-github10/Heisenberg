@@ -210,8 +210,47 @@ add_custom_command(
     VERBATIM
 )
 
+set(FRAMEWORK_TEST_MULTIAUDIO "${FRAMEWORK_TEST_MEDIA_DIR}/multi_audio.mov")
+add_custom_command(
+    OUTPUT "${FRAMEWORK_TEST_MULTIAUDIO}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${FRAMEWORK_TEST_MEDIA_DIR}"
+    COMMAND "${FFMPEG_EXE}" -y -hide_banner -loglevel error
+            -f lavfi -i testsrc2=size=160x90:rate=24:duration=2
+            -f lavfi -i sine=frequency=440:sample_rate=48000:duration=2
+            -itsoffset 0.12 -f lavfi -i sine=frequency=880:sample_rate=44100:duration=1
+            -map 0:v -map 1:a -map 2:a -c:v mpeg4 -c:a pcm_s16le
+            -movflags +faststart -disposition:a:0 0 -disposition:a:1 default "${FRAMEWORK_TEST_MULTIAUDIO}"
+    DEPENDS "${CMAKE_CURRENT_LIST_FILE}" VERBATIM)
+
+set(FRAMEWORK_TEST_VFR "${FRAMEWORK_TEST_MEDIA_DIR}/vfr.mov")
+add_custom_command(
+    OUTPUT "${FRAMEWORK_TEST_VFR}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${FRAMEWORK_TEST_MEDIA_DIR}"
+    COMMAND "${FFMPEG_EXE}" -y -hide_banner -loglevel error
+            -f lavfi -i testsrc2=size=160x90:rate=24:duration=3
+            -f lavfi -i sine=frequency=880:sample_rate=48000:duration=2
+            -vf "select='not(eq(mod(n,4),1))',setpts=PTS+2/TB" -af "asetpts=PTS+2.12/TB"
+            -fps_mode vfr -c:v libx264 -pix_fmt yuv420p -bf 3 -g 18 -c:a pcm_s16le
+            "${FRAMEWORK_TEST_VFR}"
+    DEPENDS "${CMAKE_CURRENT_LIST_FILE}" VERBATIM)
+set(FRAMEWORK_TEST_OPEN_GOP "${FRAMEWORK_TEST_MEDIA_DIR}/open-gop.mp4")
+add_custom_command(
+    OUTPUT "${FRAMEWORK_TEST_OPEN_GOP}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${FRAMEWORK_TEST_MEDIA_DIR}"
+    COMMAND "${FFMPEG_EXE}" -y -hide_banner -loglevel error
+            -f lavfi -i testsrc2=size=160x90:rate=24:duration=10
+            -pix_fmt yuv420p -c:v libx264 -g 48 -bf 5
+            -x264-params open-gop=1:b-pyramid=normal:scenecut=0
+            "${FRAMEWORK_TEST_OPEN_GOP}"
+    DEPENDS "${CMAKE_CURRENT_LIST_FILE}" VERBATIM)
+set_source_files_properties(media_source_test.cpp PROPERTIES
+    COMPILE_DEFINITIONS "HEISENBERG_TEST_OPEN_GOP=\"${FRAMEWORK_TEST_OPEN_GOP}\";HEISENBERG_TEST_VFR=\"${FRAMEWORK_TEST_VFR}\"")
+
 add_custom_target(HeisenbergFrameworkTestMedia
     DEPENDS
+        "${FRAMEWORK_TEST_OPEN_GOP}"
+        "${FRAMEWORK_TEST_VFR}"
+        "${FRAMEWORK_TEST_MULTIAUDIO}"
         "${FRAMEWORK_TEST_MP3}"
         "${FRAMEWORK_TEST_WAV}"
         "${FRAMEWORK_TEST_FLOAT_WAV}"
@@ -260,6 +299,7 @@ add_executable(HeisenbergFrameworkTests
     grade_test.cpp
     encoding_test.cpp
     composition_executor_test.cpp
+    media_source_test.cpp
     color_pipeline_test.cpp
     grade_edit_continuity_test.cpp
     grade_renderer_test.cpp
@@ -305,6 +345,7 @@ target_compile_definitions(HeisenbergFrameworkTests PRIVATE
     HEISENBERG_PLAYLIST_CLIP_A="${FRAMEWORK_TEST_CLIP_A}"
     HEISENBERG_PLAYLIST_CLIP_B="${FRAMEWORK_TEST_CLIP_B}"
     HEISENBERG_TEST_SDR_GRAY="${FRAMEWORK_TEST_SDR_GRAY}"
+    HEISENBERG_TEST_MULTIAUDIO="${FRAMEWORK_TEST_MULTIAUDIO}"
     HEISENBERG_TEST_EXECUTOR_LOOKAHEAD="${FRAMEWORK_TEST_EXECUTOR_LOOKAHEAD}"
     HEISENBERG_TEST_FILTER="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/exposure_acescg.json"
 )

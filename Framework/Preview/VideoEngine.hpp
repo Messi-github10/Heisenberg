@@ -2,7 +2,7 @@
 
 #include <Common/VideoFrame.hpp>
 #include <Common/AudioFrame.hpp>
-#include <Compositing/CompositionExecutor.hpp>
+#include <Composition/CompositionExecutor.hpp>
 #include <functional>
 #include <memory>
 
@@ -30,6 +30,7 @@ public:
         bool hasVideo = false;
         bool audioOnly = false;
         uint64_t generation = 0;
+        uint64_t planRevision = 0;
         std::vector<std::string> warnings;
     };
     enum class Pump { Presented, Wait, Paused, Ended };
@@ -64,6 +65,7 @@ public:
     void setAudioOutputEnabled(bool enabled);
     void setManualClock(double monotonicSeconds);
     Snapshot snapshot() const;
+    bool isCurrentFrame(const DecodedFrame&) const;
     bool isCurrentGeneration(uint64_t generation) const;
     Pump pumpFrame(int& waitMs);
     std::function<void(DecodedFrame)> onFrameDecoded;

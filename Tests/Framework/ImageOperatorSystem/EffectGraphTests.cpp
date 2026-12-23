@@ -1,4 +1,4 @@
-#include <Compositing/EffectGraph/EffectGraph.hpp>
+#include <Composition/EffectGraph/EffectGraph.hpp>
 #include <gtest/gtest.h>
 #include <sstream>
 

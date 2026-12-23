@@ -4,7 +4,7 @@
 #include "LutLibrary.hpp"
 #include <map>
 #include <Common/GpuProgram.hpp>
-#include <Compositing/EffectGraph/EffectGraph.hpp>
+#include <Composition/EffectGraph/EffectGraph.hpp>
 #include <string>
 #include <vector>
 

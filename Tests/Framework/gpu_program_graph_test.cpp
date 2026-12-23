@@ -1,7 +1,7 @@
 #include <volk.h>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/ProgramLibrary.hpp>
 #include <Platform/Vulkan/VulkanPixelFormat.hpp>
-#include <Compositing/EffectGraph/EffectManifest.hpp>
+#include <Composition/EffectGraph/EffectManifest.hpp>
 #include <sstream>
 #include <RenderEngine/FrameGraph.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp>

@@ -1,15 +1,15 @@
 #include "CompositionBuilder.hpp"
-#include <Compositing/Grade/LutLibrary.hpp>
+#include <Composition/Grade/LutLibrary.hpp>
 #include <Models/MediaResolver.hpp>
 #include <Models/BlendMode.hpp>
 #include <Models/ClipAppearance.hpp>
 #include <Project/VideoProject.hpp>
 #include <algorithm>
+#include <MultiMedia/MediaSource/AudioStreamState.hpp>
+#include <unordered_map>
 
 namespace heisenberg {
 namespace {
-// Parameter/schema validation belongs to GradeCompiler. Here we only discover
-// references without throwing on malformed or future effect payloads.
 void pinGradeLuts(const Clip& clip, CompositionPlan& plan) {
     if (!clip.effects || !clip.effects->is_array()) return;
     for (const auto& effect : *clip.effects) {
@@ -111,6 +111,8 @@ bool CompositionBuilder::build(const Timeline& timeline, const MediaManifest& ma
     }
 
     MediaResolver resolver(manifest, projectDir);
+    std::unordered_map<std::string, uint64_t> versions;
+    std::unordered_map<std::string, std::optional<media_source::StreamList>> probes;
     for (const auto& track : timeline.tracks) {
         const bool audio = track.type == ClipType::Audio;
         CompositionTrack ownedTrack;
@@ -138,7 +140,24 @@ bool CompositionBuilder::build(const Timeline& timeline, const MediaManifest& ma
             value.visualSnapshot = clip;
             value.id = clip.id;
             value.mediaRef = clip.mediaRef;
+            value.audioSelection = clip.audioSelection;
             value.sourcePath = resolver.expectedPath(clip.mediaRef);
+            auto [version, inserted] = versions.try_emplace(value.sourcePath);
+            if (inserted) version->second = media_source::localVersion(value.sourcePath);
+            value.sourceVersion = value.fileVersion = version->second;
+            if (value.sourceVersion && value.audioSelection.mode != AudioSelection::Mode::Disabled) {
+                auto [probe, first] = probes.try_emplace(value.sourcePath);
+                if (first) probe->second = media_source::probeAudio(value.sourcePath);
+                if (probe->second) {
+                    auto resolved = media_source::resolveAudio(*probe->second, value.audioSelection,
+                                                               plan.settings.channels());
+                    if (resolved) value.resolvedAudio = std::move(resolved.value);
+                    else {
+                        value.audioSelectionError = resolved.error;
+                        plan.warnings.push_back(clip.id + ": " + resolved.error);
+                    }
+                }
+            }
             value.startFrame = clip.startFrame;
             value.durationFrames = clip.durationFrames;
             value.trimStartFrame = clip.trimStartFrame;

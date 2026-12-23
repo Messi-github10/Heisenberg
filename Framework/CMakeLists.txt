@@ -1,12 +1,12 @@
 # Keep the application source list independent of retired renderer directories.
 file(GLOB_RECURSE FRAMEWORK_SOURCES CONFIGURE_DEPENDS
-    Common/*.cpp Compositing/*.cpp Editor/*.cpp Export/*.cpp Models/*.cpp
+    Common/*.cpp Composition/*.cpp Editor/*.cpp Export/*.cpp Models/*.cpp
     MultiMedia/*.cpp Platform/*.cpp Preview/*.cpp Project/*.cpp
     RenderEngine/Blend/*.cpp RenderEngine/Color/*.cpp RenderEngine/Presentation/*.cpp)
 file(GLOB render_frontend CONFIGURE_DEPENDS RenderEngine/*.cpp)
 list(APPEND FRAMEWORK_SOURCES ${render_frontend})
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Test/")
-list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Compositing/EffectGraph/")
+list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Composition/EffectGraph/")
 add_subdirectory(ThreadSystem)
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/(Platform/Vulkan/VulkanContext|Models/(TimelineSettings|ClipAppearance|BlendMode|Interpolation))\\.cpp$")
 add_library(HeisenbergClipAppearance STATIC Models/ClipAppearance.cpp Models/BlendMode.cpp Models/Interpolation.cpp)
@@ -25,7 +25,7 @@ add_subdirectory(RenderEngine/RenderCommandSystem)
 add_subdirectory(RenderEngine/ParallelRendering)
 add_subdirectory(RenderEngine/RenderGraph)
 add_subdirectory(RenderEngine/ImageOperatorSystem)
-add_subdirectory(Compositing/EffectGraph)
+add_subdirectory(Composition/EffectGraph)
 add_subdirectory(RenderEngine/MultithreadedRendering)
 
 set(VULKAN_SDK_PATH "D:/Environment/VulkanSDK" CACHE PATH
@@ -45,11 +45,12 @@ add_subdirectory(RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/Operat
 # These sources must compile without the native API include directories or
 # platform macros used by the application and the external image adapters.
 set(portable_sources ${FRAMEWORK_SOURCES})
-set(portable_pattern "/(Compositing/|Models/|RenderEngine/(FrameGraph|Color/ColorPipeline)[.]cpp$)")
+set(portable_pattern "/(Composition/|Models/|RenderEngine/(FrameGraph|Color/ColorPipeline)[.]cpp$)")
 list(FILTER portable_sources INCLUDE REGEX "${portable_pattern}")
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "${portable_pattern}")
 add_library(HeisenbergRenderFrontend OBJECT ${portable_sources})
 target_link_libraries(HeisenbergRenderFrontend PRIVATE
+    HeisenbergThreadSystem
     HeisenbergRenderGraph HeisenbergEffectGraph HeisenbergUtiles
     ffmpeg nlohmann_json OpenColorIO::OpenColorIO
 )
@@ -60,6 +61,23 @@ endif()
 add_library(HeisenbergFramework STATIC
     ${FRAMEWORK_SOURCES}
 )
+
+# A localized MSVC /showIncludes prefix can leave Ninja with zero dependencies
+# for a translation unit. A stale sizeof(Clip) then breaks vector iteration in
+# the editor. Keep all producers and consumers on the same layout even when
+# the IDE and the build shell use different console encodings.
+if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
+    set(clip_header "${CMAKE_CURRENT_SOURCE_DIR}/Models/Clip.hpp")
+    set(selection_header "${CMAKE_CURRENT_SOURCE_DIR}/Common/AudioSelection.hpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${clip_header}" "${selection_header}")
+    file(SHA256 "${clip_header}" clip_hash)
+    file(SHA256 "${selection_header}" selection_hash)
+    string(SHA256 clip_layout "${clip_hash}${selection_hash}")
+    foreach(target HeisenbergClipAppearance HeisenbergRenderFrontend HeisenbergFramework)
+        target_compile_definitions(${target} PUBLIC HEISENBERG_CLIP_LAYOUT="${clip_layout}")
+    endforeach()
+endif()
 
 target_include_directories(HeisenbergFramework PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}

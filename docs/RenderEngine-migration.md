@@ -6,9 +6,9 @@
 
 | 职责 | 当前入口与使用方式 | 验证 |
 |---|---|---|
-| 文档、节点、端口、工厂与图编辑 | [EffectGraph](../Framework/Compositing/EffectGraph/EffectGraph.hpp) 按节点 ID 持有描述，提供 node、nodeAt、indexOf、displayName、输入输出数量、连接、删除、clearLines、clear。修改后下次展开会重新校验。 | EffectGraph 系列及程序节点往返测试 |
+| 文档、节点、端口、工厂与图编辑 | [EffectGraph](../Framework/Composition/EffectGraph/EffectGraph.hpp) 按节点 ID 持有描述，提供 node、nodeAt、indexOf、displayName、输入输出数量、连接、删除、clearLines、clear。修改后下次展开会重新校验。 | EffectGraph 系列及程序节点往返测试 |
 | 启停、隐藏、参数与程序热更新 | setEnabled、setVisible 独立生效。禁用时保留参数，只有输入输出契约相同的单入单出节点允许旁路。RenderEngine 同样提供节点开关和类型化参数更新。 | 连续帧启停、隐藏、多端口拒绝、原参数恢复 |
-| v1 文件和动态滤镜库 | [EffectManifest](../Framework/Compositing/EffectGraph/EffectManifest.cpp) 读取 compute、multi_pass、readback，保留整数、浮点、布尔、隐藏参数、默认值、范围、偏移、绑定、方向和尺寸约束。 | 11 份文件新旧接受与拒绝结果一致，含新增清单 ID |
+| v1 文件和动态滤镜库 | [EffectManifest](../Framework/Composition/EffectGraph/EffectManifest.cpp) 读取 compute、multi_pass、readback，保留整数、浮点、布尔、隐藏参数、默认值、范围、偏移、绑定、方向和尺寸约束。 | 11 份文件新旧接受与拒绝结果一致，含新增清单 ID |
 | 通用图编译与调度 | [FrameGraph](../Framework/RenderEngine/FrameGraph.cpp) 将文档按节点与输出端口解析到同一张 RenderGraph。复用资源管理、屏障、计划缓存、命令和驱动。 | RenderGraphCore、RenderGraphDevice、直接设备运行及应用渲染 |
 | 多遍、多输出、辅助图像和尺寸 | FrameGraph::extension 逐遍写入方向与常量，支持多输出、按参数调整宽高、额外纹理与 512×512 恒等 LUT。 | 测试自定义两遍程序、第二输出、外部与默认 LUT、13×11 输出 |
 | 运行时输入输出与帧时间 | [EffectRuntime](../Framework/RenderEngine/FrameGraph.hpp) 支持图像或视频格式声明、port、onFormatChanged、prepare、PTS、时基、帧号与秒数。RenderSession 可查驱动名称与能力。 | 格式不符拒绝、连续帧只通知一次、帧时间采样、运行端口查询 |

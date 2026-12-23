@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Common/AudioSelection.hpp>
 #include <nlohmann/json.hpp>
 #include <cstdint>
 #include <optional>
@@ -82,6 +83,7 @@ struct Clip {
     std::optional<KeyframeTrackPayload> volumeTrack;
     std::optional<JsonValue> effects;
     std::optional<std::string> blendMode;
+    AudioSelection audioSelection;
 
     int64_t endFrame() const;
     bool contains(int64_t timelineFrame) const;

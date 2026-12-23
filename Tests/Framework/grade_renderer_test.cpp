@@ -1,4 +1,4 @@
-#include <Compositing/CompositionPlan.hpp>
+#include <Composition/CompositionPlan.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <Platform/GpuContext.hpp>

@@ -25,6 +25,7 @@ extern "C" {
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include <memory>
 
 namespace heisenberg::renderer {
 namespace {
@@ -78,12 +79,16 @@ bool createTimelineSemaphore(VkDevice device, VkSemaphore* out, VkExternalSemaph
     return vkCreateSemaphore(device, &createInfo, nullptr, out) == VK_SUCCESS;
 }
 
-void signalD3D11Fence(ID3D11DeviceContext* context, ID3D11Fence* fence, uint64_t value) {
+bool signalD3D11Fence(ID3D11DeviceContext* context, ID3D11Fence* fence, uint64_t value) {
     ID3D11DeviceContext4* context4 = nullptr;
     if (context && SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(&context4)))) {
-        context4->Signal(fence, value);
+        const auto status = context4->Signal(fence, value);
         context4->Release();
+        if (FAILED(status)) return false;
+        context->Flush();
+        return true;
     }
+    return false;
 }
 
 } // namespace
@@ -101,6 +106,9 @@ struct D3D11VulkanInterop::Impl {
         HANDLE fenceHandle = nullptr;
         VkSemaphore d3dDoneSemaphore = VK_NULL_HANDLE;
         uint64_t fenceValue = 0;
+        // A command submission does not release a decoder slice. Hold the
+        // AVBufferRef ticket until the D3D read signals this slot's fence.
+        std::shared_ptr<AVFrame> input;
 
         VkSemaphore reuseSemaphore = VK_NULL_HANDLE;
         uint64_t reuseValue = 0;
@@ -137,6 +145,12 @@ struct D3D11VulkanInterop::Impl {
         if (frames.empty()) 
             return nullptr;
         
+        for (auto& previous : frames) {
+            if (!previous.input) continue;
+            const auto completed = previous.d3dFence->GetCompletedValue();
+            if (completed == UINT64_MAX) return nullptr;
+            if (completed >= previous.fenceValue) previous.input.reset();
+        }
         FrameResource& frame = frames[nextSlot];
         nextSlot = (nextSlot + 1) % frames.size();
         if (frame.borrowedGeneration) return nullptr;
@@ -145,23 +159,28 @@ struct D3D11VulkanInterop::Impl {
             waitInfo.semaphoreCount = 1;
             waitInfo.pSemaphores = &frame.reuseSemaphore;
             waitInfo.pValues = &frame.reuseValue;
-            if (vkWaitSemaphores(vkDevice, &waitInfo, UINT64_MAX) != VK_SUCCESS) {
+            if (vkWaitSemaphores(vkDevice, &waitInfo, 2000000000ull) != VK_SUCCESS) {
                 return nullptr;
             }
+        }
+        if (frame.input) {
+            const auto completed = frame.d3dFence->GetCompletedValue();
+            if (completed == UINT64_MAX || completed < frame.fenceValue) return nullptr;
+            frame.input.reset();
         }
         return &frame;
     }
 
     bool exportToVulkan(FrameResource& frame, platform::VulkanImageRef& outputImage) {
         ++frame.fenceValue;
-        signalD3D11Fence(d3dContext, frame.d3dFence, frame.fenceValue);
+        if (!signalD3D11Fence(d3dContext, frame.d3dFence, frame.fenceValue)) return false;
 
         if (!importVulkanImage(frame)) {
             LOG_ERROR("D3D11VulkanInterop: failed to import shared RGBA texture into Vulkan");
             return false;
         }
 
-        if (vkWaitForFences(vkDevice, 1, &acquireFence, VK_TRUE, UINT64_MAX)
+        if (vkWaitForFences(vkDevice, 1, &acquireFence, VK_TRUE, 2000000000ull)
             != VK_SUCCESS) {
             return false;
         }
@@ -696,9 +715,20 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame,
         || !hwFrame->data[0] || impl_->frames.empty()) return false;
 
     auto* decoderTexture = reinterpret_cast<ID3D11Texture2D*>(hwFrame->data[0]);
+    ID3D11Device* owner = nullptr;
+    decoderTexture->GetDevice(&owner);
+    const bool valid = owner && owner == impl_->d3dDevice && SUCCEEDED(owner->GetDeviceRemovedReason());
+    if (owner) owner->Release();
+    if (!valid) return false;
     const int arraySlice = static_cast<int>(reinterpret_cast<intptr_t>(hwFrame->data[1]));
     D3D11_TEXTURE2D_DESC decoderDesc{};
     decoderTexture->GetDesc(&decoderDesc);
+    if (arraySlice < 0 || static_cast<UINT>(arraySlice) >= decoderDesc.ArraySize) return false;
+    std::shared_ptr<AVFrame> retained;
+    if (hwFrame->hw_frames_ctx) {
+        retained.reset(av_frame_clone(hwFrame), [](AVFrame* f) { av_frame_free(&f); });
+        if (!retained) return false;
+    }
     bool is10Bit = decoderDesc.Format == DXGI_FORMAT_P010;
     if (hwFrame->hw_frames_ctx) {
         auto* framesContext = reinterpret_cast<AVHWFramesContext*>(
@@ -848,7 +878,7 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame,
         return false;
     }
 
-    impl_->d3dContext->Flush();
+    frame.input = std::move(retained);
     return impl_->exportToVulkan(frame, out);
 }
 
@@ -891,7 +921,7 @@ void D3D11VulkanInterop::releaseFrame(const platform::VulkanImageRef& borrowed,
     if (found == impl_->frames.end()) return;
     auto& frame = *found;
 
-    if (vkWaitForFences(impl_->vkDevice, 1, &impl_->releaseFence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+    if (vkWaitForFences(impl_->vkDevice, 1, &impl_->releaseFence, VK_TRUE, 2000000000ull) != VK_SUCCESS)
         return;
 
     vkResetFences(impl_->vkDevice, 1, &impl_->releaseFence);

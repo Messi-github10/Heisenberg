@@ -22,6 +22,7 @@ struct D3D11Context::Impl {
     ID3D11DeviceContext* context = nullptr;
     bool tier2 = false;
     bool created = false;
+    uint64_t generation = 0, adapter = 0;
 
     void release() {
         if (context) {
@@ -48,9 +49,14 @@ D3D11Context::~D3D11Context() {
     impl_->release();
 }
 
-void D3D11Context::createDevice() {
+void D3D11Context::createDevice(bool replace) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (impl_->created) return;
+    if (impl_->created) {
+        if (!replace && SUCCEEDED(impl_->device->GetDeviceRemovedReason())) return;
+        impl_->release();
+    }
+    impl_->adapter = 0;
+    ++impl_->generation;
     impl_->release();
 
     // Do not enable the D3D11 SDK debug layer by default.  FFmpeg's D3D11VA
@@ -143,7 +149,9 @@ void D3D11Context::createDevice() {
         IDXGIAdapter* adapter = nullptr;
         if (SUCCEEDED(dxgiDevice->GetAdapter(&adapter))) {
             DXGI_ADAPTER_DESC desc{};
-            if (SUCCEEDED(adapter->GetDesc(&desc)) &&
+            const bool described = SUCCEEDED(adapter->GetDesc(&desc));
+            if (described) std::memcpy(&impl_->adapter, &desc.AdapterLuid, sizeof(impl_->adapter));
+            if (described &&
                 VulkanContext::instance().deviceLuidValid()) {
                 const auto& luid = VulkanContext::instance().deviceLuid();
                 LUID vulkanLuid{};
@@ -163,6 +171,19 @@ void D3D11Context::createDevice() {
     LOG_INFO("D3D11Context: device created, feature level 0x{:04x}, "
              "sharedResourceTier2={}", static_cast<unsigned>(selected),
              impl_->tier2);
+}
+
+D3D11Context::Identity D3D11Context::identity() const {
+    std::lock_guard lock(impl_->mutex);
+    return {impl_->generation, impl_->adapter,
+            impl_->device && SUCCEEDED(impl_->device->GetDeviceRemovedReason())};
+}
+
+std::shared_ptr<ID3D11Device> D3D11Context::acquireDevice() const {
+    std::lock_guard lock(impl_->mutex);
+    if (!impl_->device || FAILED(impl_->device->GetDeviceRemovedReason())) return {};
+    impl_->device->AddRef();
+    return {impl_->device, [](ID3D11Device* p) { p->Release(); }};
 }
 
 ID3D11Device* D3D11Context::device() const {

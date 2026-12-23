@@ -1,4 +1,4 @@
-#include <Compositing/CompositionExecutor.hpp>
+#include <Composition/CompositionExecutor.hpp>
 #include <Models/BlendMode.hpp>
 #include <Preview/VideoEngine.hpp>
 #include <MultiMedia/DemuxContext.hpp>
@@ -6,8 +6,6 @@
 #include <Common/Packet.hpp>
 #include <Common/Stream.hpp>
 #include <Common/MediaMath.hpp>
-#include <Utiles/Logger/Logger.hpp>
-#include <spdlog/sinks/base_sink.h>
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavcodec/bsf.h>
@@ -18,14 +16,11 @@ extern "C" {
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <mutex>
-#include <regex>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -194,6 +189,31 @@ TEST(CompositionExecutorTest, IndependentInstancesAreSynchronousWithoutDeviceOrW
     EXPECT_EQ(track(*leftVideo.value.plan, ClipType::Audio).clips.front().id, "audio");
 }
 
+TEST(CompositionExecutorTest, LocalPcmSeeksKeepExactFilterPhaseInBothDirections) {
+    for (int rate : {44100, 48000}) {
+        Wave wave(rate, 8 * rate);
+        CompositionExecutor reference, seeker;
+        ASSERT_TRUE(reference.openSource(wave.name(), {}));
+        ASSERT_TRUE(seeker.openSource(wave.name(), {}));
+        auto all = reference.audioSamples(0, 8 * 48000);
+        ASSERT_TRUE(all) << all.error;
+        for (int target : {301777, 97501, 101010, 0, 336121, 380000}) {
+            auto part = seeker.audioSamples(target, target + 3072);
+            ASSERT_TRUE(part) << target << " " << part.error;
+            ASSERT_TRUE(part.value);
+            for (int c = 0; c < 2; ++c)
+                EXPECT_EQ(std::memcmp(all.value->channelRo(c) + target,
+                                      part.value->channelRo(c), 3072 * sizeof(float)), 0) << target;
+        }
+        EXPECT_GE(seeker.statistics().audioLocalSeeks, 3u);
+        EXPECT_EQ(seeker.statistics().audioOriginReplays, 1u);
+        EXPECT_LT(seeker.statistics().audioFrames, reference.statistics().audioFrames);
+        auto hits = seeker.statistics().audioReusedSamples;
+        ASSERT_TRUE(seeker.audioSamples(380000, 383072));
+        EXPECT_EQ(seeker.statistics().audioReusedSamples - hits, 3072u);
+    }
+}
+
 TEST(CompositionExecutorTest, RealResampledPcmIsBitIdenticalAcrossChunksBackwardSeekAndGeneration) {
     Wave wave;
     auto plan = audioPlan(wave.name(), 36);
@@ -219,6 +239,38 @@ TEST(CompositionExecutorTest, RealResampledPcmIsBitIdenticalAcrossChunksBackward
     }
     auto freshGeneration = sliced.audioSamples(43001, 44517, {99});
     ASSERT_TRUE(freshGeneration); equalRange(*reference.value, *freshGeneration.value);
+}
+
+TEST(CompositionExecutorTest, IntegerMixAddsTrimmedOverlapAndPreservesSilentTail) {
+    Wave wave(48000, 8107);
+    auto plan = audioPlan(wave.name(), 7);
+    plan.settings = TimelineSettings::fromTimelineSettings(160, 90, 30);
+    CompositionExecutor reference, mixed;
+    ASSERT_TRUE(reference.open(plan, {}));
+    auto plain = reference.audioSamples(0, 11200);
+    ASSERT_TRUE(plain);
+    auto extra = track(plan, ClipType::Audio).clips.front();
+    extra.id = "second";
+    extra.startFrame = 2;
+    extra.trimStartFrame = 1;
+    extra.durationFrames = 5;
+    extra.volume = 0.37;
+    track(plan, ClipType::Video).clips = {extra};
+    ASSERT_TRUE(mixed.open(plan, {}));
+    for (int begin : {3031, 8191, 0}) {
+        auto block = mixed.audioSamples(begin, 11200);
+        ASSERT_TRUE(block);
+        ASSERT_EQ(block.value->samples(), 11200 - begin);
+        for (int ch = 0; ch < 2; ++ch) {
+            const auto* src = plain.value->channelRo(ch);
+            for (int i = begin; i < 11200; ++i) {
+                float expected = i < wave.count ? src[i] : 0.0f;
+                if (i >= 3200 && i - 1600 < wave.count)
+                    expected += static_cast<float>(src[i - 1600] * extra.volume);
+                ASSERT_EQ(block.value->sampleRo(ch, i - begin), expected) << ch << " " << i;
+            }
+        }
+    }
 }
 
 TEST(CompositionExecutorTest, CutsGapsAndSamePathContributionIdentitiesDoNotLeak) {
@@ -673,7 +725,7 @@ TEST(CompositionExecutorTest, SamePathIndependentAudioKeepsItsOwnTrimSpeedAndCon
     }
 }
 
-TEST(CompositionExecutorTest, AudioOnlyAdvanceReleasesSharedVideoImageAndCanRecoverVideo) {
+TEST(CompositionExecutorTest, AudioOnlyAdvancePreservesIndependentVideoCursor) {
     auto plan = sharedMediaPlan();
     CompositionExecutor executor; ASSERT_TRUE(executor.open(plan, {}));
     std::weak_ptr<VideoFrame> image;
@@ -683,7 +735,8 @@ TEST(CompositionExecutorTest, AudioOnlyAdvanceReleasesSharedVideoImageAndCanReco
     }
     ASSERT_FALSE(image.expired()); // The selected image, not a returned result, owns this reference.
     auto audio = executor.audioSamples(24000, 30000); ASSERT_TRUE(audio) << audio.error;
-    EXPECT_TRUE(image.expired());
+    EXPECT_FALSE(image.expired());
+    EXPECT_EQ(executor.statistics().videoFrames, 2u);
     auto recovered = executor.videoFrame(2); ASSERT_TRUE(recovered) << recovered.error;
     ASSERT_TRUE(decodedPicture(recovered.value));
     CompositionExecutor reference; ASSERT_TRUE(reference.open(plan, {}));
@@ -847,65 +900,6 @@ CompositionPlan executorLookaheadAudioPlan(const CompositionPlan& source) {
     return plan;
 }
 
-class ExecutorDiagnosticSink final : public spdlog::sinks::base_sink<std::mutex> {
-public:
-    std::vector<std::string> messages() {
-        std::lock_guard lock(mutex_);
-        return messages_;
-    }
-private:
-    void sink_it_(const spdlog::details::log_msg& message) override {
-        if (message.level != spdlog::level::info) return;
-        const std::string text(message.payload.data(), message.payload.size());
-        if (text.starts_with("[PlaybackDiag] session ")) messages_.push_back(text);
-    }
-    void flush_() override {}
-    std::vector<std::string> messages_;
-};
-
-class CaptureExecutorDiagnostics {
-public:
-    CaptureExecutorDiagnostics() {
-        logger_ = Logger::ModuleLogger("Framework/Compositing/CompositionExecutor.cpp");
-        sinks_ = logger_->sinks();
-        level_ = logger_->level();
-        logger_->sinks().push_back(sink);
-        logger_->set_level(spdlog::level::info);
-    }
-    ~CaptureExecutorDiagnostics() {
-        logger_->sinks() = std::move(sinks_);
-        logger_->set_level(level_);
-    }
-    std::shared_ptr<ExecutorDiagnosticSink> sink = std::make_shared<ExecutorDiagnosticSink>();
-private:
-    spdlog::logger* logger_ = nullptr;
-    std::vector<spdlog::sink_ptr> sinks_;
-    spdlog::level::level_enum level_ = spdlog::level::info;
-};
-
-struct ExecutorDiagnosticTotals {
-    uint64_t reopens = 0;
-    uint64_t videoFrames = 0;
-    bool found = false;
-};
-
-ExecutorDiagnosticTotals diagnosticTotals(const std::vector<std::string>& messages,
-                                          const std::string& path) {
-    ExecutorDiagnosticTotals totals;
-    const std::regex pathPattern("path='([^']*)'");
-    const std::regex reopenPattern("reopens=([0-9]+)");
-    const std::regex videoPattern("video_frames=([0-9]+)");
-    for (const auto& message : messages) {
-        std::smatch match;
-        if (!std::regex_search(message, match, pathPattern) || match[1].str() != path) continue;
-        totals.found = true;
-        if (std::regex_search(message, match, reopenPattern))
-            totals.reopens += std::stoull(match[1].str());
-        if (std::regex_search(message, match, videoPattern))
-            totals.videoFrames += std::stoull(match[1].str());
-    }
-    return totals;
-}
 }
 
 TEST(CompositionExecutorTest, MappedThirtyFpsSequentialPlaybackDoesNotReplayOrigin) {
@@ -917,7 +911,6 @@ TEST(CompositionExecutorTest, MappedThirtyFpsSequentialPlaybackDoesNotReplayOrig
     ASSERT_TRUE(baseline.value);
     ASSERT_EQ(baseline.value->samples(), 480000);
 
-    CaptureExecutorDiagnostics logs;
     CompositionExecutor executor;
     const auto opened = executor.open(plan, {});
     ASSERT_TRUE(opened) << opened.error;
@@ -943,18 +936,14 @@ TEST(CompositionExecutorTest, MappedThirtyFpsSequentialPlaybackDoesNotReplayOrig
         ASSERT_EQ(audio.value->samples(), end - begin);
         bitIdenticalRange(*baseline.value, *audio.value);
 
-        if (frame == plan.frameCount - 2)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     }
 
-    const auto totals = diagnosticTotals(logs.sink->messages(),
-                                         HEISENBERG_TEST_EXECUTOR_LOOKAHEAD);
-    ASSERT_TRUE(totals.found);
+    const auto totals = executor.statistics();
     EXPECT_EQ(totals.reopens, 0u);
     EXPECT_LE(totals.videoFrames, 24u * 10u + 4u);
 }
 
-TEST(CompositionExecutorTest, MappedPlaybackBackwardRequestReopensAndPreservesPtsAndPcm) {
+TEST(CompositionExecutorTest, MappedPlaybackSeeksWithoutReopeningAndPreservesPtsAndPcm) {
     const auto plan = executorLookaheadPlan();
     CompositionExecutor reference;
     ASSERT_TRUE(reference.open(executorLookaheadAudioPlan(plan), {}));
@@ -962,7 +951,6 @@ TEST(CompositionExecutorTest, MappedPlaybackBackwardRequestReopensAndPreservesPt
     ASSERT_TRUE(baseline) << baseline.error;
     ASSERT_TRUE(baseline.value);
 
-    CaptureExecutorDiagnostics logs;
     CompositionExecutor executor;
     ASSERT_TRUE(executor.open(plan, {}));
     auto forward = executor.videoFrame(240);
@@ -970,7 +958,6 @@ TEST(CompositionExecutorTest, MappedPlaybackBackwardRequestReopensAndPreservesPt
     ASSERT_TRUE(decodedPicture(forward.value));
     EXPECT_EQ(frameIndexFromTimestamp(*decodedPicture(forward.value)->native(), AVRational{24, 1}), 192);
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     auto backward = executor.videoFrame(30);
     ASSERT_TRUE(backward) << backward.error;
     ASSERT_TRUE(decodedPicture(backward.value));
@@ -983,10 +970,20 @@ TEST(CompositionExecutorTest, MappedPlaybackBackwardRequestReopensAndPreservesPt
     ASSERT_TRUE(audio.value);
     bitIdenticalRange(*baseline.value, *audio.value);
 
-    const auto totals = diagnosticTotals(logs.sink->messages(),
-                                         HEISENBERG_TEST_EXECUTOR_LOOKAHEAD);
-    ASSERT_TRUE(totals.found);
-    EXPECT_GT(totals.reopens, 0u);
+    const auto totals = executor.statistics();
+    EXPECT_EQ(totals.reopens, 0u);
+    EXPECT_EQ(totals.opens, 2u);
+    EXPECT_GE(totals.seeks, 2u);
+    EXPECT_EQ(totals.seeks, totals.flushes);
+    EXPECT_LT(totals.videoFrames, 60u);
+    for (int i : {31, 30}) {
+        auto repeat = executor.videoFrame(i, {static_cast<uint64_t>(i)});
+        ASSERT_TRUE(repeat);
+        ASSERT_TRUE(decodedPicture(repeat.value));
+        EXPECT_EQ(frameIndexFromTimestamp(*decodedPicture(repeat.value)->native(), AVRational{24, 1}), 24);
+    }
+    EXPECT_EQ(executor.statistics().videoFrames, totals.videoFrames);
+    EXPECT_EQ(executor.statistics().opens, 2u);
 }
 #endif
 #endif

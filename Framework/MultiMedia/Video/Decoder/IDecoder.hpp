@@ -17,8 +17,7 @@ namespace decoder {
 
 enum class DecoderBackend {
     Software,
-    D3D11,
-    CUDA
+    D3D11
 };
 
 class IDecoder {
@@ -35,6 +34,9 @@ public:
 
     virtual std::shared_ptr<AVFrame> receiveFrame() = 0;
 
+    // Optional, scoped to a packet including any EAGAIN resubmissions.
+    virtual bool discardNonReference(bool enabled) { return false; }
+    virtual bool drained() const = 0;
     virtual void flush() = 0;
 
     // Sticky fatal FFmpeg error since open/flush. EAGAIN and EOF are not

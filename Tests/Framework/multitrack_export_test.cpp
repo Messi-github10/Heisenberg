@@ -1,5 +1,5 @@
-#include <Compositing/CompositionBuilder.hpp>
-#include <Compositing/CompositionExecutor.hpp>
+#include <Composition/CompositionBuilder.hpp>
+#include <Composition/CompositionExecutor.hpp>
 #include <Export/ExportEngine.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>

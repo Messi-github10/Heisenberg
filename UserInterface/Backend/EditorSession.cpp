@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <Compositing/Grade/LutLibrary.hpp>
+#include <Composition/Grade/LutLibrary.hpp>
 
 namespace heisenberg::ui {
 EditorSession::EditorSession(QObject* parent) : QObject(parent),

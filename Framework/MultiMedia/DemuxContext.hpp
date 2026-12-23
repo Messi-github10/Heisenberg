@@ -33,6 +33,7 @@ public:
 
     const std::vector<Stream>& streams() const;
     double duration() const;
+    KeyframeWindow keyframes(int stream, int64_t ticks) const;
     bool seekable() const;
     bool isOpen() const;
 

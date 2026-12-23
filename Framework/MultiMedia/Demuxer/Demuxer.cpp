@@ -14,6 +14,7 @@ extern "C" {
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace heisenberg {
 namespace demuxer {
@@ -103,7 +104,14 @@ PacketReadResult Demuxer::readPacketResult() {
         if (ret < 0) {
             av_packet_unref(&avpkt);
             if (ret == AVERROR_EXIT || interrupt(this)) return {ReadStatus::Cancelled, {}, ret};
+            if (ret == AVERROR(EAGAIN)) return {ReadStatus::Again, {}, ret};
             return {ret == AVERROR_EOF ? ReadStatus::End : ReadStatus::Failure, {}, ret};
+        }
+        // Some protocols return a partial packet when their AVIO interrupt
+        // fires. Never let it masquerade as corrupt media or enter a cache.
+        if ((avpkt.flags & AV_PKT_FLAG_CORRUPT) && interrupt(this)) {
+            av_packet_unref(&avpkt);
+            return {ReadStatus::Cancelled, {}, AVERROR_EXIT};
         }
         if (findStream(avpkt.stream_index)) {
             auto packet = avpacketToPacket(&avpkt);
@@ -120,9 +128,11 @@ int Demuxer::seek(double seconds, int streamIndex, int flags) {
         return -1;
     }
 
+    if (!std::isfinite(seconds) || seconds >= static_cast<double>(INT64_MAX) / AV_TIME_BASE)
+        return AVERROR(EINVAL);
     seconds = std::max(0.0, seconds);
     int64_t offset = static_cast<int64_t>(std::llround(seconds * AV_TIME_BASE));
-    int64_t seekTarget = offset;
+    int64_t seekTarget = offset, origin = 0;
 
     if (streamIndex >= 0) {
         if (streamIndex >= static_cast<int>(formatCtx_->nb_streams)) {
@@ -133,12 +143,13 @@ int Demuxer::seek(double seconds, int streamIndex, int flags) {
         seekTarget = av_rescale_q(offset, AV_TIME_BASE_Q, stream->time_base);
 
         if (const auto* selected = findStream(streamIndex); selected && selected->originKnown)
-            seekTarget += selected->originTime;
+            origin = selected->originTime;
     } else if (formatCtx_->start_time != AV_NOPTS_VALUE) {
-        seekTarget += formatCtx_->start_time;
+        origin = formatCtx_->start_time;
     }
 
-    return av_seek_frame(formatCtx_, streamIndex, seekTarget, flags);
+    if (seekTarget < 0 || origin > INT64_MAX - seekTarget) return AVERROR(EINVAL);
+    return av_seek_frame(formatCtx_, streamIndex, seekTarget + origin, flags);
 }
 
 double Demuxer::duration() const {
@@ -150,6 +161,34 @@ double Demuxer::duration() const {
         result = std::max(result, stream.codec.toSeconds(
             stream.startTime - stream.originTime + stream.duration));
     }
+    return result;
+}
+
+KeyframeWindow Demuxer::keyframes(int stream, int64_t ticks) const {
+    KeyframeWindow result;
+    const auto* selected = findStream(stream);
+    if (!selected || !selected->originKnown || ticks < 0 || selected->originTime > INT64_MAX - ticks)
+        return result;
+    AVStream* source = formatCtx_->streams[stream];
+    const int count = avformat_index_get_entries_count(source);
+    if (count <= 0) return result;
+    const int64_t origin = selected->originTime;
+    const int64_t target = origin + ticks;
+    auto lookup = [&](int64_t time, int flags) -> std::optional<int64_t> {
+        const int index = av_index_search_timestamp(source, time, flags);
+        if (index < 0) return {};
+        const auto* entry = avformat_index_get_entry(source, index);
+        if (!entry || !(entry->flags & AVINDEX_KEYFRAME) || (entry->flags & AVINDEX_DISCARD_FRAME)
+            || entry->timestamp < origin || (origin < 0 && entry->timestamp > INT64_MAX + origin))
+            return {};
+        return entry->timestamp - origin;
+    };
+    result.before = lookup(target, AVSEEK_FLAG_BACKWARD);
+    if (result.before && *result.before > 0)
+        result.earlier = lookup(origin + *result.before - 1, AVSEEK_FLAG_BACKWARD);
+    if (target < INT64_MAX) result.next = lookup(target + 1, 0);
+    const auto* last = avformat_index_get_entry(source, count - 1);
+    result.covered = result.before && last && last->timestamp >= target;
     return result;
 }
 
@@ -284,6 +323,10 @@ int Demuxer::buildStreams() {
                                        avs->time_base);
         }
 
+        if (!Stream::canNormalize(s.startTime, s.originTime) ||
+            (s.durationKnown && (s.duration < 0 || s.startTime - s.originTime > INT64_MAX - s.duration)))
+            return AVERROR_INVALIDDATA;
+
         AVDictionaryEntry *langEntry =
             av_dict_get(avs->metadata, "language", nullptr, 0);
         if (langEntry) {
@@ -324,6 +367,7 @@ std::shared_ptr<Packet> Demuxer::avpacketToPacket(const AVPacket *avpkt) {
 
     packet->streamIndex = avpkt->stream_index;
     packet->keyframe = (avpkt->flags & AV_PKT_FLAG_KEY) != 0;
+    packet->corrupt = (avpkt->flags & AV_PKT_FLAG_CORRUPT) != 0;
     packet->filePos = avpkt->pos;
     for (int i = 0; i < avpkt->side_data_elems; ++i) {
         const auto& data = avpkt->side_data[i];

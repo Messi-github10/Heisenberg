@@ -1,5 +1,5 @@
-#include <Compositing/CompositionPlan.hpp>
-#include <Compositing/Grade/LutLibrary.hpp>
+#include <Composition/CompositionPlan.hpp>
+#include <Composition/Grade/LutLibrary.hpp>
 #include <Models/ProjectFile.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>

@@ -80,6 +80,8 @@ public:
     }
 
     // 缓冲区的字节总数
+    size_t capacityBytes() const { return data_.capacity() * sizeof(float); }
+
     int bytes() const {
         return totalFloats() * static_cast<int>(sizeof(float));
     }

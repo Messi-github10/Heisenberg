@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Models/TimelineSettings.hpp>
+#include <Common/TemporalRequirements.hpp>
 #include <Models/ColorSettings.hpp>
 #include <cstdint>
 #include <map>
@@ -27,6 +28,14 @@ struct CompositionClip {
     int64_t fadeInFrames = 0;
     int64_t fadeOutFrames = 0;
     Clip visualSnapshot; // Owned complete clip appearance/effects/animation snapshot.
+    uint64_t sourceVersion = 0;
+    AudioSelection audioSelection;
+    std::optional<std::vector<AudioStreamInfo>> resolvedAudio;
+    std::string audioSelectionError;
+    // Window per logical image input, supplied by the effect requirements.
+    std::vector<ImageOperatorSystem::TemporalRequirements> temporalInputs;
+    // Physical file identity, independent of the editor's logical asset revision.
+    uint64_t fileVersion = 0;
 };
 
 struct CompositionTrack {
@@ -64,6 +73,7 @@ struct CompositionPlan {
     std::map<std::string, std::shared_ptr<const grade::LutAsset>> gradeLuts;
     std::map<std::string, std::string> gradeLutErrors;
 
+    uint64_t revision = 0;
     std::vector<CompositionSample> videoSamplesAt(int64_t frame) const;
     // Includes embedded audio on video tracks. Hidden affects pictures only.
     std::vector<CompositionSample> audioSamplesAt(int64_t frame) const;

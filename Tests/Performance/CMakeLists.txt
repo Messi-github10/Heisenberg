@@ -1,3 +1,21 @@
+add_executable(DecodeBenchmark EXCLUDE_FROM_ALL DecodeBenchmark.cpp)
+target_link_libraries(DecodeBenchmark PRIVATE HeisenbergFramework d3d12)
+heisenberg_deploy_runtime(DecodeBenchmark)
+
+# Point at an out-of-tree MLT build. No MLT dependency enters the application.
+set(DECODE_MLT_SOURCE "" CACHE PATH "Optional MLT checkout for DecodeMLT")
+set(DECODE_MLT_BUILD "" CACHE PATH "MLT binary directory for DecodeMLT")
+if(DECODE_MLT_SOURCE AND DECODE_MLT_BUILD)
+    find_library(DECODE_MLT_LIBRARY NAMES mlt-7 PATHS "${DECODE_MLT_BUILD}/out/lib" NO_DEFAULT_PATH REQUIRED)
+    if(MSVC)
+        find_path(DECODE_PTHREAD_INCLUDE pthread.h REQUIRED)
+    endif()
+    add_executable(DecodeMLT EXCLUDE_FROM_ALL DecodeMLT.cpp)
+    target_include_directories(DecodeMLT PRIVATE ${DECODE_PTHREAD_INCLUDE} "${DECODE_MLT_SOURCE}/src"
+        "${DECODE_MLT_BUILD}/src/framework" "${DECODE_MLT_BUILD}/src")
+    target_link_libraries(DecodeMLT PRIVATE "${DECODE_MLT_LIBRARY}")
+endif()
+
 add_executable(PerformanceTest Test.cpp)
 target_link_libraries(PerformanceTest PRIVATE Performance GTest::gtest)
 add_test(NAME Performance.Inactive COMMAND PerformanceTest)

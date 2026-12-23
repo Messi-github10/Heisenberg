@@ -1,7 +1,7 @@
 #include "ExportEngine.hpp"
-#include <Compositing/CompositionBuilder.hpp>
-#include <Compositing/CompositionExecutor.hpp>
-#include <Compositing/Grade/GradeCompiler.hpp>
+#include <Composition/CompositionBuilder.hpp>
+#include <Composition/CompositionExecutor.hpp>
+#include <Composition/Grade/GradeCompiler.hpp>
 #include <Models/ClipAppearance.hpp>
 #include <Models/BlendMode.hpp>
 #include <MultiMedia/Audio/Encoder/AudioEncoder.hpp>
@@ -173,7 +173,10 @@ struct ExportEngine::Impl {
             StagedOutput staged(output, request.overwrite);
             CompositionExecutor executor;
             CompositionExecutor::Context context{0, [this] { return cancelled.load(std::memory_order_acquire); }};
-            const auto opened = executor.open(plan, {request.hardwareDecode, CompositionErrorPolicy::Strict}, context);
+            CompositionExecutor::Options options{request.hardwareDecode, CompositionErrorPolicy::Strict};
+            options.parallel = true;
+            options.allowFallback = request.allowDecodeFallback;
+            const auto opened = executor.open(plan, options, context);
             if (!opened) { checkCancel(); throw std::runtime_error(opened.error); }
             const int64_t totalSamples = opened.value.audioSampleCount;
             publish({ExportState::Preparing, 0, plan.frameCount, 0, totalSamples, 0.0});

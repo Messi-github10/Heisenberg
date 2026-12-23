@@ -1,6 +1,6 @@
 #include <volk.h>
-#include <Compositing/Grade/ColorGrade.hpp>
-#include <Compositing/Grade/GradeGpuPrograms.hpp>
+#include <Composition/Grade/ColorGrade.hpp>
+#include <Composition/Grade/GradeGpuPrograms.hpp>
 #include <Platform/Vulkan/VulkanContext.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <Platform/Vulkan/VulkanQueueSync.hpp>

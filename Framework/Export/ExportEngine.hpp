@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Project/VideoProject.hpp>
-#include <Compositing/EffectGraph/EffectGraph.hpp>
+#include <Composition/EffectGraph/EffectGraph.hpp>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -22,6 +22,7 @@ struct ExportRequest {
     bool overwrite = false;
     bool hardwareDecode = false;
     std::optional<effects::EffectGraph> effectGraph;
+    bool allowDecodeFallback = true;
 };
 
 struct ExportProgress {

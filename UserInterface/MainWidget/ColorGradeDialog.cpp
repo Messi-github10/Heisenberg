@@ -1,5 +1,5 @@
 #include "ColorGradeDialog.hpp"
-#include <Compositing/Grade/ColorGrade.hpp>
+#include <Composition/Grade/ColorGrade.hpp>
 
 #include <QApplication>
 #include <QCheckBox>

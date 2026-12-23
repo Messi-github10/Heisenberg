@@ -25,15 +25,18 @@ struct DecoderContext::AudioConverter {
     AVSampleFormat inputFormat = AV_SAMPLE_FMT_NONE;
     int sampleRate = 0;
     int channels = 0;
+    AVChannelLayout layout{};
 
     ~AudioConverter() {
+        av_channel_layout_uninit(&layout);
         swr_free(&context);
     }
 
     bool configure(const AVFrame& frame) {
         const int frameChannels = frame.ch_layout.nb_channels;
         if (context && inputFormat == frame.format &&
-            sampleRate == frame.sample_rate && channels == frameChannels) {
+            sampleRate == frame.sample_rate && channels == frameChannels &&
+            av_channel_layout_compare(&layout, &frame.ch_layout) == 0) {
             return true;
         }
 
@@ -43,22 +46,11 @@ struct DecoderContext::AudioConverter {
         channels = frameChannels;
         if (sampleRate <= 0 || channels <= 0) return false;
 
-        AVChannelLayout inputLayout = frame.ch_layout;
-        AVChannelLayout defaultLayout{};
-        if (inputLayout.nb_channels <= 0) {
-            av_channel_layout_default(&defaultLayout, channels);
-            inputLayout = defaultLayout;
-        }
-
-        AVChannelLayout outputLayout{};
-        av_channel_layout_default(&outputLayout, channels);
+        av_channel_layout_uninit(&layout);
+        if (av_channel_layout_copy(&layout, &frame.ch_layout) < 0) return false;
         const int result = swr_alloc_set_opts2(
-            &context,
-            &outputLayout, AV_SAMPLE_FMT_FLTP, sampleRate,
-            &inputLayout, inputFormat, sampleRate,
-            0, nullptr);
-        av_channel_layout_uninit(&outputLayout);
-        av_channel_layout_uninit(&defaultLayout);
+            &context, &layout, AV_SAMPLE_FMT_FLTP, sampleRate,
+            &layout, inputFormat, sampleRate, 0, nullptr);
         if (result < 0 || !context || swr_init(context) < 0) {
             swr_free(&context);
             return false;
@@ -93,6 +85,9 @@ struct DecoderContext::AudioConverter {
         spec.sampleRate = sampleRate;
         spec.channels = channels;
         spec.layout = defaultLayout(channels);
+        if (layout.order == AV_CHANNEL_ORDER_NATIVE) spec.channelMask = layout.u.mask;
+        if (spec.channelMask == AV_CH_LAYOUT_7POINT1_WIDE)
+            spec.layout = ChannelLayout::_7_1_Wide;
         output->setSpec(spec);
         output->setSamples(samples, true);
         for (int channel = 0; channel < channels; ++channel) {
@@ -122,23 +117,10 @@ int DecoderContext::open(const Stream& stream,
     decoder::DecoderConfig effectiveConfig = config;
     if (stream.isAudio()) {
         effectiveConfig.preferred = decoder::DecoderBackend::Software;
-        effectiveConfig.allowFallback = false;
     }
-    decoder_ = decoder::createDecoder(effectiveConfig);
-    if (!decoder_) { lastError_ = AVERROR(ENOMEM); return lastError_; }
-
-    int result = decoder_->open(stream);
-    if (result < 0 && effectiveConfig.allowFallback
-        && effectiveConfig.preferred != decoder::DecoderBackend::Software) {
-        LOG_WARN("DecoderContext: preferred decoder failed for stream {}, "
-                 "falling back to software", stream.index);
-        decoder_.reset();
-        decoder::DecoderConfig softwareConfig;
-        softwareConfig.preferred = decoder::DecoderBackend::Software;
-        softwareConfig.allowFallback = false;
-        decoder_ = decoder::createDecoder(softwareConfig);
-        if (decoder_) result = decoder_->open(stream);
-    }
+    decoder_ = createDecoder(effectiveConfig);
+    if (!decoder_) return lastError_ = AVERROR(ENOMEM);
+    const int result = decoder_->open(stream);
     if (result < 0) {
         decoder_.reset();
         lastError_ = result;
@@ -172,7 +154,7 @@ void DecoderContext::flush() {
     pendingFrames_.clear();
 }
 
-bool DecoderContext::push(const MediaFrame& input) {
+bool DecoderContext::push(const MediaFrame& input, bool discardNonReference) {
     if (!decoder_) { lastError_ = AVERROR(EINVAL); return false; }
     if (lastError_ < 0) return false;
 
@@ -181,8 +163,16 @@ bool DecoderContext::push(const MediaFrame& input) {
     if (input.type == MediaFrameType::Packet) {
         packet = std::get<PacketPtr>(input.payload);
         if (!packet || packet->streamIndex != streamIndex_) return false;
+        if (packet->corrupt) {
+            lastError_ = AVERROR_INVALIDDATA;
+            return false;
+        }
     } else if (!drain) return false;
 
+    struct Restore {
+        IDecoder* decoder;
+        ~Restore() { if (decoder) decoder->discardNonReference(false); }
+    } restore{discardNonReference && !drain && decoder_->discardNonReference(true) ? decoder_.get() : nullptr};
     int result;
     while ((result = decoder_->sendPacket(packet)) == AVERROR(EAGAIN)) {
         auto frame = decoder_->receiveFrame();
@@ -227,12 +217,13 @@ MediaFrame DecoderContext::pull(uint64_t generation) {
         return output;
     }
 
-    if (draining_ && !eofReturned_) {
+    if (decoder_->drained() && !eofReturned_) {
         eofReturned_ = true;
         draining_ = false;
         return MediaFrame::eof(generation);
     }
 
+    if (draining_) lastError_ = AVERROR_BUG;
     return {};
 }
 

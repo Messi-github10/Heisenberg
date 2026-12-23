@@ -1,4 +1,4 @@
-#include <Compositing/CompositionExecutor.hpp>
+#include <Composition/CompositionExecutor.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>

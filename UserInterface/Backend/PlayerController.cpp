@@ -1,7 +1,7 @@
 #include "PlayerController.hpp"
 #include "EditorSession.hpp"
 
-#include <Compositing/CompositionBuilder.hpp>
+#include <Composition/CompositionBuilder.hpp>
 #include <MainWidget/VideoWidget.hpp>
 #include <Utiles/Logger/Logger.hpp>
 

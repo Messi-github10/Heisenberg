@@ -3,8 +3,8 @@
 #include <Project/VideoProject.hpp>
 #include <Models/MediaManifest.hpp>
 #include <Preview/VideoEngine.hpp>
-#include <Compositing/CompositionBuilder.hpp>
-#include <Compositing/FrameRenderer.hpp>
+#include <Composition/CompositionBuilder.hpp>
+#include <Composition/FrameRenderer.hpp>
 
 #include <Models/ProjectCodec.hpp>
 #include <gtest/gtest.h>

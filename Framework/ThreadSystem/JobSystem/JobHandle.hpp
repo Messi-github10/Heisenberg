@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <exception>
 #include <functional>
 #include <future>
@@ -21,6 +22,9 @@ public:
     bool cancel() const;
     // Blocking access for external threads only. Inspect error on failure.
     JobResult get() const;
+    bool waitFor(std::chrono::milliseconds timeout) const {
+        return state_->result.wait_for(timeout) == std::future_status::ready;
+    }
 
 private:
     friend class JobAdmission;

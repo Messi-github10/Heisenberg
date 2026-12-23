@@ -6,6 +6,12 @@
 
 #include <cstdint>
 #include <vector>
+#include <algorithm>
+#include <stdexcept>
+#include <climits>
+extern "C" {
+#include <libavcodec/defs.h>
+}
 
 namespace heisenberg {
 
@@ -19,7 +25,7 @@ public:
     Packet() = default;
     ~Packet() = default;
 
-    explicit Packet(size_t size) : data_(size) {}
+    explicit Packet(size_t size) { resize(size); }
 
     Packet(const Packet &) = default;
     Packet &operator=(const Packet &) = default;
@@ -36,7 +42,7 @@ public:
     }
 
     int size() const {
-        return static_cast<int>(data_.size());
+        return data_.empty() ? 0 : static_cast<int>(data_.size() - AV_INPUT_BUFFER_PADDING_SIZE);
     }
 
     bool empty() const {
@@ -44,11 +50,16 @@ public:
     }
 
     void resize(size_t n) {
-        data_.resize(n);
+        if (!n) return clear();
+        if (n > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) throw std::length_error("Packet too large");
+        data_.resize(n + AV_INPUT_BUFFER_PADDING_SIZE);
+        // FFmpeg bitstream readers may read beyond the logical payload.
+        std::fill_n(data_.data() + n, AV_INPUT_BUFFER_PADDING_SIZE, uint8_t{});
     }
 
     void reserve(size_t n) {
-        data_.reserve(n);
+        if (n > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) throw std::length_error("Packet too large");
+        data_.reserve(n + AV_INPUT_BUFFER_PADDING_SIZE);
     }
 
     void clear() {
@@ -64,6 +75,7 @@ public:
     bool hasDts = false;
     int streamIndex = -1;
     bool keyframe = false;
+    bool corrupt = false;
     int64_t filePos = -1;
     std::vector<PacketSideData> sideData;
 

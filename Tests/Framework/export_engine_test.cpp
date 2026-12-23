@@ -1,14 +1,17 @@
-#include <Compositing/CompositionBuilder.hpp>
-#include <Compositing/CompositionExecutor.hpp>
+#include <Composition/CompositionBuilder.hpp>
+#include <Composition/CompositionExecutor.hpp>
 #include <Models/BlendMode.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <Export/ExportEngine.hpp>
+#include <Preview/VideoEngine.hpp>
 #include <Project/VideoProject.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <chrono>
+#include <thread>
 #include <filesystem>
 #include <functional>
 #include <limits>
@@ -199,6 +202,50 @@ std::string contents(const fs::path& path) {
 }
 }
 
+TEST(ExportEngineTest, IndependentPreviewScrubsDuringStrictExportDoNotMoveItsCursors) {
+    OutputFolder folder;
+    ExportEngine exporter;
+    ExportRequest request;
+    request.snapshot = snapshot();
+    request.outputPath = utf8(folder.output());
+    CompositionPlan plan;
+    ASSERT_TRUE(CompositionBuilder::build(request.snapshot, plan));
+    VideoEngine preview;
+    preview.setHardwareDecode(false);
+    preview.setAudioOutputEnabled(false);
+    DecodedFrame presented;
+    preview.onFrameDecoded = [&](DecodedFrame frame) { presented = std::move(frame); };
+    ASSERT_TRUE(preview.openComposition(plan));
+    const auto wait = [&](int frame) {
+        const auto generation = preview.snapshot().generation;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < until) {
+            int delay = 0;
+            preview.pumpFrame(delay);
+            if (presented.generation == generation && presented.targetPosition == frame &&
+                preview.snapshot().state == VideoEngine::State::Paused)
+                return !presented.degraded && !presented.approximate;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    };
+    ASSERT_TRUE(wait(0));
+    ASSERT_TRUE(exporter.start(request));
+    for (int target : {19, 2, 19, 0, 23}) {
+        preview.beginScrub();
+        preview.scrubToFrame(23 - target);
+        preview.endScrub(target);
+        ASSERT_TRUE(wait(target));
+    }
+    preview.shutdown();
+    exporter.wait();
+    ASSERT_TRUE(exporter.result().succeeded()) << exporter.result().error;
+    const auto decoded = readback(folder.output(), AV_CODEC_ID_H264, 24);
+    EXPECT_EQ(decoded.pictures, 24);
+    EXPECT_GE(decoded.samples, 48000);
+    EXPECT_LE(decoded.samples, 49023);
+}
+
 TEST(ExportEngineTest, H264AndH265ExportAndFullyDecode) {
     for (auto codec : {ExportVideoCodec::H264, ExportVideoCodec::H265}) {
         OutputFolder folder;
@@ -208,7 +255,11 @@ TEST(ExportEngineTest, H264AndH265ExportAndFullyDecode) {
         request.videoCodec = codec; request.crf = codec == ExportVideoCodec::H264 ? 20 : 24;
         std::atomic<int> terminal{0};
         engine.onFinished = [&](const ExportResult&) { ++terminal; };
+        const auto started = std::chrono::steady_clock::now();
         ASSERT_TRUE(engine.start(request)); engine.wait();
+        RecordProperty(codec == ExportVideoCodec::H264 ? "h264_24_frames_us" : "h265_24_frames_us",
+            std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - started).count()));
         const auto result = engine.result();
         ASSERT_TRUE(result.succeeded()) << result.stage << ": " << result.error;
         EXPECT_EQ(terminal.load(), 1); EXPECT_DOUBLE_EQ(engine.progress().fraction, 1.0);

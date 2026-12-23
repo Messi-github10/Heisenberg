@@ -1,4 +1,4 @@
-#include <Compositing/Grade/GradeCompiler.hpp>
+#include <Composition/Grade/GradeCompiler.hpp>
 #include <Editor/EditorViewModel.hpp>
 #include <Models/ProjectFile.hpp>
 #include <gtest/gtest.h>

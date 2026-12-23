@@ -1,9 +1,10 @@
 #include <Preview/VideoEngine.hpp>
-#include <Compositing/CompositionBuilder.hpp>
+#include <Composition/CompositionBuilder.hpp>
 #include <Models/Timeline.hpp>
 #include <Models/MediaManifest.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <thread>
 #include <mutex>
@@ -58,11 +59,18 @@ TEST(VideoEngineTransportTest, ReopeningAtPlayheadDecodesBothLayersFromTheFirstP
     engine.setHardwareDecode(false);
     std::vector<DecodedFrame> frames;
     engine.onFrameDecoded = [&](DecodedFrame frame) { frames.push_back(std::move(frame)); };
+    DecodedFrame previous;
     for (const int target : {18, 18, 100}) {
         frames.clear();
         ASSERT_TRUE(engine.openComposition(plan, target));
         ASSERT_TRUE(pumpUntil(engine, [&] { return !frames.empty(); }));
         const auto& first = frames.front();
+        EXPECT_TRUE(engine.isCurrentFrame(first));
+        if (previous.plan) {
+            previous.generation = first.generation;
+            EXPECT_FALSE(engine.isCurrentFrame(previous));
+        }
+        previous = first;
         EXPECT_EQ(first.targetPosition, std::min(target, 29));
         ASSERT_EQ(first.layers.size(), 2u);
         EXPECT_EQ(first.layers.front().clipId, "top-clip");
@@ -124,4 +132,72 @@ TEST(VideoEngineTransportTest, ReopenCancelsQueuedNotificationsAndFrames) {
     for (auto& task : pending) task();
     EXPECT_EQ(ended, 0);
     EXPECT_EQ(engine.snapshot().state, VideoEngine::State::Idle);
+}
+
+TEST(VideoEngineTransportTest, ScrubIsVideoOnlyAndPauseCancelsReleaseResume) {
+    std::atomic<uint64_t> lastAudio{0};
+    std::vector<DecodedFrame> frames;
+    VideoEngine engine;
+    engine.setHardwareDecode(false);
+    engine.onAudioPrepared = [&](auto, uint64_t generation) { lastAudio.store(generation); };
+    engine.onFrameDecoded = [&](DecodedFrame frame) { frames.push_back(std::move(frame)); };
+    ASSERT_TRUE(engine.open(HEISENBERG_TEST_EXECUTOR_LOOKAHEAD));
+    ASSERT_TRUE(pumpUntil(engine, [&] {
+        return !frames.empty() && engine.snapshot().state == VideoEngine::State::Paused;
+    }));
+    engine.play();
+    engine.beginScrub();
+    engine.scrubToFrame(120);
+    const auto scrub = engine.snapshot().generation;
+    ASSERT_TRUE(pumpUntil(engine, [&] { return frames.back().generation == scrub; }));
+    EXPECT_EQ(frames.back().targetPosition, 120);
+    EXPECT_LT(lastAudio.load(), scrub);
+    engine.pause();
+    frames.clear();
+    engine.scrubToFrame(12);
+    engine.scrubToFrame(200);
+    engine.endScrub(13);
+    const auto released = engine.snapshot().generation;
+    ASSERT_TRUE(pumpUntil(engine, [&] {
+        return !frames.empty() && engine.snapshot().state == VideoEngine::State::Paused;
+    }));
+    EXPECT_EQ(frames.size(), 1u);
+    EXPECT_EQ(frames.back().generation, released);
+    EXPECT_EQ(frames.back().targetPosition, 13);
+    EXPECT_FALSE(frames.back().approximate);
+    ASSERT_TRUE(frames.back().source);
+    const auto& frame = frames.back().source;
+    EXPECT_EQ(av_compare_ts(frame->pts(), frame->timeBase().toAVRational(), 13, {1, 24}), 0);
+    EXPECT_EQ(lastAudio.load(), released);
+    engine.shutdown();
+}
+
+TEST(VideoEngineTransportTest, SameTargetReleaseThenImmediatePauseRejectsOldScrubGenerations) {
+    VideoEngine engine;
+    engine.setHardwareDecode(false);
+    engine.setAudioOutputEnabled(false);
+    std::vector<DecodedFrame> frames;
+    engine.onFrameDecoded = [&](DecodedFrame frame) { frames.push_back(std::move(frame)); };
+    ASSERT_TRUE(engine.open(HEISENBERG_TEST_EXECUTOR_LOOKAHEAD));
+    ASSERT_TRUE(pumpUntil(engine, [&] { return !frames.empty() && engine.snapshot().state == VideoEngine::State::Paused; }));
+    engine.play();
+    frames.clear();
+    engine.beginScrub();
+    engine.scrubToFrame(42);
+    auto first = engine.snapshot();
+    EXPECT_DOUBLE_EQ(first.currentTime, 42.0 / first.fps);
+    engine.scrubToFrame(190);
+    engine.scrubToFrame(42);
+    const auto latest = engine.snapshot().generation;
+    EXPECT_GT(latest, first.generation);
+    engine.endScrub(42);
+    engine.pause();
+    const auto final = engine.snapshot().generation;
+    EXPECT_GT(final, latest);
+    ASSERT_TRUE(pumpUntil(engine, [&] { return !frames.empty() && engine.snapshot().state == VideoEngine::State::Paused; }));
+    EXPECT_EQ(frames.size(), 1u);
+    EXPECT_EQ(frames.front().generation, final);
+    EXPECT_EQ(frames.front().targetPosition, 42);
+    EXPECT_FALSE(frames.front().approximate || frames.front().degraded);
+    engine.shutdown();
 }

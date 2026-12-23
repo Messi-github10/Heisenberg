@@ -7,6 +7,9 @@ class JobAdmission;
 
 class JobSystem {
 public:
+    // Process-wide admission for render preparation, preview and export.
+    static JobSystem& application();
+    bool onWorker();
     explicit JobSystem(JobSystemConfig config);
     ~JobSystem();
     JobSystem(const JobSystem&) = delete;

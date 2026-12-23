@@ -1,6 +1,6 @@
 #include "IPreviewer.hpp"
 #include "VideoEngine.hpp"
-#include <Compositing/CompositionBuilder.hpp>
+#include <Composition/CompositionBuilder.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <atomic>
 #include <mutex>
@@ -412,7 +412,7 @@ private:
         };
         playback_->onWakeRender = [this] { render_.setPlaying(true); };
         playback_->onFrameDecoded = [this](DecodedFrame packet) {
-            if (!playback_->isCurrentGeneration(packet.generation)) return;
+            if (!playback_->isCurrentFrame(packet)) return;
             lastPacket_ = std::move(packet);
             applyPendingEffects(false);
             renderPacket();
@@ -526,7 +526,7 @@ private:
 
     void renderPacket() {
         if (!lastPacket_ || !renderEngine_ || !renderEngine_->hasSurface()
-            || !playback_->isCurrentGeneration(lastPacket_->generation)) return;
+            || !playback_->isCurrentFrame(*lastPacket_)) return;
         const auto totalStart = Clock::now();
         const auto& packet = *lastPacket_;
         const bool projectSourceColor = packet.sourceMode && sourceColorGeneration_ != 0
@@ -562,6 +562,7 @@ private:
         } else output.intent = renderer::ColorOutputIntent::CodePreserving;
         auto renderStart = Clock::now();
         lastRendered_ = renderEngine_->renderOutput(request, output, &error);
+        if (!playback_->isCurrentFrame(packet)) return;
         double renderMs = elapsedMs(renderStart);
         bool fallback = false;
         CompositionPlan fallbackPlan;
@@ -607,11 +608,13 @@ private:
             LOG_WARN("IPreviewer: {}", diagnostic);
             notifyListener([diagnostic](Listener& listener) { listener.onRenderDiagnostic(diagnostic); }, packet.generation);
         }
+        // Rendering may have overlapped a plan refresh or another scrub.
+        if (!playback_->isCurrentFrame(packet)) return;
         const auto presentStart = Clock::now();
         const bool presented = renderEngine_->present(lastRendered_);
         const double presentMs = elapsedMs(presentStart);
         recordPlaybackTiming(packet, renderMs, outputMs, presentMs, elapsedMs(totalStart), fallback, presented);
-        if (!presented) return;
+        if (!presented || !playback_->isCurrentFrame(packet)) return;
         const auto generation = packet.generation;
         const double seconds = packet.targetPosition * packet.targetTimeBase.toDouble();
         events_->generation.store(playback_->snapshot().generation, std::memory_order_release);

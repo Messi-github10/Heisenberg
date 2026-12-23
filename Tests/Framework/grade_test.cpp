@@ -1,5 +1,5 @@
-#include <Compositing/Grade/GradeCompiler.hpp>
-#include <Compositing/Grade/ParameterSampler.hpp>
+#include <Composition/Grade/GradeCompiler.hpp>
+#include <Composition/Grade/ParameterSampler.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>

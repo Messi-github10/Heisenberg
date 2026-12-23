@@ -156,6 +156,32 @@ TEST(AudioMixerTest, InvalidMappingsAndMismatchedOrUnpositionedFramesAreSilent) 
     EXPECT_FALSE(AudioMixer::render(spec, -1, 0, std::vector<AudioMixer::Input>{}));
 }
 
+TEST(AudioResamplerTest, ShortWritesAndDrainKeepSeparateChannelPlanes) {
+    AudioFrame input;
+    auto spec = stereo();
+    spec.sampleRate = 44100;
+    input.setSpec(spec);
+    input.setPosition(0);
+    input.setSamples(441, true);
+    for (int i = 0; i < 441; ++i) {
+        input.sampleRw(0, i) = 0.25f;
+        input.sampleRw(1, i) = -0.5f;
+    }
+    AudioResampler converter;
+    auto first = converter.convert(input, stereo());
+    ASSERT_TRUE(first);
+    ASSERT_LT(first->samples(), 480);
+    auto tail = converter.drain();
+    ASSERT_TRUE(tail);
+    EXPECT_EQ(tail->position(), first->samples());
+    EXPECT_EQ(first->samples() + tail->samples(), 480);
+    for (const auto& block : {first, tail})
+        for (int i = 0; i < block->samples(); ++i) {
+            ASSERT_NEAR(block->sampleRo(0, i), 0.25, 0.0001);
+            ASSERT_NEAR(block->sampleRo(1, i), -0.5, 0.0001);
+        }
+}
+
 TEST(AudioResamplerTest, ConversionRetainsSampleTimestampAndResets) {
     AudioResampler resampler;
     auto input = ramp();

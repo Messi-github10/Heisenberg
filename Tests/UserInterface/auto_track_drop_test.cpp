@@ -60,6 +60,39 @@ void leave(TimelineWidget& widget) {
     QApplication::sendEvent(&widget, &event);
 }
 
+TEST(TimelineFirstDropTest, VideoAtFrame52RefreshesMarkersAndPaintsAfterUndoRedo) {
+    EditorSession session;
+    TimelineWidget timeline;
+    timeline.setSession(&session);
+    timeline.setSnappingEnabled(false);
+    timeline.resize(1000, 210);
+    timeline.show();
+    QCoreApplication::processEvents();
+    ASSERT_TRUE(session.importFiles({HEISENBERG_TEST_MEDIA}).isEmpty());
+    const auto ref = QString::fromStdString(session.editor().manifest().entries().front().id);
+    auto mime = payload(session, ref);
+    ASSERT_TRUE(drop(timeline, mime.get(), {368, 40}));
+    const auto id = timeline.selectedClipId().toStdString();
+    ASSERT_FALSE(id.empty());
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) {
+            session.undo();
+            QCoreApplication::processEvents();
+            ASSERT_EQ(session.editor().activeTimeline()->clipById(id), nullptr);
+            session.redo();
+        }
+        QCoreApplication::processEvents();
+        const auto* active = session.editor().activeTimeline();
+        ASSERT_EQ(active->tracks.size(), 1u);
+        ASSERT_EQ(active->tracks.front().clips.size(), 1u);
+        const auto* clip = active->clipById(id);
+        ASSERT_NE(clip, nullptr);
+        EXPECT_EQ(clip->startFrame, 52);
+        EXPECT_EQ(clip->mediaRef, ref.toStdString());
+        EXPECT_FALSE(timeline.grab().isNull());
+    }
+}
+
 class AutoTrackDropTest : public ::testing::Test {
 protected:
     void SetUp() override {

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Preview/VideoEngine.hpp>
-#include <Compositing/EffectGraph/EffectGraph.hpp>
+#include <Composition/EffectGraph/EffectGraph.hpp>
 #include <cstdint>
 #include <functional>
 #include <memory>

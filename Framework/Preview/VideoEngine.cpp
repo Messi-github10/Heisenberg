@@ -1,5 +1,5 @@
 #include "VideoEngine.hpp"
-#include <Compositing/CompositionBuilder.hpp>
+#include <Composition/CompositionBuilder.hpp>
 #include <Models/ProjectCodec.hpp>
 #include <Models/ProjectFile.hpp>
 #include <MultiMedia/Audio/Output/AudioDevice.hpp>
@@ -35,13 +35,14 @@ struct VideoEngine::Impl {
     std::shared_ptr<Lifetime> lifetime = std::make_shared<Lifetime>();
     std::atomic<uint64_t> active{0};
     bool stopping = false, hardware = true, resumeAfterScrub = false;
+    std::optional<uint64_t> resumeGeneration;
     struct Request {
         enum Kind { Close, Source, Timeline, Frame } kind = Close;
         uint64_t generation = 0;
         std::string path;
         CompositionPlan plan;
         int64_t frame = 0;
-        bool scrub = false, resume = false, hardware = true;
+        bool scrub = false, hardware = true;
     };
     std::optional<Request> request;
     struct Queued { DecodedFrame frame; bool urgent = false, eof = false; };
@@ -169,6 +170,7 @@ struct VideoEngine::Impl {
         const auto generation = active.fetch_add(1, std::memory_order_acq_rel) + 1;
         lifetime->generation.store(generation, std::memory_order_release);
         state.generation = generation;
+        resumeGeneration.reset();
         diagnosticUnderruns = diagnosticMissingSamples = diagnosticEmptyVideoPolls = 0;
         diagnosticPresented = diagnosticLateFrames = 0;
         diagnosticMaxLateMs = 0.0;
@@ -233,13 +235,16 @@ struct VideoEngine::Impl {
         stats.videoMs = stats.audioMs = stats.maxTotalMs = 0.0;
     }
     
-    bool execute(int64_t frame, uint64_t generation, bool urgent) {
+    bool execute(int64_t frame, uint64_t generation, bool urgent, bool scrub = false) {
         const auto diagnosticStart = Clock::now();
-        auto video = executor.videoFrame(frame, context(generation));
+        auto access = context(generation);
+        if (scrub) access.scrubTolerance = 0.25;
+        auto video = executor.videoFrame(frame, access);
         if (video.status == CompositionStatus::Cancelled) return false;
         if (!video) { ready = false; fail(generation, video.error); return false; }
         const auto diagnosticVideoEnd = Clock::now();
-        auto audio = executor.audioSamples(plan.settings.audioSamplePosition(frame),
+        CompositionExecutor::AudioResult audio;
+        if (!scrub) audio = executor.audioSamples(plan.settings.audioSamplePosition(frame),
             plan.settings.audioSamplePosition(frame + 1), context(generation));
         if (audio.status == CompositionStatus::Cancelled) return false;
         if (audio.status == CompositionStatus::Failure) {
@@ -255,6 +260,7 @@ struct VideoEngine::Impl {
         { std::lock_guard lock(mutex);
           if (state.generation != generation) return false;
           state.warnings = executor.warnings();
+          if (video.value.degraded || video.value.approximate || audio.degraded) resumeGeneration.reset();
           videoQueue.push_back({std::move(video.value), urgent, false});
           if (sound && audioOutputEnabled && !discardAudio) audioQueue.push_back({sound, generation}); }
         wake();
@@ -275,12 +281,12 @@ struct VideoEngine::Impl {
             if (command) {
                 ++decodeDiagnostics.commands;
                 generation = command->generation;
-                decodeHardware = command->hardware;
                 if (command->kind == Request::Close) { executor.close(); ready = false; continue; }
                 if (command->kind == Request::Source || command->kind == Request::Timeline) {
                     ready = false;
                     CompositionExecutor::Options options;
-                    options.hardwareDecode = decodeHardware;
+                    options.hardwareDecode = command->hardware;
+                    options.parallel = true;
                     options.errorPolicy = CompositionErrorPolicy::Preview;
                     auto opened = command->kind == Request::Source
                         ? executor.openSource(command->path, options, context(generation))
@@ -292,6 +298,7 @@ struct VideoEngine::Impl {
                     const auto& info = opened.value;
                     { std::lock_guard lock(mutex);
                       if (state.generation != generation) continue;
+                      state.planRevision = plan.revision;
                       state.duration = info.duration;
                       state.fps = plan.settings.fps(); state.frameCount = info.frameCount;
                       state.seekable = info.seekable;
@@ -301,25 +308,16 @@ struct VideoEngine::Impl {
                       audioSpec = plan.settings.audioSpec(); }
                     notify(generation, owner->onDurationChanged, info.duration);
                 }
-                // Reset even nearby seek/scrub requests: generation changes must
-                // not retain decoder delay, cached images or resampler history.
-                if (command->kind == Request::Frame) {
-                    CompositionExecutor::Options options;
-                    options.hardwareDecode = decodeHardware;
-                    options.errorPolicy = CompositionErrorPolicy::Preview;
-                    auto opened = sourceMode
-                        ? executor.openSource(plan.tracks.front().clips.front().sourcePath, options, context(generation))
-                        : executor.open(plan, options, context(generation));
-                    if (opened.status == CompositionStatus::Cancelled) continue;
-                    if (!opened) { ready = false; fail(generation, opened.error); continue; }
-                }
+                if (command->kind == Request::Frame && decodeHardware != command->hardware)
+                    executor.setHardwareDecode(command->hardware);
+                decodeHardware = command->hardware;
                 nextFrame = command->frame; eofQueued = false;
                 if (plan.frameCount <= 0) {
                     { std::lock_guard lock(mutex); if (state.generation == generation) state.state = State::Paused; }
                     notify(generation, owner->onStateChanged, State::Paused);
                     continue;
                 }
-                if (!execute(nextFrame, generation, true)) continue;
+                if (!execute(nextFrame, generation, true, command->scrub)) continue;
                 ++nextFrame; ready = true;
                 const auto nextState = command->scrub ? State::Scrubbing : State::Paused;
                 { std::lock_guard lock(mutex);
@@ -329,7 +327,18 @@ struct VideoEngine::Impl {
                   anchorClockLocked(state.currentTime);
                   audioPosition.store(plan.settings.audioSamplePosition(command->frame), std::memory_order_relaxed); }
                 notify(generation, owner->onStateChanged, nextState);
-                if (command->resume && !command->scrub) owner->play();
+                bool resume = false;
+                { std::lock_guard lock(mutex);
+                  if (resumeGeneration == generation && state.state == State::Paused) {
+                      resumeGeneration.reset();
+                      state.state = State::Playing;
+                      anchorClockLocked(state.currentTime);
+                      resume = true;
+                  } }
+                if (resume) {
+                    startAudio();
+                    notify(generation, owner->onStateChanged, State::Playing);
+                }
                 wake();
                 continue;
             }
@@ -356,6 +365,12 @@ void VideoEngine::setTaskDispatcher(TaskDispatcher dispatcher) {
 VideoEngine::Snapshot VideoEngine::snapshot() const {
     std::lock_guard lock(impl_->mutex);
     return impl_->state;
+}
+
+bool VideoEngine::isCurrentFrame(const DecodedFrame& frame) const {
+    std::lock_guard lock(impl_->mutex);
+    return frame.plan && frame.generation == impl_->state.generation &&
+           frame.plan->revision == impl_->state.planRevision;
 }
 
 bool VideoEngine::isCurrentGeneration(uint64_t value) const {
@@ -490,6 +505,9 @@ void VideoEngine::play() {
 }
 
 void VideoEngine::pause() {
+    { std::lock_guard lock(impl_->mutex);
+      impl_->resumeAfterScrub = false;
+      impl_->resumeGeneration.reset(); }
     auto before = snapshot(); if (before.state != State::Playing) return;
     impl_->stopAudio();
     { std::lock_guard lock(impl_->mutex); if (impl_->state.generation != before.generation) return; impl_->state.state = State::Paused; }
@@ -502,14 +520,18 @@ void VideoEngine::togglePlayPause() {
 }
 
 void VideoEngine::requestFrame(int64_t frame, bool scrub, bool resume) {
+    const auto before = snapshot();
+    if (!before.seekable || before.frameCount <= 0) return;
     impl_->stopAudio(); uint64_t generation;
     { std::lock_guard lock(impl_->mutex);
-      if (!impl_->state.seekable || impl_->state.frameCount <= 0 || impl_->stopping) return;
+      if (before.generation != impl_->state.generation || !impl_->state.seekable || impl_->stopping) return;
       generation = impl_->invalidateLocked();
       frame = std::clamp(frame, int64_t{0}, impl_->state.frameCount - 1);
       impl_->state.state = scrub ? State::Scrubbing : State::Loading;
+      if (scrub) impl_->state.currentTime = frame / impl_->state.fps;
       Impl::Request command; command.kind = Impl::Request::Frame; command.generation = generation;
-      command.frame = frame; command.scrub = scrub; command.resume = resume; command.hardware = impl_->hardware;
+      command.frame = frame; command.scrub = scrub; command.hardware = impl_->hardware;
+      if (resume && !scrub) impl_->resumeGeneration = generation;
       impl_->request = std::move(command); }
     impl_->notify(generation, onStateChanged, scrub ? State::Scrubbing : State::Loading);
     impl_->cv.notify_all(); impl_->wake();
@@ -526,8 +548,13 @@ void VideoEngine::beginScrub() {
     const auto value = snapshot();
     if (!value.seekable || value.state == State::Loading || value.state == State::Scrubbing) return;
     impl_->stopAudio();
-    { std::lock_guard lock(impl_->mutex); impl_->resumeAfterScrub = value.state == State::Playing; impl_->state.state = State::Scrubbing; }
-    impl_->notify(value.generation, onStateChanged, State::Scrubbing); impl_->wake();
+    uint64_t generation;
+    { std::lock_guard lock(impl_->mutex);
+      if (value.generation != impl_->state.generation || impl_->stopping) return;
+      impl_->resumeAfterScrub = impl_->state.state == State::Playing;
+      generation = impl_->invalidateLocked();
+      impl_->state.state = State::Scrubbing; }
+    impl_->notify(generation, onStateChanged, State::Scrubbing); impl_->wake();
 }
 
 void VideoEngine::scrubToFrame(int64_t frame) {
@@ -603,7 +630,7 @@ VideoEngine::Pump VideoEngine::pumpFrame(int& waitMs) {
       if (ended) { impl_->state.state = State::Ended; waitMs = -1; } else waitMs = 0;
     }
     impl_->cv.notify_all();
-    if (!ended && isCurrentGeneration(generation) && onFrameDecoded) onFrameDecoded(std::move(packet.frame));
+    if (!ended && isCurrentFrame(packet.frame) && onFrameDecoded) onFrameDecoded(std::move(packet.frame));
     impl_->notify(generation, onPositionChanged, seconds);
     if (ended) {
         impl_->stopAudio(); impl_->notify(generation, onStateChanged, State::Ended);

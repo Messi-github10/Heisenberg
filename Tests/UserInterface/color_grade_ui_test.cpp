@@ -1,8 +1,8 @@
 #include <Backend/EditorSession.hpp>
 #include <MainWidget/ColorGradeDialog.hpp>
 #include <MainWidget/TimelineWidget.hpp>
-#include <Compositing/Grade/ColorGrade.hpp>
-#include <Compositing/Grade/LutLibrary.hpp>
+#include <Composition/Grade/ColorGrade.hpp>
+#include <Composition/Grade/LutLibrary.hpp>
 #include <gtest/gtest.h>
 #include <QApplication>
 #include <QCheckBox>

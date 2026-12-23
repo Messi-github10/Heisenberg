@@ -1,4 +1,4 @@
-#include <Compositing/CompositionBuilder.hpp>
+#include <Composition/CompositionBuilder.hpp>
 #include <Models/BlendMode.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>

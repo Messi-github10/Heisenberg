@@ -17,6 +17,7 @@ public:
 
     // ThreadConfig supplies the worker count, jobs supplies admission limits.
     void start(ThreadConfig threads = {}, JobSystemConfig jobs = {});
+    void startWithApplicationJobs();
     JobSystem& jobs() const;
     // Reference remains valid until stopThread(key) or shutdown().
     DedicatedThread& startThread(ThreadKey key, std::string name, ThreadEntry entry);
@@ -29,7 +30,8 @@ public:
     std::vector<ThreadSnapshot> shutdown(std::function<void()> cancelObsolete = {});
 
 private:
-    std::unique_ptr<JobSystem> jobs_;
+    std::unique_ptr<JobSystem> ownedJobs_;
+    JobSystem* jobs_ = nullptr;
     ThreadRegistry registry_;
     bool stopping_ = false;
 };

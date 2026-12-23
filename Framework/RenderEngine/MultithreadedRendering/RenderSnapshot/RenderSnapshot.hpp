@@ -8,6 +8,7 @@ struct SnapshotLayer {
     std::string trackId, clipId;
     int64_t clipLocalFrame;
     double opacity;
+    std::vector<TemporalPicture> temporal;
 };
 
 struct RenderSnapshot {

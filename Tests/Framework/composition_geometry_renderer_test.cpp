@@ -1,5 +1,5 @@
-#include <Compositing/CompositionPlan.hpp>
-#include <Compositing/Grade/GradeCompiler.hpp>
+#include <Composition/CompositionPlan.hpp>
+#include <Composition/Grade/GradeCompiler.hpp>
 #include <Models/ClipAppearance.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>

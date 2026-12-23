@@ -47,6 +47,9 @@ struct SoftwareDecoder::Impl {
     int pixelFormat_ = AV_PIX_FMT_NONE;
     int64_t startTime_ = 0;
 
+    AVDiscard previous = AVDISCARD_DEFAULT;
+    bool skipping = false;
+    bool drained = false;
     int lastError = 0;
     int record(int result) {
         if (result < 0 && result != AVERROR(EAGAIN) && result != AVERROR_EOF) lastError = result;
@@ -54,6 +57,8 @@ struct SoftwareDecoder::Impl {
     }
 
     void close() {
+        skipping = false;
+        drained = false;
         lastError = 0;
         if (ctx) {
             avcodec_free_context(&ctx);
@@ -217,6 +222,7 @@ std::shared_ptr<AVFrame> SoftwareDecoder::receiveFrame() {
     }
 
     int ret = avcodec_receive_frame(impl_->ctx, raw);
+    impl_->drained = ret == AVERROR_EOF;
     impl_->record(ret);
     if (ret < 0) {
         av_frame_free(&raw);
@@ -231,6 +237,11 @@ std::shared_ptr<AVFrame> SoftwareDecoder::receiveFrame() {
     if (displayPts == AV_NOPTS_VALUE) {
         displayPts = raw->pts;
     }
+    if (displayPts != AV_NOPTS_VALUE && !Stream::canNormalize(displayPts, impl_->startTime_)) {
+        av_frame_free(&raw);
+        impl_->record(AVERROR_INVALIDDATA);
+        return {};
+    }
     raw->time_base = impl_->ctx->pkt_timebase;
     if (displayPts != AV_NOPTS_VALUE) {
         // Keep the zero-based display timestamp in the stream's native units.
@@ -241,11 +252,25 @@ std::shared_ptr<AVFrame> SoftwareDecoder::receiveFrame() {
     return std::shared_ptr<AVFrame>(raw, avframeDeleter);
 }
 
+bool SoftwareDecoder::discardNonReference(bool enabled) {
+    auto* ctx = impl_->ctx;
+    if (!ctx || ctx->codec_id != AV_CODEC_ID_H264 || ctx->thread_count != 1) return false;
+    if (enabled && !impl_->skipping) {
+        impl_->previous = ctx->skip_frame;
+        ctx->skip_frame = AVDISCARD_NONREF;
+    } else if (!enabled && impl_->skipping) ctx->skip_frame = impl_->previous;
+    impl_->skipping = enabled;
+    return true;
+}
+
+bool SoftwareDecoder::drained() const { return impl_->drained; }
+
 int SoftwareDecoder::lastError() const {
     return impl_->lastError;
 }
 
 void SoftwareDecoder::flush() {
+    impl_->drained = false;
     impl_->lastError = 0;
     if (impl_->ctx) {
         avcodec_flush_buffers(impl_->ctx);

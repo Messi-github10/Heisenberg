@@ -1,5 +1,5 @@
 #include <Backend/EditorSession.hpp>
-#include <Compositing/CompositionBuilder.hpp>
+#include <Composition/CompositionBuilder.hpp>
 #include <MainWidget/TimelineWidget.hpp>
 #include <MainWidget/MainWindow.hpp>
 #include <Models/ProjectCodec.hpp>
