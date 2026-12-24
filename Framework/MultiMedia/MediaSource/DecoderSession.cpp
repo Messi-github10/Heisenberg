@@ -3,6 +3,7 @@
 #include "MediaSourceFactory.hpp"
 #include "KeyframeIndex.hpp"
 #include "SeekPolicy.hpp"
+#include <Utiles/Logger/Logger.hpp>
 #include <algorithm>
 #include <chrono>
 #include <Common/Packet.hpp>
@@ -227,6 +228,8 @@ void DecoderSession::openVideo(const Context& context) {
             fail(code == AVERROR(ENOBUFS) ? Reason::Resource : Reason::Backend, "D3D11VA initialization failed", code);
         info_.fallback = "D3D11VA initialization failed (" + std::to_string(code) + ")";
         ++stats_.fallbacks;
+        LOG_WARN("DecoderSession: D3D11VA init failed for '{}' (code {}) — decoding in software",
+                 config_.path, code);
         video_.hardware = false;
     }
     const int code = video_.decoder.open(selected, {DecoderBackend::Software});
@@ -574,6 +577,8 @@ MediaResult<VideoSample> DecoderSession::videoFrame(MediaTime target, const Cont
                 ++stats_.retries;
                 info_.fallback = e.message;
                 ++stats_.fallbacks;
+                LOG_WARN("DecoderSession: D3D11VA decode failed for '{}' ({}) — falling back to software",
+                         config_.path, e.message);
                 info_.backend = Backend::Pending;
                 info_.delivery = Delivery::Pending;
                 video_.decoder.close();

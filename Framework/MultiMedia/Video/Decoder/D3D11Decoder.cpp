@@ -35,6 +35,17 @@ AVCodecID toAVCodecID(CodecParams::ID id) {
     }
 }
 
+bool supportsD3D11VA(const AVCodec* codec) {
+    for (int index = 0;; ++index) {
+        const AVCodecHWConfig* config = avcodec_get_hw_config(codec, index);
+        if (!config) break;
+        if ((config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) &&
+            config->device_type == AV_HWDEVICE_TYPE_D3D11VA)
+            return true;
+    }
+    return false;
+}
+
 void avframeDeleter(AVFrame* frame) {
     av_frame_free(&frame);
 }
@@ -58,7 +69,16 @@ AVPixelFormat selectD3D11Format(AVCodecContext* ctx, const AVPixelFormat* format
             av_buffer_unref(&ref);
             break;
         }
-        frames->initial_pool_size = std::max(48, frames->initial_pool_size);
+        // Grow the pool toward 48 slices for frame retention, but keep the
+        // single D3D11 texture array below the driver's ~4 GB resource cap.
+        // An 8K P010 slice is ~100 MB, so 48 slices (~4.8 GB) cannot be
+        // allocated and D3D11VA fails with E_OUTOFMEMORY.
+        const uint64_t row = (static_cast<uint64_t>(frames->width) *
+            (frames->sw_format == AV_PIX_FMT_P010 ? 2 : 1) + 255) & ~uint64_t{255};
+        const uint64_t sliceBytes = row * ((static_cast<uint64_t>(frames->height) + 31) & ~uint64_t{31}) * 3 / 2;
+        const int budgetSlices = static_cast<int>(std::min<uint64_t>((3ull << 30) / std::max<uint64_t>(sliceBytes, 1), 1024));
+        frames->initial_pool_size = std::min(std::max(frames->initial_pool_size, 48),
+            std::max(frames->initial_pool_size, std::max(budgetSlices, 1)));
         auto* d3d = reinterpret_cast<AVD3D11VAFramesContext*>(frames->hwctx);
         d3d->BindFlags |= D3D11_BIND_DECODER | D3D11_BIND_SHADER_RESOURCE;
         if (!media_source::HardwareDecodeBudget::reserve(*frames, setup.limit)) {
@@ -122,19 +142,21 @@ int D3D11Decoder::open(const Stream& stream) {
     auto* device = pinned.get();
     if (!device) return -2;
 
-    impl_->codec = avcodec_find_decoder(codecId);
-    if (!impl_->codec) return -3;
-    bool supportsD3D11 = false;
-    for (int index = 0;; ++index) {
-        const AVCodecHWConfig* config = avcodec_get_hw_config(impl_->codec, index);
-        if (!config) break;
-        if ((config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) &&
-            config->device_type == AV_HWDEVICE_TYPE_D3D11VA) {
-            supportsD3D11 = true;
-            break;
+    // avcodec_find_decoder() returns the first registered decoder for the
+    // codec, which may be software-only (e.g. libdav1d/libvpx for AV1/VP9).
+    // Prefer the first decoder that can actually run on D3D11VA.
+    {
+        const AVCodec* fallback = nullptr;
+        void* opaque = nullptr;
+        while (const AVCodec* codec = av_codec_iterate(&opaque)) {
+            if (codec->id != codecId || !av_codec_is_decoder(codec)) continue;
+            if (!fallback) fallback = codec;
+            if (supportsD3D11VA(codec)) { impl_->codec = codec; break; }
         }
+        if (!impl_->codec) impl_->codec = fallback;
     }
-    if (!supportsD3D11) { impl_->close(); return -4; }
+    if (!impl_->codec) return -3;
+    if (!supportsD3D11VA(impl_->codec)) { impl_->close(); return -4; }
 
     if (stream.codec.width() <= 0 || stream.codec.height() <= 0 ||
         stream.codec.width() > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
@@ -212,7 +234,12 @@ int D3D11Decoder::open(const Stream& stream) {
     impl_->ctx->hw_device_ctx = av_buffer_ref(impl_->hwDeviceCtx);
     if (!impl_->ctx->hw_device_ctx) { impl_->close(); return AVERROR(ENOMEM); }
     const int result = avcodec_open2(impl_->ctx, impl_->codec, nullptr);
-    if (result < 0) { impl_->close(); return result; }
+    if (result < 0) {
+        LOG_WARN("D3D11Decoder: open failed for {}x{} (result {}, setup error {}, surface limit {} bytes)",
+                 stream.codec.width(), stream.codec.height(), result, impl_->setup.error, impl_->setup.limit);
+        impl_->close();
+        return result;
+    }
     impl_->pixelFormat = AV_PIX_FMT_D3D11;
     impl_->instance = std::move(reservation);
     impl_->open = true;

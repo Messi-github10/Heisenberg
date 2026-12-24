@@ -1,4 +1,5 @@
 #include "HardwareDecodeBudget.hpp"
+#include <Utiles/Logger/Logger.hpp>
 #include <array>
 #include <mutex>
 #include <new>
@@ -59,7 +60,12 @@ bool HardwareDecodeBudget::reserve(AVHWFramesContext& pool, uint64_t byteLimit) 
     const uint64_t row = (pool.width * (pool.sw_format == AV_PIX_FMT_P010 ? 2 : 1) + 255) & ~255;
     const uint64_t bytes = row * ((pool.height + 31) & ~31) * 3 / 2 * pool.initial_pool_size;
     std::lock_guard lock(mutex);
-    if (used.pools >= 8 || used.reservedBytes + bytes > byteLimit) return false;
+    if (used.pools >= 8 || used.reservedBytes + bytes > byteLimit) {
+        LOG_WARN("HardwareDecodeBudget: rejected {}x{} {}surface pool ({} bytes; limit {} bytes, pools {}, reserved {} bytes)",
+                 pool.width, pool.height, pool.initial_pool_size, bytes, byteLimit,
+                 used.pools, used.reservedBytes);
+        return false;
+    }
     auto* ticket = new (std::nothrow) Reservation{bytes};
     if (!ticket) return false;
     ++used.pools;
