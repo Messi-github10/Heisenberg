@@ -366,6 +366,98 @@ TEST(EncodingTest, H264AndH265Mp4RoundTripPreserveBframesTagsAndRealAudioDuratio
     }
 }
 
+TEST(EncodingTest, CodecSendReceiveDiagnosticsDoNotResendAcceptedInput) {
+    int sends = 0;
+    int receives = 0;
+    int packets = 0;
+    CodecIo io{
+        [&](AVCodecContext*, const AVFrame*) {
+            ++sends;
+            return sends == 1 ? AVERROR(EAGAIN) : 0;
+        },
+        [&](AVCodecContext*, AVPacket* packet) {
+            ++receives;
+            if (receives == 1) {
+                check(av_new_packet(packet, 1), "allocate fake packet");
+                packet->pts = 7;
+                return 0;
+            }
+            return AVERROR(EAGAIN);
+        },
+    };
+    auto input = frame();
+    send(nullptr, input.get(), [&](AVPacket&) { ++packets; }, io);
+    EXPECT_EQ(sends, 2);
+    // First send drains the queue (two receive calls: packet + EAGAIN),
+    // the accepted retry drains once more (EAGAIN).
+    EXPECT_EQ(receives, 3);
+    EXPECT_EQ(packets, 1);
+
+    io.sendFrame = [](AVCodecContext*, const AVFrame*) { return AVERROR_EOF; };
+    try {
+        send(nullptr, input.get(), [](AVPacket&) {}, io);
+        FAIL() << "non-drain EOF was accepted";
+    } catch (const EncodingError& error) {
+        EXPECT_EQ(error.code, AVERROR_EOF);
+        EXPECT_EQ(error.operation, NativeOperation::SendFrame);
+        EXPECT_EQ(error.inputAcceptance, InputAcceptance::NotAccepted);
+    }
+}
+
+TEST(EncodingTest, CodecReceiveUnexpectedEofReportsAcceptedInputAndDrainCompletes) {
+    auto input = frame();
+    CodecIo rejectedReceive{
+        [](AVCodecContext*, const AVFrame*) { return 0; },
+        [](AVCodecContext*, AVPacket*) { return AVERROR_EOF; },
+    };
+    try {
+        send(nullptr, input.get(), [](AVPacket&) {}, rejectedReceive);
+        FAIL() << "unexpected pre-drain EOF was accepted";
+    } catch (const EncodingError& error) {
+        EXPECT_EQ(error.code, AVERROR_EOF);
+        EXPECT_EQ(error.operation, NativeOperation::ReceivePacket);
+        EXPECT_EQ(error.inputAcceptance, InputAcceptance::Accepted);
+    }
+
+    int drainSends = 0;
+    int drainReceives = 0;
+    CodecIo draining{
+        [&](AVCodecContext*, const AVFrame* frame) {
+            EXPECT_EQ(frame, nullptr);
+            ++drainSends;
+            return 0;
+        },
+        [&](AVCodecContext*, AVPacket* packet) {
+            if (++drainReceives == 1) {
+                check(av_new_packet(packet, 2), "allocate drain packet");
+                return 0;
+            }
+            return AVERROR_EOF;
+        },
+    };
+    int drainedPackets = 0;
+    send(nullptr, nullptr, [&](AVPacket&) { ++drainedPackets; }, draining);
+    EXPECT_EQ(drainSends, 1);
+    EXPECT_EQ(drainedPackets, 1);
+}
+
+TEST(EncodingTest, VideoSettingsValidateValueInvariantsBeforeOpeningEncoder) {
+    VideoEncoderSettings settings;
+    settings.width = 64;
+    settings.height = 64;
+    settings.bitRate = 1000;
+    settings.maxBitRate = -1;
+    EXPECT_THROW(settings.validate(), std::invalid_argument);
+    settings.maxBitRate = 0;
+    settings.pass = 1;
+    settings.statsPath = "stats.log";
+    settings.codec = VideoEncodingCodec::H265;
+    EXPECT_THROW(settings.validate(), std::invalid_argument);
+    settings.codec = VideoEncodingCodec::H264;
+    settings.pass = 0;
+    settings.validate();
+}
+
 TEST(EncodingTest, MuxerReportsOpenStateAndIoErrors) {
     VideoEncoderSettings settings; settings.width = 64; settings.height = 64;
     VideoEncoder encoder(settings);

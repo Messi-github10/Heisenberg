@@ -17,6 +17,16 @@ struct VideoEncoderSettings {
     int crf = -1; // -1 selects H264=20 / H265=24; otherwise 0..51
     std::string preset = "medium";
     AVRational sampleAspect{1, 1};
+    std::string implementation;
+    uint64_t adapterLuid = 0;
+    int pass = 0;
+    std::string statsPath;
+    int bitRate = 0, maxBitRate = 0;
+    int gop = 0, bFrames = 3, threads = 0;
+
+    // Validates value-level invariants without probing an encoder or changing
+    // the supported codec/backend capability envelope.
+    void validate() const;
 };
 
 // ODT is already applied: RGB is full-range, nonlinear BT.709 R'G'B',
@@ -43,6 +53,9 @@ public:
     EncodedPackets encode(const EncodedRgbFrameView& rgb, int64_t pts);
     // CPU packed RGB24/RGBA/RGBAF32/RGBAF16 only; checks dimensions/stride.
     EncodedPackets encode(const AVFrame& rgb, int64_t pts);
+    // Stateless conversion can run on a worker. Only the owner may submit.
+    static std::shared_ptr<AVFrame> prepare(const AVFrame& rgb, int width, int height, bool nv12 = false);
+    EncodedPackets encodePrepared(const AVFrame& input, int64_t pts);
     // Sends NULL and receives to EOF. Repeated drain is harmless; encode after
     // drain fails. Returned packets retain original B-frame PTS/DTS.
     EncodedPackets drain();

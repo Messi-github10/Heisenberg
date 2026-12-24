@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Project/VideoProject.hpp>
-#include <Composition/EffectGraph/EffectGraph.hpp>
+#include "ExportSession.hpp"
 #include <functional>
 #include <memory>
 #include <optional>
@@ -9,9 +9,6 @@
 #include <vector>
 
 namespace heisenberg {
-
-enum class ExportVideoCodec { H264, H265 };
-enum class ExportState { Idle, Preparing, Rendering, Finalizing, Succeeded, Cancelled, Failed };
 
 struct ExportRequest {
     ProjectSnapshot snapshot;
@@ -23,27 +20,11 @@ struct ExportRequest {
     bool hardwareDecode = false;
     std::optional<effects::EffectGraph> effectGraph;
     bool allowDecodeFallback = true;
+    // When supplied this replaces all legacy output fields.
+    std::optional<ExportConfiguration> configuration;
 };
 
-struct ExportProgress {
-    ExportState state = ExportState::Idle;
-    int64_t completedFrames = 0;
-    int64_t totalFrames = 0;
-    int64_t completedSamples = 0;
-    int64_t totalSamples = 0;
-    double fraction = 0.0;
-};
-
-struct ExportResult {
-    ExportState state = ExportState::Idle;
-    std::string outputPath;
-    std::string stage;
-    std::string error;
-    std::vector<std::string> warnings;
-    bool succeeded() const {
-        return state == ExportState::Succeeded;
-    }
-};
+ExportSessionConfig freezeExport(ExportRequest request);
 
 class ExportEngine {
 public:
@@ -53,6 +34,9 @@ public:
     ExportEngine& operator=(const ExportEngine&) = delete;
 
     bool start(ExportRequest request, std::string* error = nullptr);
+    static PreflightReport preflight(ExportRequest request);
+    bool pause();
+    bool resume();
     void cancel();
     void wait();
     void shutdown();

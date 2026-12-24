@@ -90,6 +90,8 @@ VulkanImageRef RenderedFrame::image() const {
     return storage_ ? storage_->resource.ref(storage_->ready) : VulkanImageRef{};
 }
 
+VulkanImageContext RenderedFrame::readbackContext() const { return storage_->context; }
+
 int64_t RenderedFrame::position() const {
     return storage_ ? storage_->position : 0;
 }

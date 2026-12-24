@@ -3,6 +3,7 @@
 #include <Models/BlendMode.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <Export/ExportEngine.hpp>
+#include <Platform/Vulkan/ReadbackMemory.hpp>
 #include <Preview/VideoEngine.hpp>
 #include <Project/VideoProject.hpp>
 #include <gtest/gtest.h>
@@ -32,6 +33,16 @@ namespace fs = std::filesystem;
 std::string utf8(const fs::path& path) {
     const auto value = path.u8string();
     return {reinterpret_cast<const char*>(value.data()), value.size()};
+}
+TEST(ExportReadbackTest, PrefersCachedCoherentMemoryWithinBufferMask) {
+    VkPhysicalDeviceMemoryProperties properties{};
+    properties.memoryTypeCount = 3;
+    properties.memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    properties.memoryTypes[1].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    properties.memoryTypes[2].propertyFlags = properties.memoryTypes[1].propertyFlags | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    EXPECT_EQ(renderer::readbackMemoryType(properties, 7), 2u);
+    EXPECT_EQ(renderer::readbackMemoryType(properties, 3), 1u);
+    EXPECT_EQ(renderer::readbackMemoryType(properties, 1), UINT32_MAX);
 }
 struct OutputFolder {
     fs::path root = fs::temp_directory_path() / ("heisenberg-export-" + makeUuid());
@@ -87,7 +98,7 @@ struct MediaReadback {
     std::vector<std::vector<uint8_t>> luma;
     std::vector<double> videoTimes;
 };
-MediaReadback readback(const fs::path& path, AVCodecID expectedVideo, int expectedFrames) {
+MediaReadback readback(const fs::path& path, AVCodecID expectedVideo, int expectedFrames, int width=160, int height=120) {
     AVFormatContext* input = nullptr;
     EXPECT_GE(avformat_open_input(&input, utf8(path).c_str(), nullptr, nullptr), 0);
     if (!input) return {};
@@ -100,8 +111,8 @@ MediaReadback readback(const fs::path& path, AVCodecID expectedVideo, int expect
     if (vi < 0 || ai < 0) return {};
     EXPECT_EQ(input->streams[vi]->codecpar->codec_id, expectedVideo);
     EXPECT_EQ(input->streams[ai]->codecpar->codec_id, AV_CODEC_ID_AAC);
-    EXPECT_EQ(input->streams[vi]->codecpar->width, 160);
-    EXPECT_EQ(input->streams[vi]->codecpar->height, 120);
+    EXPECT_EQ(input->streams[vi]->codecpar->width, width);
+    EXPECT_EQ(input->streams[vi]->codecpar->height, height);
     EXPECT_EQ(input->streams[vi]->codecpar->color_space, AVCOL_SPC_BT709);
     EXPECT_EQ(input->streams[vi]->codecpar->color_range, AVCOL_RANGE_MPEG);
     EXPECT_EQ(input->streams[vi]->nb_frames, expectedFrames);
@@ -1167,4 +1178,451 @@ TEST(ExportEngineTest, RefusesInputMediaAsOutput) {
     ASSERT_TRUE(engine.start(request)); engine.wait();
     EXPECT_EQ(engine.result().state, ExportState::Failed);
     EXPECT_NE(engine.result().error.find("input media"), std::string::npos);
+}
+
+TEST(ExportTimelineTest, RationalAbsoluteBoundariesAndMapping) {
+    ExportTimeline clock(360, {30, 1}, {300, 360});
+    EXPECT_EQ(clock.projectFrame(0), 300);
+    EXPECT_EQ(clock.frames(), 60);
+    EXPECT_EQ(clock.sampleStart(48000), 480000);
+    EXPECT_EQ(clock.samples(48000), 96000);
+    ExportTimeline fractional(500000, {30000, 1001}, {0, 500000});
+    const int expected[] = {0, 1602, 3203, 4805, 6406, 8008};
+    for (int i = 0; i <= 5; ++i) EXPECT_EQ(fractional.sampleBoundary(i, 48000), expected[i]);
+    ExportTimeline part(5, {30000, 1001}, {1, 2});
+    EXPECT_EQ(part.samples(48000), 1601);
+    int64_t sum = 0;
+    for (int i = 0; i < 500000; i += 100) {
+        ExportTimeline piece(500000, {30000, 1001}, {i, i + 100});
+        sum += piece.samples(44100);
+    }
+    EXPECT_EQ(sum, fractional.samples(44100));
+    ExportTimeline converted(25, {24, 1}, {1, 25}, Rational(30, 1));
+    EXPECT_EQ(converted.frames(), 30);
+    EXPECT_EQ(converted.projectFrame(0), 1);
+    EXPECT_EQ(converted.projectFrame(1), 1);
+    EXPECT_EQ(converted.projectFrame(29), 24);
+    EXPECT_EQ(converted.sampleBoundary(29, 48000), 46400);
+    EXPECT_THROW(ExportTimeline(24, {24, 1}, {5, 5}), std::invalid_argument);
+    EXPECT_THROW(ExportTimeline(24, {0, 1}, {}), std::invalid_argument);
+    EXPECT_THROW(ExportTimeline(INT64_MAX, {1, 1}, {}, Rational(60, 1)), std::overflow_error);
+}
+
+TEST(ExportSessionTest, InvalidRequestAndCapacityResolveBothFuturesWithoutOutput) {
+    OutputFolder folder;
+    ExportRequest req;
+    req.snapshot = snapshot();
+    req.outputPath = utf8(folder.output());
+    auto c = freezeExport(req);
+    c.output.queueBytes = 1;
+    c.output.targets[0].bitRate = 500000;
+    c.output.targets[0].audio[0].bus = "commentary";
+    ExportSession session(c);
+    auto report = session.preflight();
+    EXPECT_GE(report.errors.size(), 3u);
+    EXPECT_TRUE(fs::is_empty(folder.root));
+    auto done = session.completion();
+    auto ready = session.start();
+    EXPECT_THROW(session.start(), std::logic_error);
+    EXPECT_EQ(ready.get().status, ExportStartStatus::Failed);
+    EXPECT_EQ(done.get().state, ExportState::Failed);
+    session.wait();
+    EXPECT_TRUE(fs::is_empty(folder.root));
+}
+
+TEST(ExportSessionTest, AudioOnlyNonzeroSelectionResamplingAndMetadata) {
+    OutputFolder folder;
+    ExportRequest req;
+    req.snapshot = snapshot(24, false, true, 161);
+    req.outputPath = utf8(folder.root / "audio.m4a");
+    auto c = freezeExport(req);
+    c.output.range = {3, 14};
+    auto& t = c.output.targets.front();
+    t.video = false;
+    t.audio.front().language = "eng";
+    const auto jpeg = contents(fs::path(HEISENBERG_TEST_COVER_MP3).parent_path() / "audio_cover.jpg");
+    t.coverJpeg.assign(jpeg.begin(), jpeg.end());
+    t.audio.push_back({"alternate", "main", "fra", "French", false, 44100, 128000});
+    ExportSession session(c);
+    const auto ready = session.start().get();
+    ASSERT_EQ(ready.status, ExportStartStatus::Ready) << ready.error;
+    const auto result = session.completion().get();
+    ASSERT_TRUE(result.succeeded()) << result.stage << result.error;
+    EXPECT_EQ(result.statistics.renderedFrames, 0);
+    EXPECT_EQ(result.statistics.peakFrames, 0);
+    EXPECT_EQ(result.statistics.completedSamples, 22000);
+    AVFormatContext* f = nullptr;
+    ASSERT_GE(avformat_open_input(&f, req.outputPath.c_str(), nullptr, nullptr), 0);
+    ASSERT_GE(avformat_find_stream_info(f, nullptr), 0);
+    ASSERT_EQ(f->nb_streams, 3u);
+    ASSERT_NE(f->streams[2]->disposition & AV_DISPOSITION_ATTACHED_PIC, 0);
+    EXPECT_EQ(f->streams[2]->attached_pic.size, int(jpeg.size()));
+    for (unsigned i = 0; i < 2; ++i) {
+        auto* s = f->streams[i];
+        EXPECT_EQ(s->codecpar->codec_type, AVMEDIA_TYPE_AUDIO);
+        EXPECT_EQ(s->codecpar->sample_rate, i ? 44100 : 48000);
+        EXPECT_EQ(s->duration, i ? 20212 : 22000);
+        auto* lang = av_dict_get(s->metadata, "language", nullptr, 0);
+        ASSERT_NE(lang, nullptr);
+        EXPECT_STREQ(lang->value, i ? "fra" : "eng");
+        EXPECT_EQ(bool(s->disposition & AV_DISPOSITION_DEFAULT), i == 0);
+    }
+    avformat_close_input(&f);
+    EXPECT_TRUE(folder.noStaging());
+}
+
+TEST(ExportSessionTest, MultiTargetSharesFramesAndKeepsIndependentClocks) {
+    OutputFolder folder;
+    ExportRequest req;
+    req.snapshot = snapshot();
+    req.outputPath = utf8(folder.output());
+    auto c = freezeExport(req);
+    c.output.range = {4, 16};
+    auto second = c.output.targets[0];
+    second.outputPath = utf8(folder.root / "small.mov");
+    second.audio.clear();
+    second.width = 80;
+    second.height = 60;
+    second.frameRate = Rational(30, 1);
+    c.output.targets.push_back(second);
+    double previous = 0;
+    ExportSession session(c, {[&](const ExportProgress& p) {
+                              EXPECT_GE(p.fraction, previous);
+                              previous = p.fraction;
+                              if (p.state != ExportState::Succeeded) EXPECT_LT(p.fraction, 1);
+                              if (p.state == ExportState::Committing) EXPECT_FALSE(session.cancel());
+                          }});
+    const auto start = session.start().get();
+    ASSERT_EQ(start.status, ExportStartStatus::Ready) << start.error;
+    EXPECT_EQ(start.resolved.targets[0].encoder, "libx264");
+    session.wait();
+    const auto result = session.result();
+    ASSERT_TRUE(result.succeeded()) << result.stage << result.error;
+    EXPECT_EQ(result.statistics.renderedFrames, 12);
+    EXPECT_EQ(result.statistics.peakFrames, 2);
+    EXPECT_LE(result.statistics.peakQueueBytes, c.output.queueBytes);
+    EXPECT_EQ(result.statistics.targets[1].video.accepted, 15);
+    EXPECT_EQ(result.statistics.completedSamples, 24000);
+    EXPECT_EQ(readback(folder.output(), AV_CODEC_ID_H264, 12).pictures, 12);
+    AVFormatContext* f = nullptr;
+    ASSERT_GE(avformat_open_input(&f, second.outputPath.c_str(), nullptr, nullptr), 0);
+    ASSERT_GE(avformat_find_stream_info(f, nullptr), 0);
+    ASSERT_EQ(f->nb_streams, 1u);
+    EXPECT_EQ(f->streams[0]->nb_frames, 15);
+    EXPECT_EQ(f->streams[0]->codecpar->width, 80);
+    EXPECT_EQ(f->streams[0]->codecpar->height, 60);
+    avformat_close_input(&f);
+    EXPECT_TRUE(folder.noStaging());
+}
+
+TEST(ExportSessionTest, PausedOutputIsReservedAndCancelWakesWaiters) {
+    OutputFolder folder;
+    ExportRequest req;
+    req.snapshot = snapshot();
+    req.outputPath = utf8(folder.output());
+    auto c = freezeExport(req);
+    c.output.targets.front().video = false;
+    std::promise<void> paused;
+    std::atomic<int> terminal{0};
+    ExportSession session(c, {[&](const ExportProgress& p) {
+                                  if (p.state == ExportState::Running && !p.completedSamples)
+                                      EXPECT_TRUE(session.pause());
+                                  if (p.state == ExportState::Paused) paused.set_value();
+                              },
+                              [&](const auto&) {
+                                  ++terminal;
+                                  session.wait();
+                              }});
+    ASSERT_EQ(session.start().get().status, ExportStartStatus::Ready);
+    ASSERT_EQ(paused.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    ExportSession other(c);
+    EXPECT_EQ(other.start().get().status, ExportStartStatus::Failed);
+    EXPECT_NE(other.completion().get().error.find("in use"), std::string::npos);
+    EXPECT_TRUE(session.cancel());
+    session.wait();
+    EXPECT_EQ(session.result().state, ExportState::Cancelled);
+    EXPECT_EQ(terminal, 1);
+    EXPECT_TRUE(fs::is_empty(folder.root));
+}
+
+TEST(ExportSessionTest, PauseResumeAndPartialCommitPreserveExternalTarget) {
+    OutputFolder folder;
+    ExportRequest req;
+    req.snapshot = snapshot(8);
+    req.outputPath = utf8(folder.output());
+    auto c = freezeExport(req);
+    c.output.maxFramesInFlight = 1;
+    auto second = c.output.targets[0];
+    const auto external = folder.root / "new.mp4";
+    second.outputPath = utf8(external);
+    second.overwrite = true;
+    c.output.targets.push_back(second);
+    bool paused = false;
+    ExportSession session(c, {[&](const ExportProgress& p) {
+                              if (p.state == ExportState::Running && p.completedFrames == 1 && !paused)
+                                  EXPECT_TRUE(session.pause());
+                              if (p.state == ExportState::Paused) {
+                                  paused = true;
+                                  EXPECT_TRUE(session.resume());
+                              }
+                              if (p.state == ExportState::Finalizing) std::ofstream(external) << "keep";
+                          }});
+    ASSERT_EQ(session.start().get().status, ExportStartStatus::Ready);
+    session.wait();
+    EXPECT_TRUE(paused);
+    auto r = session.result();
+    EXPECT_EQ(r.stage, "commit") << r.error;
+    EXPECT_EQ(r.state, ExportState::Failed);
+    EXPECT_TRUE(r.targets.at(0).committed);
+    EXPECT_FALSE(r.targets.at(1).committed);
+    EXPECT_EQ(r.statistics.peakFrames, 1);
+    EXPECT_EQ(contents(external), "keep");
+    EXPECT_TRUE(folder.noStaging());
+    EXPECT_EQ(readback(folder.output(), AV_CODEC_ID_H264, 8).pictures, 8);
+}
+
+TEST(ExportSessionTest, TwoPassReplaysFrozenVideoAndIncludesAudioOnlyOnce) {
+    OutputFolder folder;
+    ExportRequest request;
+    request.snapshot = snapshot();
+    request.outputPath = utf8(folder.output());
+    auto config = freezeExport(request);
+    auto& output = config.output.targets[0];
+    output.bitRate = 180000;
+    output.crf.reset();
+    output.twoPass = true;
+    double previous = 0;
+    ExportSession session(config, {[&](const ExportProgress& p) {
+                              EXPECT_GE(p.fraction, previous);
+                              if (p.pass == 1) {
+                                  EXPECT_EQ(p.completedSamples, 0);
+                                  EXPECT_FALSE(fs::exists(folder.output()));
+                              }
+                              previous = p.fraction;
+                          }});
+    auto started = session.start().get();
+    ASSERT_EQ(started.status, ExportStartStatus::Ready) << started.error;
+    session.wait();
+    auto result = session.result();
+    ASSERT_TRUE(result.succeeded()) << result.stage << result.error;
+    EXPECT_EQ(result.statistics.pass, 2);
+    EXPECT_EQ(result.statistics.renderedFrames, 48);
+    EXPECT_EQ(result.statistics.completedSamples, 48000);
+    EXPECT_EQ(readback(folder.output(), AV_CODEC_ID_H264, 24).pictures, 24);
+    EXPECT_TRUE(folder.noStaging());
+}
+
+TEST(ExportSessionTest, QueueCancellationDoesNotRequireActiveSessionsToResume) {
+    OutputFolder folder;
+    ExportRequest request;
+    request.snapshot = snapshot(8, false);
+    request.outputPath = utf8(folder.output());
+    auto c = freezeExport(request);
+    c.output.targets.front().video = false;
+    std::array<std::unique_ptr<ExportSession>, 2> running;
+    std::array<std::promise<void>, 2> signals;
+    for (int i = 0; i < 2; ++i) {
+        c.output.targets.front().outputPath = utf8(folder.root / (std::to_string(i) + ".mp4"));
+        ExportCallbacks callbacks;
+        callbacks.progress = [&, i](const ExportProgress& p) {
+            if (p.state == ExportState::Running) running[i]->pause();
+            if (p.state == ExportState::Paused) signals[i].set_value();
+        };
+        running[i] = std::make_unique<ExportSession>(c, callbacks);
+        running[i]->start();
+        ASSERT_EQ(signals[i].get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    }
+    c.output.targets.front().outputPath = request.outputPath;
+    ExportSession queued(c);
+    auto ready = queued.start();
+    EXPECT_TRUE(queued.cancel());
+    EXPECT_EQ(ready.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    for (auto& s : running) s->cancel();
+    EXPECT_EQ(ready.get().status, ExportStartStatus::Cancelled);
+    EXPECT_EQ(queued.completion().get().state, ExportState::Cancelled);
+    EXPECT_TRUE(queued.result().failures.empty()); // cancellation is not a failure record
+    for (auto& s : running) s->wait();
+    EXPECT_TRUE(fs::is_empty(folder.root));
+}
+
+TEST(ExportSessionTest, IndependentTrackRoutesAndTimedTextAreClippedToSelection) {
+    OutputFolder folder;
+    ExportRequest request;
+    request.snapshot = snapshot();
+    request.outputPath = utf8(folder.output());
+    auto c = freezeExport(request);
+    auto& target = c.output.targets.front();
+    c.output.range = {4, 16};
+    target.audio = {{"dialogue", "track:video", "eng", "Dialogue", true},
+                    {"music", "track:audio", "fra", "Music", false}};
+    target.subtitles.push_back({"captions", "eng", "English", {{0, 2, "discard"}, {3, 8, "intro"}, {11, 18, "end"}}});
+    ExportSession session(c);
+    auto ready = session.start().get();
+    ASSERT_EQ(ready.status, ExportStartStatus::Ready) << ready.error;
+    auto result = session.completion().get();
+    ASSERT_TRUE(result.succeeded()) << result.stage << " " << result.error;
+    AVFormatContext* f = nullptr;
+    ASSERT_GE(avformat_open_input(&f, request.outputPath.c_str(), nullptr, nullptr), 0);
+    ASSERT_GE(avformat_find_stream_info(f, nullptr), 0);
+    ASSERT_EQ(f->nb_streams, 4u);
+    EXPECT_EQ(f->streams[3]->codecpar->codec_id, AV_CODEC_ID_MOV_TEXT);
+    std::vector<std::string> cues;
+    std::vector<int64_t> starts;
+    std::array<std::vector<uint8_t>, 2> packets;
+    auto* packet = av_packet_alloc();
+    while (av_read_frame(f, packet) >= 0) {
+        if (packet->stream_index == 3 && packet->size > 2) {
+            cues.emplace_back(reinterpret_cast<char*>(packet->data + 2), packet->size - 2);
+            starts.push_back(av_rescale_q(packet->pts, f->streams[3]->time_base, {1, 24}));
+        } else if (packet->stream_index == 1 || packet->stream_index == 2) {
+            auto& data = packets[packet->stream_index - 1];
+            data.insert(data.end(), packet->data, packet->data + packet->size);
+        }
+        av_packet_unref(packet);
+    }
+    EXPECT_FALSE(packets[0].empty());
+    EXPECT_FALSE(packets[1].empty());
+    EXPECT_NE(packets[0], packets[1]);
+    EXPECT_EQ(cues, (std::vector<std::string>{"intro", "end"}));
+    EXPECT_EQ(starts, (std::vector<int64_t>{0, 7}));
+    av_packet_free(&packet);
+    avformat_close_input(&f);
+}
+
+TEST(ExportSessionTest, BackendAttemptsStayWithinPermissionAndPreserveStream) {
+    OutputFolder folder;
+    ExportRequest request;
+    request.snapshot = snapshot(12);
+    request.outputPath = utf8(folder.output());
+    auto config = freezeExport(request);
+    auto& target = config.output.targets[0];
+    target.backend = EncoderBackend::NVENC;
+    EXPECT_FALSE(preflight(config).ok()); // explicit CRF cannot be mapped to CQ
+    target.allowSoftwareFallback = true;
+    ASSERT_TRUE(preflight(config).ok());
+    target.adapterLuid = UINT64_MAX;
+    EXPECT_FALSE(preflight(config).ok());
+    target.adapterLuid.reset();
+    target.crf.reset();
+    target.width = 640;
+    target.height = 480;
+    target.bitRate = 1500000;
+    target.bFrames = 0;
+    target.overwrite = true;
+    for (auto backend : {EncoderBackend::NVENC, EncoderBackend::AMF, EncoderBackend::QSV}) {
+        target.backend = backend;
+        ExportSession session(config);
+        const auto ready = session.start().get();
+        ASSERT_EQ(ready.status, ExportStartStatus::Ready) << ready.error;
+        const auto& actual = ready.resolved.targets.front();
+        ASSERT_FALSE(actual.attempts.empty());
+        EXPECT_EQ(actual.encoder, actual.attempts.back().candidate.name);
+        EXPECT_EQ(actual.encoderLuid.has_value(), actual.encoder != "libx264");
+        for (const auto& attempt : actual.attempts)
+            RecordProperty(attempt.candidate.name, attempt.error.empty() ? "opened" : attempt.error);
+        session.wait();
+        ASSERT_TRUE(session.result().succeeded()) << actual.encoder << " " << session.result().error;
+        EXPECT_EQ(readback(folder.output(), AV_CODEC_ID_H264, 12, 640, 480).pictures, 12);
+    }
+}
+
+TEST(ExportSessionTest, PreflightProtectsHardLinksAndRechecksSourceAtStart) {
+    OutputFolder folder;
+    const auto original = folder.root / "source.mp4";
+    fs::copy_file(HEISENBERG_PLAYLIST_CLIP_A, original);
+    fs::create_hard_link(original, folder.output());
+    ExportRequest request;
+    request.snapshot = snapshot(2, true, false);
+    request.outputPath = utf8(folder.output());
+    request.overwrite = true;
+    auto config = freezeExport(request);
+    config.protectedPaths.push_back(utf8(original));
+    EXPECT_FALSE(preflight(config).ok());
+    EXPECT_FALSE(fs::is_empty(folder.root));
+    EXPECT_TRUE(folder.noStaging());
+    auto& clip = config.plan.tracks.front().clips.front();
+    clip.sourcePath = utf8(original);
+    clip.fileVersion = clip.sourceVersion = 0;
+    config.output.targets.front().outputPath = utf8(folder.root / "separate.mp4");
+    ExportSession session(config);
+    ASSERT_TRUE(session.preflight().ok());
+    std::ofstream(original, std::ios::app | std::ios::binary) << "change";
+    EXPECT_EQ(session.start().get().status, ExportStartStatus::Failed);
+    EXPECT_NE(session.completion().get().error.find("changed input"), std::string::npos);
+    EXPECT_FALSE(fs::exists(folder.root / "separate.mp4"));
+    EXPECT_TRUE(folder.noStaging());
+}
+
+TEST(ExportSessionTest, SelectionMatchesLosslessFullReferenceAndSingleSlot) {
+    OutputFolder folder;
+    ExportRequest request;
+    request.snapshot = snapshot(24);
+    request.outputPath = utf8(folder.output());
+    request.crf = 0;
+    auto config = freezeExport(request);
+    config.output.maxFramesInFlight = 1;
+    ExportSession baseline(config);
+    ASSERT_EQ(baseline.start().get().status, ExportStartStatus::Ready);
+    baseline.wait();
+    ASSERT_TRUE(baseline.result().succeeded()) << baseline.result().error;
+    auto reference = readback(folder.output(), AV_CODEC_ID_H264, 24);
+    config.output.maxFramesInFlight = 3;
+    config.output.range = {5, 19};
+    config.output.targets.front().overwrite = true;
+    ExportSession selected(config);
+    ASSERT_EQ(selected.start().get().status, ExportStartStatus::Ready);
+    selected.wait();
+    ASSERT_TRUE(selected.result().succeeded()) << selected.result().error;
+    EXPECT_EQ(selected.progress().completedSamples, 28000);
+    EXPECT_EQ(selected.progress().peakFrames, 3);
+    auto actual = readback(folder.output(), AV_CODEC_ID_H264, 14);
+    ASSERT_EQ(actual.luma.size(), 14u);
+    ASSERT_EQ(reference.luma.size(), 24u);
+    for (int i = 0; i < 14; ++i) {
+        EXPECT_EQ(actual.luma[i], reference.luma[i + 5]);
+        EXPECT_NEAR(actual.videoTimes[i], double(i) / 24, 0.00001);
+    }
+}
+
+TEST(ExportSessionTest, FailureAfterReadyPreservesOriginalAndPublishesOnce) {
+    OutputFolder folder;
+    std::ofstream(folder.output()) << "original";
+    ExportRequest request;
+    request.snapshot = snapshot(2, true, false);
+    request.outputPath = utf8(folder.output());
+    request.overwrite = true;
+    auto config = freezeExport(request);
+    auto& clip = config.plan.tracks.front().clips.front();
+    clip.trimStartFrame = 10000;
+    int finished = 0;
+    ExportSession session(config, {{}, [&](const auto& result) {
+                                       ++finished;
+                                       EXPECT_EQ(result.state, ExportState::Failed);
+                                   }});
+    EXPECT_EQ(session.start().get().status, ExportStartStatus::Ready);
+    session.wait();
+    EXPECT_EQ(finished, 1);
+    EXPECT_EQ(session.result().state, ExportState::Failed);
+    EXPECT_EQ(session.result().stage, "render");
+    EXPECT_LT(session.progress().fraction, 1);
+    EXPECT_EQ(contents(folder.output()), "original");
+    EXPECT_TRUE(folder.noStaging());
+}
+
+TEST(ExportSessionTest, StructuredFailurePreservesFirstErrorAndRejectsLaterCancellation) {
+    ExportSessionConfig config;
+    config.preparationError = "synthetic plan failure";
+    ExportSession session(config);
+    const auto ready = session.start().get();
+    EXPECT_EQ(ready.status, ExportStartStatus::Failed);
+    session.wait();
+    const auto final = session.result();
+    EXPECT_EQ(final.state, ExportState::Failed);
+    EXPECT_FALSE(final.error.empty());
+    ASSERT_EQ(final.failures.size(), 1u);
+    EXPECT_EQ(final.failures.front().stage, "prepare");
+    EXPECT_EQ(final.failures.front().message, final.error);
+    // Cancellation after a decisive failure must not rewrite the outcome.
+    EXPECT_FALSE(session.cancel());
+    EXPECT_EQ(session.result().state, ExportState::Failed);
 }

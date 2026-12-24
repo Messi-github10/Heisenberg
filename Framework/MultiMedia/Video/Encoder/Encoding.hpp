@@ -18,9 +18,31 @@ namespace heisenberg {
 
 // Encoding APIs throw invalid_argument for invalid input and EncodingError for
 // FFmpeg/IO/state failures. No destructor throws or implicitly finishes output.
+enum class NativeOperation {
+    Unknown,
+    CodecParameters,
+    SendFrame,
+    ReceivePacket,
+    Drain,
+};
+
+enum class InputAcceptance {
+    NotApplicable,
+    NotAccepted,
+    Accepted,
+    Unknown,
+};
+
 class EncodingError : public std::runtime_error {
 public:
-    explicit EncodingError(const std::string& message) : std::runtime_error(message) {}
+    // The two-argument form remains source-compatible with existing callers.
+    explicit EncodingError(const std::string& message, int code = 0,
+                           NativeOperation operation = NativeOperation::Unknown,
+                           InputAcceptance inputAcceptance = InputAcceptance::NotApplicable)
+        : std::runtime_error(message), code(code), operation(operation), inputAcceptance(inputAcceptance) {}
+    int code;
+    NativeOperation operation;
+    InputAcceptance inputAcceptance;
 };
 
 // Owns a complete AVPacket including side data. Timestamps remain in timeBase().

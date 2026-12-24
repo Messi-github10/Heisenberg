@@ -7,7 +7,10 @@
 #include <memory>
 
 class QWidget;
-class QProgressDialog;
+class QDialog;
+class QProgressBar;
+class QLabel;
+class QPushButton;
 namespace heisenberg::ui {
 class EditorSession;
 class PlayerController;
@@ -32,7 +35,11 @@ private:
     PlayerController* player_;
     ExportEngine engine_;
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
-    QPointer<QProgressDialog> progressDialog_;
+    QPointer<QDialog> progressDialog_;
+    QPointer<QProgressBar> progressBar_;
+    QPointer<QLabel> status_;
+    QPointer<QPushButton> pause_;
+    uint64_t activeSession_ = 0;
     bool shutdown_ = false;
 };
 } // namespace heisenberg::ui

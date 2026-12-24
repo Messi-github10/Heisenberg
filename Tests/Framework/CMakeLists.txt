@@ -296,6 +296,7 @@ add_executable(HeisenbergFrameworkTests
     logger_concurrency_test.cpp
     independent_audio_engine_test.cpp
     export_engine_test.cpp
+    export_output_test.cpp
     grade_test.cpp
     encoding_test.cpp
     composition_executor_test.cpp

@@ -1,3 +1,7 @@
+add_executable(ExportBenchmark EXCLUDE_FROM_ALL Export/ExportBenchmark.cpp)
+target_link_libraries(ExportBenchmark PRIVATE HeisenbergFramework)
+heisenberg_deploy_runtime(ExportBenchmark)
+
 add_executable(DecodeBenchmark EXCLUDE_FROM_ALL DecodeBenchmark.cpp)
 target_link_libraries(DecodeBenchmark PRIVATE HeisenbergFramework d3d12)
 heisenberg_deploy_runtime(DecodeBenchmark)
@@ -14,6 +18,10 @@ if(DECODE_MLT_SOURCE AND DECODE_MLT_BUILD)
     target_include_directories(DecodeMLT PRIVATE ${DECODE_PTHREAD_INCLUDE} "${DECODE_MLT_SOURCE}/src"
         "${DECODE_MLT_BUILD}/src/framework" "${DECODE_MLT_BUILD}/src")
     target_link_libraries(DecodeMLT PRIVATE "${DECODE_MLT_LIBRARY}")
+    add_executable(ExportMLT EXCLUDE_FROM_ALL Export/MltExportAdapter.cpp)
+    target_include_directories(ExportMLT PRIVATE ${DECODE_PTHREAD_INCLUDE} "${DECODE_MLT_SOURCE}/src"
+        "${DECODE_MLT_BUILD}/src/framework" "${DECODE_MLT_BUILD}/src")
+    target_link_libraries(ExportMLT PRIVATE "${DECODE_MLT_LIBRARY}")
 endif()
 
 add_executable(PerformanceTest Test.cpp)

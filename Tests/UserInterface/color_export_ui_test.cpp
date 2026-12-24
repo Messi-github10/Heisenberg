@@ -12,6 +12,7 @@
 #include <QSpinBox>
 #include <QMouseEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QTimer>
 
 namespace {
@@ -188,6 +189,18 @@ TEST(ExportUiTest, CodecDefaultsFollowSelectionAndKeepCustomCrf) {
         auto* dialog = parent.findChild<QDialog*>("exportTimelineDialog"); ASSERT_NE(dialog, nullptr);
         auto* codec = dialog->findChild<QComboBox*>("exportCodec"); ASSERT_NE(codec, nullptr);
         auto* crf = dialog->findChild<QSpinBox*>("exportCrf"); ASSERT_NE(crf, nullptr);
+        auto* streams = dialog->findChild<QComboBox*>("exportStreams");
+        auto* begin = dialog->findChild<QLineEdit*>("exportFirstFrame");
+        auto* end = dialog->findChild<QLineEdit*>("exportEndFrame");
+        ASSERT_TRUE(streams && begin && end);
+        EXPECT_EQ(begin->text(), "0");
+        EXPECT_EQ(end->text().toLongLong(),session.editor().activeTimeline()->totalFrames());
+        streams->setCurrentIndex(2);
+        EXPECT_FALSE(codec->isEnabled());
+        EXPECT_FALSE(crf->isEnabled());
+        streams->setCurrentIndex(1);
+        EXPECT_TRUE(codec->isEnabled());
+        EXPECT_TRUE(crf->isEnabled());
         EXPECT_EQ(crf->value(), 20);
         codec->setCurrentIndex(1); EXPECT_EQ(crf->value(), 24);
         codec->setCurrentIndex(0); EXPECT_EQ(crf->value(), 20);

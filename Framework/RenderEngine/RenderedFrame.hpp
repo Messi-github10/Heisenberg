@@ -42,6 +42,8 @@ private:
 
     struct Storage;
     std::shared_ptr<Storage> storage_;
+    platform::VulkanImageContext readbackContext() const;
+    friend class ReadbackPool;
     friend class RenderEngine;
 };
 

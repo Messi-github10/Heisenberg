@@ -31,15 +31,18 @@ struct CodecParameters::Impl {
     ~Impl() { avcodec_parameters_free(&parameters); }
 };
 CodecParameters::CodecParameters(const AVCodecContext& context) : impl_(std::make_unique<Impl>()) {
-    check(avcodec_parameters_from_context(impl_->parameters, &context), "avcodec_parameters_from_context");
+    check(avcodec_parameters_from_context(impl_->parameters, &context), "avcodec_parameters_from_context",
+          NativeOperation::CodecParameters);
 }
 CodecParameters::CodecParameters(const AVCodecParameters& parameters) : impl_(std::make_unique<Impl>()) {
-    check(avcodec_parameters_copy(impl_->parameters, &parameters), "avcodec_parameters_copy");
+    check(avcodec_parameters_copy(impl_->parameters, &parameters), "avcodec_parameters_copy",
+          NativeOperation::CodecParameters);
 }
 CodecParameters::~CodecParameters() = default;
 CodecParameters::CodecParameters(const CodecParameters& other) : impl_(std::make_unique<Impl>()) {
     if (!other.native()) throw EncodingError("copy of moved-from codec parameters");
-    check(avcodec_parameters_copy(impl_->parameters, other.native()), "avcodec_parameters_copy");
+    check(avcodec_parameters_copy(impl_->parameters, other.native()), "avcodec_parameters_copy",
+          NativeOperation::CodecParameters);
 }
 CodecParameters& CodecParameters::operator=(const CodecParameters& other) {
     if (this != &other) { CodecParameters copy(other); impl_.swap(copy.impl_); }

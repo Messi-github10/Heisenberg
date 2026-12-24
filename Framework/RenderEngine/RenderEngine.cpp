@@ -1,4 +1,5 @@
 #include "RenderEngine.hpp"
+#include <Platform/Vulkan/ReadbackMemory.hpp>
 #include "Color/ColorConfiguration.hpp"
 #include "Color/ColorSpaceUtils.hpp"
 #include <Composition/EffectGraph/EffectGraph.hpp>
@@ -736,16 +737,7 @@ std::shared_ptr<AVFrame> RenderEngine::download(
         VkPhysicalDeviceMemoryProperties props;
         vkGetPhysicalDeviceMemoryProperties(impl_->context.physicalDevice, &props);
 
-        uint32_t type = UINT32_MAX;
-        for (uint32_t i = 0; i < props.memoryTypeCount; ++i) {
-            if ((req.memoryTypeBits & (1u << i)) &&
-                (props.memoryTypes[i].propertyFlags &
-                 (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
-                    (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
-                type = i;
-                break;
-            }
-        }
+        const auto type = readbackMemoryType(props, req.memoryTypeBits);
         require(type != UINT32_MAX, "No coherent readback memory");
 
         VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};

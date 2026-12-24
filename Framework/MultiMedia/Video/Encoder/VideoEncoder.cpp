@@ -1,6 +1,8 @@
 #include "VideoEncoder.hpp"
+#include "Backend/EncoderDevice.hpp"
 #include "EncoderInternal.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -23,16 +25,24 @@ int pixelBytes(EncodedRgbFormat format) {
     }
     throw std::invalid_argument("unsupported RGB format");
 }
-double half(const uint8_t* data) {
-    uint16_t bits;
-    std::memcpy(&bits, data, sizeof(bits));
+double unpackHalf(uint16_t bits) {
     const unsigned exponent = (bits >> 10) & 31;
     const unsigned fraction = bits & 1023;
     double value;
-    if (exponent == 31) throw std::invalid_argument("RGB half contains NaN/Inf");
+    if (exponent == 31) return std::numeric_limits<double>::quiet_NaN();
     if (exponent == 0) value = std::ldexp(static_cast<double>(fraction), -24);
     else value = std::ldexp(1.0 + fraction / 1024.0, static_cast<int>(exponent) - 15);
     return (bits & 0x8000) ? -value : value;
+}
+double half(const uint8_t* data) {
+    static const auto values = [] {
+        std::array<float, 65536> table;
+        for (size_t i = 0; i < table.size(); ++i) table[i] = static_cast<float>(unpackHalf(uint16_t(i)));
+        return table;
+    }();
+    uint16_t bits;
+    std::memcpy(&bits, data, sizeof(bits));
+    return values[bits];
 }
 double component(const uint8_t* data, EncodedRgbFormat format, int index) {
     double result;
@@ -50,12 +60,32 @@ uint8_t quantize(double value, int low, int high) {
 }
 }
 
+void VideoEncoderSettings::validate() const {
+    require(width > 0 && height > 0 && !(width & 1) && !(height & 1),
+            "YUV420p requires positive even dimensions");
+    timeBase(frameRate);
+    timeBase(sampleAspect);
+    require(crf >= -1 && crf <= 51, "CRF must be -1 or 0..51");
+    require(!preset.empty(), "preset must not be empty");
+    require(codec == VideoEncodingCodec::H264 || codec == VideoEncodingCodec::H265,
+            "unsupported video codec");
+    require(bitRate >= 0 && maxBitRate >= 0, "video rates must not be negative");
+    require(!bitRate || crf < 0, "Conflicting video rate controls");
+    require(gop >= 0 && bFrames >= 0 && threads >= 0, "video encoder counts must not be negative");
+    require(pass >= 0 && pass <= 2, "video pass must be 0, 1, or 2");
+    if (pass) {
+        require(codec == VideoEncodingCodec::H264 && bitRate > 0 && !statsPath.empty(),
+                "Invalid two-pass configuration");
+    }
+}
+
 struct VideoEncoder::Impl {
     CodecPtr context;
-    FramePtr yuv;
+
     bool drained = false, failed = false;
     int64_t lastPts = -1;
     explicit Impl(const VideoEncoderSettings& settings) {
+        settings.validate();
         require(settings.width > 0 && settings.height > 0 && !(settings.width & 1) && !(settings.height & 1),
                 "YUV420p requires positive even dimensions");
         encoding_detail::timeBase(settings.frameRate);
@@ -65,82 +95,127 @@ struct VideoEncoder::Impl {
         require(settings.codec == VideoEncodingCodec::H264 || settings.codec == VideoEncodingCodec::H265,
                 "unsupported video codec");
         const bool hevc = settings.codec == VideoEncodingCodec::H265;
-        const AVCodec* codec = avcodec_find_encoder_by_name(hevc ? "libx265" : "libx264");
-        if (!codec) throw EncodingError(hevc ? "libx265 encoder unavailable" : "libx264 encoder unavailable");
+        const auto software = hevc ? "libx265" : "libx264";
+        const auto name = settings.implementation.empty() ? std::string(software) : settings.implementation;
+        const bool hardware = name != software;
+        const AVCodec* codec = avcodec_find_encoder_by_name(name.c_str());
+        if (!codec || codec->id != (hevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264))
+            throw EncodingError(name + " unavailable or wrong codec");
+        require(settings.bitRate >= 0 && (!settings.bitRate || settings.crf < 0), "Conflicting video rate controls");
+        require(!hardware || settings.bitRate > 0, "Hardware encoder requires a target bit rate");
         context.reset(avcodec_alloc_context3(codec));
         if (!context) throw std::bad_alloc();
+        if (hardware) {
+            if (!settings.adapterLuid) throw EncodingError("Missing hardware encoder adapter");
+            bindEncoderDevice(*context, name, settings.adapterLuid);
+        }
         context->width = settings.width;
         context->height = settings.height;
         context->time_base = av_inv_q(settings.frameRate);
         context->framerate = settings.frameRate;
         context->sample_aspect_ratio = settings.sampleAspect;
-        context->pix_fmt = AV_PIX_FMT_YUV420P;
+        context->pix_fmt = hardware ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
+        context->thread_count = settings.threads;
+        if (settings.bitRate) context->bit_rate = settings.bitRate;
+        if (settings.maxBitRate) {
+            context->rc_max_rate = settings.maxBitRate;
+            context->rc_buffer_size = settings.maxBitRate;
+        }
         context->color_range = AVCOL_RANGE_MPEG;
         context->colorspace = AVCOL_SPC_BT709;
         context->color_primaries = AVCOL_PRI_BT709;
         context->color_trc = AVCOL_TRC_BT709;
         context->chroma_sample_location = AVCHROMA_LOC_CENTER;
         context->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-        context->max_b_frames = 3;
-        context->gop_size = static_cast<int>(std::clamp<int64_t>(av_rescale_rnd(2, settings.frameRate.num,
+        context->max_b_frames = settings.bFrames;
+        context->gop_size = settings.gop ? settings.gop : static_cast<int>(std::clamp<int64_t>(av_rescale_rnd(2, settings.frameRate.num,
                                                    settings.frameRate.den, AV_ROUND_UP), 1, 600));
         if (hevc) context->codec_tag = MKTAG('h', 'v', 'c', '1');
         AVDictionary* options = nullptr;
         const std::string crf = std::to_string(settings.crf < 0 ? (hevc ? 24 : 20) : settings.crf);
         try {
-            check(av_dict_set(&options, "preset", settings.preset.c_str(), 0), "set preset");
-            check(av_dict_set(&options, "crf", crf.c_str(), 0), "set CRF");
+            if (settings.pass) {
+                require(!hardware && !hevc && settings.bitRate && !settings.statsPath.empty() &&
+                        (settings.pass == 1 || settings.pass == 2), "Invalid two-pass configuration");
+                context->flags |= settings.pass == 1 ? AV_CODEC_FLAG_PASS1 : AV_CODEC_FLAG_PASS2;
+                check(av_dict_set(&options, "stats", settings.statsPath.c_str(), 0), "set statistics path");
+            }
+            if (!hardware) check(av_dict_set(&options, "preset", settings.preset.c_str(), 0), "set preset");
+            if (!settings.bitRate) check(av_dict_set(&options, "crf", crf.c_str(), 0), "set CRF");
             // hvc1 requires parameter sets in extradata, not repeated in samples.
-            if (hevc) check(av_dict_set(&options, "x265-params", "repeat-headers=0", 0), "set x265 parameters");
+            if (hevc && !hardware) check(av_dict_set(&options, "x265-params", "repeat-headers=0", 0), "set x265 parameters");
             check(avcodec_open2(context.get(), codec, &options), "avcodec_open2(video)");
             if (av_dict_count(options)) throw EncodingError("video encoder left unrecognized options");
         } catch (...) { av_dict_free(&options); throw; }
         av_dict_free(&options);
-        yuv = frame();
-        yuv->format = context->pix_fmt;
-        yuv->width = context->width;
-        yuv->height = context->height;
-        yuv->sample_aspect_ratio = context->sample_aspect_ratio;
-        yuv->color_range = context->color_range;
-        yuv->colorspace = context->colorspace;
-        yuv->color_primaries = context->color_primaries;
-        yuv->color_trc = context->color_trc;
-        yuv->chroma_location = context->chroma_sample_location;
-        check(av_frame_get_buffer(yuv.get(), 32), "av_frame_get_buffer(video)");
+        if (context->pix_fmt != (hardware ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P) ||
+            context->width != settings.width || context->height != settings.height ||
+            av_cmp_q(context->time_base, av_inv_q(settings.frameRate)) ||
+            context->colorspace != AVCOL_SPC_BT709 || context->color_range != AVCOL_RANGE_MPEG)
+            throw EncodingError(name + " changed required video parameters");
     }
     void state() const {
         if (failed) throw EncodingError("video encoder failed; discard this instance");
         if (drained) throw EncodingError("video encoder already drained");
     }
-    void convert(const EncodedRgbFrameView& view) {
+    static std::shared_ptr<AVFrame> convert(const EncodedRgbFrameView& view, int width, int height, bool nv12) {
         const int bytes = pixelBytes(view.format);
         require(view.data != nullptr, "RGB data is null");
-        require(view.width == context->width && view.height == context->height, "RGB dimensions do not match encoder");
+        require(view.width > 0 && view.height > 0 && width > 0 && height > 0 && !(width & 1) && !(height & 1),
+                "Invalid video conversion size");
         const int64_t minimumRow = static_cast<int64_t>(view.width) * bytes;
         require(view.rowBytes >= minimumRow && view.rowBytes <= std::numeric_limits<std::ptrdiff_t>::max() / view.height,
                 "invalid or overflowing RGB stride");
-        check(av_frame_make_writable(yuv.get()), "av_frame_make_writable(video)");
+        std::shared_ptr<AVFrame> yuv(frame().release(), FrameDeleter{});
+        yuv->format = nv12 ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
+        yuv->width = width;
+        yuv->height = height;
+        yuv->color_range = AVCOL_RANGE_MPEG;
+        yuv->colorspace = AVCOL_SPC_BT709;
+        yuv->color_primaries = AVCOL_PRI_BT709;
+        yuv->color_trc = AVCOL_TRC_BT709;
+        yuv->chroma_location = AVCHROMA_LOC_CENTER;
+        check(av_frame_get_buffer(yuv.get(), 32), "av_frame_get_buffer(video)");
         // Direct full-range R'G'B' -> limited BT.709 Y'CbCr, not a relabel.
         // Box-average the four nonlinear chroma samples, yielding center-sited
         // 4:2:0. Keep float precision until final 8-bit quantization.
         const auto* base = static_cast<const uint8_t*>(view.data);
-        for (int y = 0; y < view.height; y += 2) {
-            for (int x = 0; x < view.width; x += 2) {
+        const auto read = [&](int x, int y, int c) {
+            return component(base + y * view.rowBytes + static_cast<std::ptrdiff_t>(x) * bytes, view.format, c);
+        };
+        const auto sample = [&](int x, int y, int c) {
+            if (width == view.width && height == view.height) return read(x, y, c);
+            const auto u = std::clamp((x+0.5)*view.width/width-0.5, 0., double(view.width-1));
+            const auto v = std::clamp((y+0.5)*view.height/height-0.5, 0., double(view.height-1));
+            const int x0 = int(u), x1 = std::min(view.width-1,x0+1);
+            const int y0 = int(v), y1 = std::min(view.height-1,y0+1);
+            return std::lerp(std::lerp(read(x0,y0,c),read(x1,y0,c),u-x0),
+                             std::lerp(read(x0,y1,c),read(x1,y1,c),u-x0),v-y0);
+        };
+        for (int y = 0; y < height; y += 2) {
+            for (int x = 0; x < width; x += 2) {
                 double cb = 0.0, cr = 0.0;
                 for (int dy = 0; dy < 2; ++dy) for (int dx = 0; dx < 2; ++dx) {
-                    const auto* p = base + (y + dy) * view.rowBytes + static_cast<std::ptrdiff_t>(x + dx) * bytes;
-                    const double r = component(p, view.format, 0);
-                    const double g = component(p, view.format, 1);
-                    const double b = component(p, view.format, 2);
+                    const double r = sample(x+dx,y+dy,0);
+                    const double g = sample(x+dx,y+dy,1);
+                    const double b = sample(x+dx,y+dy,2);
                     const double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
                     yuv->data[0][(y + dy) * yuv->linesize[0] + x + dx] = quantize(16.0 + 219.0 * luma, 16, 235);
                     cb += (b - luma) / (2.0 * (1.0 - 0.0722));
                     cr += (r - luma) / (2.0 * (1.0 - 0.2126));
                 }
-                yuv->data[1][(y / 2) * yuv->linesize[1] + x / 2] = quantize(128.0 + 56.0 * cb, 16, 240);
-                yuv->data[2][(y / 2) * yuv->linesize[2] + x / 2] = quantize(128.0 + 56.0 * cr, 16, 240);
+                const auto u = quantize(128.0 + 56.0 * cb, 16, 240);
+                const auto v = quantize(128.0 + 56.0 * cr, 16, 240);
+                if (nv12) {
+                    auto* uv = yuv->data[1] + (y/2)*yuv->linesize[1] + x;
+                    uv[0] = u; uv[1] = v;
+                } else {
+                    yuv->data[1][(y/2)*yuv->linesize[1]+x/2] = u;
+                    yuv->data[2][(y/2)*yuv->linesize[2]+x/2] = v;
+                }
             }
         }
+        return yuv;
     }
 };
 
@@ -154,14 +229,29 @@ AVRational VideoEncoder::timeBase() const noexcept {
 }
 EncodedPackets VideoEncoder::encode(const EncodedRgbFrameView& rgb, int64_t pts) {
     impl_->state();
-    require(pts >= 0 && pts < std::numeric_limits<int64_t>::max() && pts > impl_->lastPts,
-            "video PTS must be nonnegative and strictly increasing");
-    impl_->convert(rgb);
-    impl_->yuv->pts = pts;
-    impl_->yuv->duration = 1;
+    require(rgb.width == impl_->context->width && rgb.height == impl_->context->height, "RGB dimensions do not match encoder");
+    return encodePrepared(*Impl::convert(rgb, rgb.width, rgb.height, impl_->context->pix_fmt == AV_PIX_FMT_NV12), pts);
+}
+std::shared_ptr<AVFrame> VideoEncoder::prepare(const AVFrame& rgb, int w, int h, bool nv12) {
+    require(!rgb.hw_frames_ctx && (rgb.format == AV_PIX_FMT_RGBAF32 || rgb.format == AV_PIX_FMT_RGBAF16), "Expected floating point RGBA");
+    return Impl::convert({rgb.data[0],rgb.linesize[0],rgb.width,rgb.height,
+                         rgb.format == AV_PIX_FMT_RGBAF16 ? EncodedRgbFormat::RGBA16F : EncodedRgbFormat::RGBA32F}, w, h, nv12);
+}
+EncodedPackets VideoEncoder::encodePrepared(const AVFrame& input, int64_t pts) {
+    impl_->state();
+    require(pts == impl_->lastPts + 1 && pts < INT64_MAX, "Video input is not continuous from zero");
+    require(input.width == impl_->context->width && input.height == impl_->context->height &&
+            input.format == impl_->context->pix_fmt && input.color_range == AVCOL_RANGE_MPEG &&
+            input.colorspace == AVCOL_SPC_BT709 && input.buf[0] && input.data[0] && input.data[1] &&
+            (input.format == AV_PIX_FMT_NV12 || input.data[2]), "Unexpected video surface");
+    auto yuv = frame();
+    check(av_frame_ref(yuv.get(), &input), "reference video surface");
+    yuv->sample_aspect_ratio = impl_->context->sample_aspect_ratio;
+    yuv->pts = pts;
+    yuv->duration = 1;
     EncodedPackets packets;
     try {
-        send(impl_->context.get(), impl_->yuv.get(), [&](AVPacket& packet) {
+        send(impl_->context.get(), yuv.get(), [&](AVPacket& packet) {
             if (packet.duration <= 0) packet.duration = 1;
             packets.emplace_back(packet, timeBase());
         });

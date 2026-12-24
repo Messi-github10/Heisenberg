@@ -36,21 +36,22 @@ struct AudioEncoder::Impl {
     PacketPtr pending;
     int64_t total = 0, nextPts = 0;
     bool firstPacket = true, drained = false, failed = false;
-    Impl() {
+    Impl(int rate, int bitRate) {
+        require((rate == 44100 || rate == 48000) && bitRate > 0, "Invalid AAC configuration");
         const AVCodec* codec = avcodec_find_encoder_by_name("aac");
         if (!codec) throw EncodingError("AAC encoder unavailable");
         context.reset(avcodec_alloc_context3(codec));
         if (!context) throw std::bad_alloc();
         context->sample_fmt = AV_SAMPLE_FMT_FLTP;
-        context->sample_rate = 48000;
+        context->sample_rate = rate;
         av_channel_layout_default(&context->ch_layout, 2);
-        context->time_base = {1, 48000};
-        context->bit_rate = 192000;
+        context->time_base = {1, rate};
+        context->bit_rate = bitRate;
         context->profile = AV_PROFILE_AAC_LOW;
         context->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
         check(avcodec_open2(context.get(), codec, nullptr), "avcodec_open2(audio)");
         if (context->frame_size <= 0) throw EncodingError("AAC encoder has invalid frame size");
-        if (context->sample_fmt != AV_SAMPLE_FMT_FLTP || context->sample_rate != 48000 || context->ch_layout.nb_channels != 2)
+        if (context->sample_fmt != AV_SAMPLE_FMT_FLTP || context->sample_rate != rate || context->ch_layout.nb_channels != 2)
             throw EncodingError("AAC encoder changed the required PCM format");
         fifo.reset(av_audio_fifo_alloc(context->sample_fmt, 2, context->frame_size));
         if (!fifo) throw std::bad_alloc();
@@ -89,7 +90,7 @@ struct AudioEncoder::Impl {
     }
 };
 
-AudioEncoder::AudioEncoder() : impl_(std::make_unique<Impl>()) {}
+AudioEncoder::AudioEncoder(int rate, int bitRate) : impl_(std::make_unique<Impl>(rate, bitRate)) {}
 AudioEncoder::~AudioEncoder() = default;
 CodecParameters AudioEncoder::codecParameters() const {
     return CodecParameters(*impl_->context);
@@ -118,17 +119,21 @@ EncodedPackets AudioEncoder::encode(const float* left, const float* right, int s
         require(std::isfinite(left[s]) && std::isfinite(right[s]), "PCM contains NaN/Inf");
     EncodedPackets packets;
     try {
-        check(av_audio_fifo_realloc(impl_->fifo.get(), av_audio_fifo_size(impl_->fifo.get()) + samples), "av_audio_fifo_realloc");
-        void* channels[] = {const_cast<float*>(left), const_cast<float*>(right)};
-        const int count = av_audio_fifo_write(impl_->fifo.get(), channels, samples);
-        if (count != samples) throw EncodingError("audio FIFO short write");
-        impl_->total += samples;
-        while (av_audio_fifo_size(impl_->fifo.get()) >= frameSize()) impl_->sendPcm(frameSize(), packets);
+        // Split arbitrarily large callers into a single fixed-size FIFO.
+        for (int offset = 0; offset < samples;) {
+            const int n = std::min(samples - offset, frameSize() - av_audio_fifo_size(impl_->fifo.get()));
+            void* channels[] = {const_cast<float*>(left + offset), const_cast<float*>(right + offset)};
+            if (av_audio_fifo_write(impl_->fifo.get(), channels, n) != n)
+                throw EncodingError("audio FIFO short write");
+            impl_->total += n;
+            offset += n;
+            if (av_audio_fifo_size(impl_->fifo.get()) == frameSize()) impl_->sendPcm(frameSize(), packets);
+        }
     } catch (...) { impl_->failed = true; throw; }
     return packets;
 }
 EncodedPackets AudioEncoder::encode(const AudioFrame& pcm) {
-    require(pcm.spec().sampleRate == 48000 && pcm.spec().channels == 2, "PCM must be 48 kHz stereo");
+    require(pcm.spec().sampleRate == impl_->context->sample_rate && pcm.spec().channels == 2, "PCM must be configured rate stereo");
     require(pcm.spec().layout == ChannelLayout::Auto || pcm.spec().layout == ChannelLayout::Stereo,
             "PCM must have stereo channel layout");
     require(!pcm.hasPosition() || pcm.position() == impl_->total, "PCM position is not contiguous from zero");
@@ -137,14 +142,19 @@ EncodedPackets AudioEncoder::encode(const AudioFrame& pcm) {
     return encode(pcm.channelRo(0), pcm.channelRo(1), pcm.samples());
 }
 EncodedPackets AudioEncoder::encode(const AVFrame& pcm) {
-    require(pcm.format == AV_SAMPLE_FMT_FLTP && pcm.sample_rate == 48000, "AVFrame PCM must be 48 kHz FLTP");
+    require(pcm.format == AV_SAMPLE_FMT_FLTP && pcm.sample_rate == impl_->context->sample_rate, "AVFrame PCM must be 48 kHz FLTP");
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
     require(av_channel_layout_compare(&pcm.ch_layout, &stereo) == 0, "AVFrame PCM must have stereo channel layout");
-    require(pcm.pts == AV_NOPTS_VALUE || pcm.pts == impl_->total, "PCM PTS must be contiguous in 1/48000");
+    require(pcm.pts == AV_NOPTS_VALUE || pcm.pts == impl_->total, "PCM PTS must be contiguous in the audio time base");
     require(pcm.extended_data != nullptr && pcm.nb_samples >= 0, "invalid PCM AVFrame");
     if (pcm.nb_samples == 0) return encode(nullptr, nullptr, 0);
-    require(static_cast<int64_t>(pcm.linesize[0]) >= static_cast<int64_t>(pcm.nb_samples) * static_cast<int64_t>(sizeof(float)),
-            "PCM AVFrame stride is too small");
+    require(pcm.extended_data[0] != nullptr && pcm.extended_data[1] != nullptr,
+            "planar PCM AVFrame is missing a channel plane");
+    // FFmpeg specifies linesize[0] as the common allocation size for planar
+    // audio. Individual channel planes do not have independent line sizes.
+    require(pcm.linesize[0] >= 0 &&
+            static_cast<int64_t>(pcm.linesize[0]) >= static_cast<int64_t>(pcm.nb_samples) * sizeof(float),
+            "PCM AVFrame plane allocation is too small");
     return encode(reinterpret_cast<const float*>(pcm.extended_data[0]),
                   reinterpret_cast<const float*>(pcm.extended_data[1]), pcm.nb_samples);
 }
