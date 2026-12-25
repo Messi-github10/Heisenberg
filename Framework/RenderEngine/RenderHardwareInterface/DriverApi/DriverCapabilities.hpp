@@ -1,7 +1,7 @@
 #pragma once
 #include "DriverTypes.hpp"
 #include <string>
-#include <RenderEngine/GpuResourceManagement/MemoryAllocator/AllocationStats.hpp>
+#include <ResourceSystem/Vulkan/MemoryAllocator/AllocationStats.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 

@@ -1,5 +1,5 @@
 #pragma once
-#include <RenderEngine/GpuResourceManagement/MemoryAllocator/MemoryAllocator.hpp>
+#include <ResourceSystem/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
 #include "../../DriverApi/BufferDescriptor.hpp"
 
 namespace heisenberg::RenderHardwareInterface {

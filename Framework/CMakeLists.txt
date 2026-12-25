@@ -8,7 +8,8 @@ list(APPEND FRAMEWORK_SOURCES ${render_frontend})
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Test/")
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Composition/EffectGraph/")
 add_subdirectory(ThreadSystem)
-list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/(Platform/Vulkan/VulkanContext|Models/(TimelineSettings|ClipAppearance|BlendMode|Interpolation))\\.cpp$")
+add_subdirectory(ResourceSystem)
+list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/(Models/(TimelineSettings|ClipAppearance|BlendMode|Interpolation))\\.cpp$")
 add_library(HeisenbergClipAppearance STATIC Models/ClipAppearance.cpp Models/BlendMode.cpp Models/Interpolation.cpp)
 target_include_directories(HeisenbergClipAppearance PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(HeisenbergClipAppearance PUBLIC nlohmann_json)
@@ -85,6 +86,7 @@ target_include_directories(HeisenbergFramework PUBLIC
 )
 
 target_link_libraries(HeisenbergFramework PUBLIC
+    HeisenbergResourceSystem
     HeisenbergMultithreadedRendering
     HeisenbergRenderCommandSystem
     HeisenbergImageOperatorSystem
@@ -102,7 +104,7 @@ target_link_libraries(HeisenbergFramework PUBLIC
     d3d11
     dxgi
     OpenColorIO::OpenColorIO
-    PRIVATE HeisenbergRenderFrontend HeisenbergVulkanDriver HeisenbergImageOperatorPrograms
+    PRIVATE Performance HeisenbergRenderFrontend HeisenbergVulkanDriver HeisenbergImageOperatorPrograms
 )
 
 target_compile_definitions(HeisenbergFramework PUBLIC

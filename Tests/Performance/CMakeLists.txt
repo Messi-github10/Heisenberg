@@ -1,3 +1,11 @@
+add_executable(ResourcePlayback EXCLUDE_FROM_ALL ResourcePlayback.cpp)
+target_link_libraries(ResourcePlayback PRIVATE HeisenbergFramework)
+heisenberg_deploy_runtime(ResourcePlayback)
+
+add_executable(ResourceBenchmark EXCLUDE_FROM_ALL ResourceSystem.cpp)
+target_link_libraries(ResourceBenchmark PRIVATE HeisenbergResourceSystem)
+heisenberg_deploy_runtime(ResourceBenchmark)
+
 add_executable(ExportBenchmark EXCLUDE_FROM_ALL Export/ExportBenchmark.cpp)
 target_link_libraries(ExportBenchmark PRIVATE HeisenbergFramework)
 heisenberg_deploy_runtime(ExportBenchmark)

@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include <Export/Consumer/IExportConsumer.hpp>
 #include <Export/Session/VideoPassState.hpp>
 #include <Export/Consumer/AvformatConsumer.hpp>
@@ -19,6 +20,7 @@ private:
     const TimelineSettings& project_;
     ExportProgressTracker& tracker_;
     ExportResult& result_;
+    std::map<Conversion, std::shared_ptr<AVFrame>> minimumInputs_;
     std::vector<std::unique_ptr<AvformatConsumer>> outputs_;
 };
 } // namespace heisenberg

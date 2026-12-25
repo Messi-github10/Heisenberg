@@ -4,6 +4,7 @@
 
 #include <MultiMedia/Audio/Decoder/FFmpegAudioDecoder.hpp>
 #include <Common/MediaMath.hpp>
+#include <ResourceSystem/ResourceSystem.hpp>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -109,9 +110,24 @@ struct FFmpegAudioDecoder::Impl {
         AVPacket* pkt  = av_packet_alloc();
 
         std::vector<uint8_t*> dstPlanes(channels);
-        std::vector<float>     chunkBuf;
+        resource::CpuBuffer scratch;
+        auto preparePlanes = [&](int frames) {
+            if (frames<=0 || channels<=0 || size_t(frames)>SIZE_MAX/sizeof(float)/channels) return false;
+            const size_t bytes = size_t(frames)*channels*sizeof(float);
+            if (scratch.size<bytes) {
+                scratch={};
+                auto block=resource::applicationResources().borrowCpu({bytes},{"PCM conversion"});
+                if (!block) return false;
+                scratch=std::move(block.value);
+            }
+            auto* data=reinterpret_cast<float*>(scratch.writable().data());
+            for (int ch=0;ch<channels;++ch)
+                dstPlanes[ch]=reinterpret_cast<uint8_t*>(data+size_t(ch)*frames);
+            return true;
+        };
+        bool failed=false;
 
-        while (av_read_frame(fmtCtx, pkt) >= 0) {
+        while (!failed && av_read_frame(fmtCtx, pkt) >= 0) {
             if (pkt->stream_index == audioIndex) {
                 ret = avcodec_send_packet(codecCtx, pkt);
                 if (ret < 0) {
@@ -122,12 +138,7 @@ struct FFmpegAudioDecoder::Impl {
                 while (avcodec_receive_frame(codecCtx, frame) >= 0) {
                     const int dstSamples = frame->nb_samples;
 
-                    chunkBuf.resize(static_cast<size_t>(dstSamples) * channels);
-                    for (int ch = 0; ch < channels; ++ch) {
-                        dstPlanes[ch] = reinterpret_cast<uint8_t*>(
-                            chunkBuf.data() + static_cast<size_t>(ch) * dstSamples);
-                    }
-
+                    if (!preparePlanes(dstSamples)) { failed=true; break; }
                     const int converted = swr_convert(
                         swr,
                         dstPlanes.data(), dstSamples,
@@ -147,16 +158,11 @@ struct FFmpegAudioDecoder::Impl {
             av_packet_unref(pkt);
         }
 
-        avcodec_send_packet(codecCtx, nullptr);
-        while (avcodec_receive_frame(codecCtx, frame) >= 0) {
+        if (!failed) avcodec_send_packet(codecCtx, nullptr);
+        while (!failed && avcodec_receive_frame(codecCtx, frame) >= 0) {
             const int dstSamples = frame->nb_samples;
 
-            chunkBuf.resize(static_cast<size_t>(dstSamples) * channels);
-            for (int ch = 0; ch < channels; ++ch) {
-                dstPlanes[ch] = reinterpret_cast<uint8_t*>(
-                    chunkBuf.data() + static_cast<size_t>(ch) * dstSamples);
-            }
-
+            if (!preparePlanes(dstSamples)) { failed=true; break; }
             const int converted = swr_convert(
                 swr,
                 dstPlanes.data(), dstSamples,
@@ -179,6 +185,7 @@ struct FFmpegAudioDecoder::Impl {
         avcodec_free_context(&codecCtx);
         avformat_close_input(&fmtCtx);
 
+        if (failed) { close(); return false; }
         if (totalSamplesPerChannel > 0) {
             planarBuffer.reserve(static_cast<size_t>(totalSamplesPerChannel) * channels);
             for (int ch = 0; ch < channels; ++ch) {

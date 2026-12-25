@@ -1,4 +1,5 @@
 #include "VulkanDriver.hpp"
+#include <ResourceSystem/ResourceSystem.hpp>
 #include "../../DriverApi/CopyLayout.hpp"
 #include "../../Dispatcher/CommandStreamDispatcher.hpp"
 #include <Platform/Vulkan/VulkanContext.hpp>
@@ -8,10 +9,10 @@
 namespace heisenberg::RenderHardwareInterface {
 
 std::unique_ptr<DriverBase> createBackendDriver(bool validation) {
-    auto& ctx = renderer::VulkanContext::instance();
-    ctx.initLoader();
-    ctx.createInstance(validation);
-    ctx.createDevice();
+    auto device = resource::applicationResources().videoDevice(resource::Api::Vulkan,validation);
+    auto native = device.value.context<renderer::VulkanContext>();
+    if (!native) throw std::runtime_error("Vulkan device unavailable: " + device.detail);
+    auto& ctx = *native;
     auto gpu = ctx.physicalDevice();
     auto family = ctx.graphicsQueueFamily();
     auto families = gpu.getQueueFamilyProperties();
@@ -24,17 +25,11 @@ std::unique_ptr<DriverBase> createBackendDriver(bool validation) {
         if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
             timeline = reinterpret_cast<const VkPhysicalDeviceVulkan12Features*>(next)->timelineSemaphore;
     require(timeline, "RenderHardwareInterface requires timeline semaphores");
-    return std::make_unique<VulkanDriver>(ctx.vkInstance(), gpu, ctx.device(), ctx.graphicsQueue(), family);
+    return std::make_unique<VulkanDriver>(std::move(device.value),ctx.allocator(), gpu, ctx.device(), ctx.graphicsQueue(), family);
 }
 
-static bool budgetEnabled() {
-    for (auto extension : renderer::VulkanContext::instance().enabledDeviceExtensions())
-        if (std::string_view(extension) == VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) return true;
-    return false;
-}
-
-VulkanDriver::VulkanDriver(VkInstance instance, VkPhysicalDevice gpu, VkDevice device, VkQueue queue, uint32_t family)
-    : gpu_(gpu), device_(device), family_(family), allocator_(instance, gpu, device, budgetEnabled()),
+VulkanDriver::VulkanDriver(resource::DeviceLease lease, MemoryAllocator& allocator, VkPhysicalDevice gpu, VkDevice device, VkQueue queue, uint32_t family)
+    : lease_(std::move(lease)), gpu_(gpu), device_(device), family_(family), allocator_(allocator),
       commands_(device, queue, family), resources_([this](ResourceId id) { handles().recycle(id); }) {}
 
 VulkanDriver::~VulkanDriver() {
@@ -96,6 +91,7 @@ DriverCapabilities VulkanDriver::capabilities() const {
 }
 
 void VulkanDriver::begin(uint64_t point) {
+    require(bool(lease_), "Device lost");
     boundPipeline_ = {};
     gpuFinished_ = false;
     point_ = point;
@@ -112,6 +108,7 @@ void VulkanDriver::submitBatch() {
     borrowedIds_.clear();
     for (const auto& lease : borrowed_)
         VulkanSync::transition(commands_.cmd, lease->image.image, 1, VK_IMAGE_LAYOUT_GENERAL, lease->returnLayout);
+    require(bool(lease_), "Device lost");
     commands_.submit(point_);
     resources_.submitted(point_);
     for (auto& lease : borrowed_) lease->tracking.submitted(point_);
@@ -302,6 +299,7 @@ void VulkanDriver::barrier(const Barrier& b) {
 }
 
 void VulkanDriver::destroy(const ResourceId& id) {
+    require(bool(lease_), "Device lost");
     boundPipeline_ = {};
     resources_.retire(id, point_);
 }

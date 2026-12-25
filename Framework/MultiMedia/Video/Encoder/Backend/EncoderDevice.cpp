@@ -1,3 +1,5 @@
+#include <MultiMedia/Video/D3D11Device.hpp>
+#include <ResourceSystem/ResourceSystem.hpp>
 #include "EncoderDevice.hpp"
 #include <MultiMedia/Video/Encoder/EncoderInternal.hpp>
 #include <dxgi1_4.h>
@@ -45,17 +47,12 @@ std::vector<uint64_t> encoderDevices(const std::string& name) {
 }
 
 void bindEncoderDevice(AVCodecContext& codec, const std::string& name, uint64_t luid) {
-    // Re-enumerate immediately before open. The DXGI index is not a stable id.
-    std::string index;
-    enumerate(name, [&](uint64_t id, UINT i) {
-        if (id != luid) return false;
-        index = std::to_string(i);
-        return true;
-    });
-    if (index.empty()) throw EncodingError("Selected encoder adapter disappeared");
-    AVBufferRef* device = nullptr;
-    check(av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_D3D11VA, index.c_str(), nullptr, 0),
-          "create encoder D3D11 device");
+    auto& resources = resource::applicationResources();
+    if (!resources.devices().version) resources.start();
+    auto lease = resources.acquire(luid,resource::Api::D3D11,{"encoder",resource::Deadline::max()});
+    if (!lease) throw EncodingError("Selected encoder adapter unavailable");
+    AVBufferRef* device = wrapD3D11Device(lease.value,false);
+    if (!device) throw EncodingError("Cannot initialize encoder D3D11 context");
     codec.hw_device_ctx = device;
     auto* hw = reinterpret_cast<AVHWDeviceContext*>(device->data);
     auto* d3d = static_cast<AVD3D11VADeviceContext*>(hw->hwctx);

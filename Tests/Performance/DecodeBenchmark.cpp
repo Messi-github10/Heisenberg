@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstring>
 #include <Platform/D3D11/D3D11Context.hpp>
+#include <ResourceSystem/ResourceSystem.hpp>
 #include <MultiMedia/MediaSource/HardwareDecodeBudget.hpp>
 #include <thread>
 #include <d3d11.h>
@@ -25,10 +26,17 @@ extern "C" {
 using namespace heisenberg;
 using Clock = std::chrono::steady_clock;
 
+static auto decoderContext() {
+    auto lease = resource::applicationResources().videoDevice(resource::Api::D3D11);
+    return lease.value.context<renderer::D3D11Context>();
+}
+
 // Measure DXGI process residency separately from estimated pool capacity.
 static uint64_t localVideoBytes() {
     using Microsoft::WRL::ComPtr;
-    auto device = renderer::D3D11Context::instance().acquireDevice();
+    auto owner = decoderContext();
+    if (!owner) return 0;
+    auto device = owner->acquireDevice();
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> adapter;
     ComPtr<IDXGIAdapter3> memory;
@@ -75,8 +83,9 @@ static int jitteredHttp(const char* path, int count, const char* output) {
 static int removedDevice(const char* path) {
     using namespace media_source;
     using Microsoft::WRL::ComPtr;
-    auto& device = renderer::D3D11Context::instance();
-    device.createDevice();
+    auto owner = decoderContext();
+    if (!owner) return 1;
+    auto& device = *owner;
     auto decoder = device.acquireDevice();
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> adapter;
@@ -157,8 +166,9 @@ static int interruptedHttp(const char* path) {
 // Run in a separate process so we never replace the application's device.
 static int restartDevice(const char* path) {
     using namespace media_source;
-    auto& device = renderer::D3D11Context::instance();
-    device.createDevice();
+    auto owner = decoderContext();
+    if (!owner) return 1;
+    auto& device = *owner;
     auto prior = device.acquireDevice();
     if (!prior) return 1;
     SourceConfig config;
@@ -186,9 +196,13 @@ static int restartDevice(const char* path) {
     const auto generation = device.identity().generation;
     const auto audio = exporting->statistics().audioFrames;
     const auto start = Clock::now();
-    device.createDevice(true);
-    if (!device.identity().valid || generation == device.identity().generation ||
-        device.device() == prior.get()) return 1;
+    auto& resources = resource::applicationResources();
+    auto old = resources.videoDevice(resource::Api::D3D11);
+    if (!old || !resources.reportFailure(old.value.key(), DXGI_ERROR_DEVICE_REMOVED, "restart")) return 1;
+    auto replacement = decoderContext();
+    if (!replacement) return 1;
+    if (!replacement->identity().valid || generation == replacement->identity().generation ||
+        replacement->device() == prior.get()) return 1;
     const auto restored = Clock::now();
     for (int i = 0; i < 2; ++i) {
         const MediaTime target{192 + i, {1, 24}};
@@ -211,7 +225,7 @@ static int restartDevice(const char* path) {
     config.forwardOnly = false;
     config.allowFallback = false;
     if (!preview->open(config) || !preview->videoFrame({}) ||
-        preview->info().deviceGeneration != device.identity().generation ||
+        preview->info().deviceGeneration != replacement->identity().generation ||
         preview->info().backend != Backend::D3D11VA) return 1;
     preview->close();
     exporting->close();
@@ -320,9 +334,11 @@ int main(int argc, char** argv) {
     else if (mode == "skip") options.skipNonReference = true;
     else if (mode == "shared") options.sharedInput = true;
     else if (mode == "gpu" || mode == "direct" || mode == "soak-gpu") {
-        renderer::D3D11Context::instance().createDevice();
+        if (!decoderContext()) return 1;
         if (mode == "direct") {
-            auto device = renderer::D3D11Context::instance().acquireDevice();
+            auto owner = decoderContext();
+            if (!owner) return 1;
+            auto device = owner->acquireDevice();
             D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
             if (!device || FAILED(device->CreateQuery(&desc, &completion))) return 1;
         }
@@ -362,7 +378,10 @@ int main(int argc, char** argv) {
                 if (completion) {
                     // Include completion of previously issued GPU work. The
                     // transfer below is solely for the independent pixel check.
-                    auto* context = renderer::D3D11Context::instance().context();
+                    auto owner = decoderContext();
+                    if (!owner) return 1;
+                    std::lock_guard guard(renderer::D3D11Context::access(owner->device()));
+                    auto* context = owner->context();
                     context->End(completion.Get());
                     context->Flush();
                     HRESULT status;

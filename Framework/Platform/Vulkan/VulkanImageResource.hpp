@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VulkanImage.hpp"
+#include <memory>
 
 namespace heisenberg::platform {
 
@@ -25,12 +26,12 @@ public:
     }
 
 private:
-    uint32_t findMemoryType(uint32_t bits, VkMemoryPropertyFlags flags) const;
+
 
     VulkanImageContext context_;
     VkImage image_             = VK_NULL_HANDLE;
     VkImageView view_          = VK_NULL_HANDLE;
-    VkDeviceMemory memory_     = VK_NULL_HANDLE;
+    std::shared_ptr<void> allocation_;
     VkExtent2D extent_         = {};
     VkFormat vkFormat_         = VK_FORMAT_UNDEFINED;
     VkImageUsageFlags usage_   = 0;

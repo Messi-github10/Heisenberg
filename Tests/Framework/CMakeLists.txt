@@ -358,3 +358,38 @@ endif()
 heisenberg_deploy_runtime(HeisenbergFrameworkTests)
 
 gtest_discover_tests(HeisenbergFrameworkTests)
+
+add_executable(HeisenbergResourceSystemTests
+    ResourceSystem/DeviceManagerTests.cpp
+    ResourceSystem/DeviceRecoveryTests.cpp
+    ResourceSystem/DeviceSelectorTests.cpp
+    ResourceSystem/CpuBufferPoolTests.cpp
+    ResourceSystem/ResourceMonitorTests.cpp
+    ResourceSystem/ResourceBudgetTests.cpp
+    ResourceSystem/VulkanMemoryAllocatorTests.cpp)
+target_link_libraries(HeisenbergResourceSystemTests PRIVATE
+    HeisenbergResourceSystem HeisenbergResourceVulkan volk GTest::gtest_main)
+target_compile_definitions(HeisenbergResourceSystemTests PRIVATE
+    VK_USE_PLATFORM_WIN32_KHR VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1 NOMINMAX WIN32_LEAN_AND_MEAN)
+heisenberg_deploy_runtime(HeisenbergResourceSystemTests)
+gtest_discover_tests(HeisenbergResourceSystemTests PROPERTIES TIMEOUT 30)
+
+set(resource_p010 "${FRAMEWORK_TEST_MEDIA_DIR}/resource-10bit.mp4")
+add_custom_command(OUTPUT "${resource_p010}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${FRAMEWORK_TEST_MEDIA_DIR}"
+    COMMAND "${FFMPEG_EXE}" -y -hide_banner -loglevel error
+        -f lavfi -i testsrc2=size=320x192:rate=24:duration=2
+        -pix_fmt yuv420p10le -c:v libx265 -preset ultrafast
+        -x265-params log-level=error:pools=2 "${resource_p010}"
+    VERBATIM)
+add_executable(HeisenbergResourceInteropTests ResourceSystem/DeviceInteropTests.cpp "${resource_p010}")
+add_dependencies(HeisenbergResourceInteropTests HeisenbergFrameworkTestMedia)
+target_link_libraries(HeisenbergResourceInteropTests PRIVATE HeisenbergFramework GTest::gtest_main)
+target_compile_definitions(HeisenbergResourceInteropTests PRIVATE
+    RESOURCE_P010="${resource_p010}"
+    HEISENBERG_TEST_EXECUTOR_LOOKAHEAD="${FRAMEWORK_TEST_EXECUTOR_LOOKAHEAD}")
+heisenberg_deploy_runtime(HeisenbergResourceInteropTests)
+gtest_discover_tests(HeisenbergResourceInteropTests PROPERTIES TIMEOUT 60)
+if(MSVC)
+    target_compile_options(HeisenbergResourceSystemTests PRIVATE /utf-8)
+endif()

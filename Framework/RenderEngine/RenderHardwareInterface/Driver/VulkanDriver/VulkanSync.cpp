@@ -1,6 +1,11 @@
 #include "VulkanSync.hpp"
+#include <ResourceSystem/ResourceSystem.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
+
+void reportVulkanLoss(const char* operation) {
+    resource::applicationResources().reportVulkanLoss(VK_ERROR_DEVICE_LOST,operation);
+}
 
 VulkanSync::VulkanSync(VkDevice d) : device(d) {
     VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};

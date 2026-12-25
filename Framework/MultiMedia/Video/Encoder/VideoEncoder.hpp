@@ -55,6 +55,11 @@ public:
     EncodedPackets encode(const AVFrame& rgb, int64_t pts);
     // Stateless conversion can run on a worker. Only the owner may submit.
     static std::shared_ptr<AVFrame> prepare(const AVFrame& rgb, int width, int height, bool nv12 = false);
+    // Reserve before opening the output. Only reuse after all conversion
+    // workers and codec references have released the previous frame.
+    static std::shared_ptr<AVFrame> reserveInput(int width, int height, bool nv12);
+    static std::shared_ptr<AVFrame> prepareInto(const AVFrame& rgb, int width, int height, bool nv12,
+                                                std::shared_ptr<AVFrame> input);
     EncodedPackets encodePrepared(const AVFrame& input, int64_t pts);
     // Sends NULL and receives to EOF. Repeated drain is harmless; encode after
     // drain fails. Returned packets retain original B-frame PTS/DTS.

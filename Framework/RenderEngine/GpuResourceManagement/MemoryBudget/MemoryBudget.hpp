@@ -1,6 +1,6 @@
 #pragma once
 #include "BudgetPolicy.hpp"
-#include "../MemoryAllocator/AllocationStats.hpp"
+#include <ResourceSystem/Vulkan/MemoryAllocator/AllocationStats.hpp>
 #include <span>
 
 namespace heisenberg::GpuResourceManagement {

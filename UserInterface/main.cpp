@@ -1,4 +1,8 @@
 #include <QApplication>
+#include <QCommandLineParser>
+#include <QMessageBox>
+#include <ResourceSystem/ResourceSystem.hpp>
+#include <ThreadSystem/ThreadManager/ThreadManager.hpp>
 #include <QFileInfo>
 #include <QString>
 #include <Backend/MediaInfoProbe.hpp>
@@ -10,14 +14,51 @@
 #include <Utiles/Logger/Logger.hpp>
 
 int main(int argc, char* argv[]) {
-    heisenberg::IPreviewer::initLoader();
-
     QApplication app(argc, argv);
     app.setApplicationName("Heisenberg");
     qRegisterMetaType<heisenberg::ui::MediaInfoReport>();
 
+    QCommandLineParser parser;
+    parser.addHelpOption();
+    parser.addPositionalArgument("path","Project or media file","[path]");
+    parser.addOption({"decode-device","Require D3D11 adapter ID for hardware decoding.","id"});
+    parser.addOption({"render-device","Require Vulkan adapter ID for rendering.","id"});
+    parser.addOption({"no-host-transfer","Disable hardware frame readback for rendering."});
+    parser.process(app);
+    heisenberg::resource::ResourceConfig config;
+    config.host = !parser.isSet("no-host-transfer");
+    auto choose = [&](const QString& option,heisenberg::resource::Role& role) {
+        if (!parser.isSet(option)) return true;
+        bool ok=false;
+        auto id=parser.value(option).toULongLong(&ok,0);
+        if (!ok || !id) return false;
+        role={heisenberg::resource::Policy::Require,id};
+        return true;
+    };
+    if (!choose("decode-device",config.decode) || !choose("render-device",config.render)) {
+        QMessageBox::critical(nullptr,"Heisenberg","Invalid adapter ID. See Playback > GPU and Memory.");
+        return 2;
+    }
     heisenberg::Logger::Init();
 
+    heisenberg::ThreadManager threads;
+    threads.startWithApplicationJobs();
+    heisenberg::resource::ResourceSystem resources(config);
+    heisenberg::resource::ApplicationResources binding(resources);
+    if (config.decode.id || config.render.id) {
+        auto plans=resources.select({config.decode,config.render,{},config.host});
+        if (!plans) {
+            QMessageBox::critical(nullptr,"Heisenberg", plans.error==heisenberg::resource::Error::NoTransferPath
+                ? "NoTransferPath: the selected adapters require host transfer."
+                : "Requested adapter unavailable. See Playback > GPU and Memory for current IDs.");
+            threads.shutdown();
+            heisenberg::Logger::Shutdown();
+            return 2;
+        }
+    }
+    threads.startThread({heisenberg::ThreadRole::ResourceMonitor,0}, "Resource monitor", {
+        [&resources](std::stop_token stop) { resources.monitor(stop); }
+    });
     heisenberg::ui::EditorSession editorSession;
     heisenberg::ui::PlayerController playerCtrl(&editorSession);
     playerCtrl.setHardwareDecode(true);
@@ -96,8 +137,8 @@ int main(int argc, char* argv[]) {
 
     mainWindow.show();
 
-    if (argc >= 2) {
-        const QString path = QString::fromLocal8Bit(argv[1]);
+    if (!parser.positionalArguments().isEmpty()) {
+        const QString path = parser.positionalArguments().first();
         const QFileInfo info(path);
         if (info.isDir() && QFileInfo(info.filePath() + "/project.json").exists()) {
             mainWindow.loadProjectPackage(path, false);
@@ -112,6 +153,11 @@ int main(int argc, char* argv[]) {
 
     exportCtrl.shutdown();
     playerCtrl.shutdown();
+    threads.stopThread({heisenberg::ThreadRole::ResourceMonitor,0});
+    auto remaining = resources.shutdown(heisenberg::resource::Clock::now()+std::chrono::seconds(2));
+    for (auto& [key,count] : remaining)
+        LOG_WARN("Device {} generation {} still has {} references",key.id,key.generation,count);
+    threads.shutdown();
     heisenberg::Logger::Shutdown();
     return ret;
 }

@@ -1,4 +1,6 @@
 #include "RenderedFrame.hpp"
+#include <ResourceSystem/ResourceSystem.hpp>
+#include <ResourceSystem/Vulkan/VulkanContext.hpp>
 #include <Platform/Vulkan/VulkanImageResource.hpp>
 #include <Platform/Vulkan/VulkanQueueSync.hpp>
 #include <algorithm>
@@ -19,12 +21,17 @@ void wait(VkDevice device, VulkanSyncPoint point) {
     if (!point.valid()) return;
     VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
     info.semaphoreCount = 1; info.pSemaphores = &point.semaphore; info.pValues = &point.value;
-    require(vkWaitSemaphores(device, &info, UINT64_MAX) == VK_SUCCESS, "Vulkan timeline wait failed");
+    const auto status = vkWaitSemaphores(device, &info, UINT64_MAX);
+    if (status == VK_ERROR_DEVICE_LOST)
+        resource::applicationResources().reportVulkanLoss(status, "rendered frame wait");
+    require(status == VK_SUCCESS, "Vulkan timeline wait failed");
 }
 
 } // namespace
 
 struct RenderedFrame::Storage {
+    std::shared_ptr<VulkanContext> owner = VulkanContext::shared();
+    resource::Allocation slot;
     VulkanImageContext context;
     VulkanImageResource resource;
     VkSemaphore completion = VK_NULL_HANDLE;
@@ -35,6 +42,10 @@ struct RenderedFrame::Storage {
     Metadata metadata;
 
     explicit Storage(VulkanImageContext ctx) : context(ctx), resource(ctx) {
+        resource::Domain domain{resource::Kind::RenderSlots};
+        auto ticket=resource::applicationResources().reserve({{domain,1}},{"rendered frame"});
+        require(bool(ticket),"Render slot limit reached");
+        slot=ticket.value.commit(domain,1);
         VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO}; type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
         VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; info.pNext = &type;
         require(vkCreateSemaphore(ctx.device, &info, nullptr, &completion) == VK_SUCCESS, "Cannot create frame semaphore");

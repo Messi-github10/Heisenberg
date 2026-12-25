@@ -1,4 +1,5 @@
 #include "DecoderSession.hpp"
+#include <MultiMedia/Video/Decoder/D3D11Decoder.hpp>
 #include "AudioStreamState.hpp"
 #include "MediaSourceFactory.hpp"
 #include "KeyframeIndex.hpp"
@@ -108,6 +109,9 @@ const Stream& DecoderSession::stream(int index) const {
 MediaResult<SourceInfo> DecoderSession::open(const SourceConfig& config, const Context& context) {
     close();
     config_ = config;
+    auto policy=resource::applicationResources().config().decode.policy;
+    if (policy==resource::Policy::Software) config_.hardware=false;
+    if (policy==resource::Policy::Require) config_.allowFallback=false;
     stats_ = {};
     try {
         if (!session_.grow(1)) fail(Reason::Resource, "Global decoder session limit");
@@ -168,6 +172,7 @@ void DecoderSession::reset() {
 }
 
 void DecoderSession::close() {
+    lease_={};
     video_.decoder.close();
     video_.openGop = false;
     reset();
@@ -217,11 +222,11 @@ void DecoderSession::openVideo(const Context& context) {
     const auto& selected = stream(info_.videoStream);
     video_.hardware = config_.hardware && info_.fallback.empty();
     if (video_.hardware) {
-        const auto id = device_();
+        const auto id = decoder::D3D11Decoder::supports(selected) ? device_() : renderer::D3D11Context::Identity{};
         info_.deviceGeneration = id.generation;
         info_.adapter = id.adapter;
         const int code = id.valid && (!config_.deviceGeneration || config_.deviceGeneration == id.generation)
-            ? video_.decoder.open(selected, {DecoderBackend::D3D11}) : AVERROR_EXTERNAL;
+            ? video_.decoder.open(selected, {DecoderBackend::D3D11,lease_}) : AVERROR_EXTERNAL;
         if (code >= 0) return;
         check(context);
         if (!config_.allowFallback)

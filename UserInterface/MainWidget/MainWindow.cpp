@@ -37,6 +37,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <ResourceSystem/ResourceSystem.hpp>
 #include <QHBoxLayout>
 #include <QGridLayout>
 #include <QSlider>
@@ -225,6 +226,35 @@ void MainWindow::setupUi() {
     hardwareDecodeAction_ = playbackMenu->addAction(tr("Hardware Decode"));
     hardwareDecodeAction_->setCheckable(true);
     hardwareDecodeAction_->setChecked(true);
+    auto* resourceAction = playbackMenu->addAction(tr("GPU and Memory"));
+    connect(resourceAction, &QAction::triggered, this, [this] {
+        using namespace heisenberg::resource;
+        auto& resources = applicationResources();
+        auto devices = resources.devices();
+        if (!devices.version) devices = resources.start();
+        auto state = resources.snapshot();
+        QStringList lines;
+        for (const auto& d : devices.items) {
+            if (d.software) continue;
+            QStringList roles;
+            if (d.d3d) roles << "D3D11";
+            if (d.vulkan) roles << "Vulkan";
+            if (state.vulkan.id == d.id) roles << tr("rendering");
+            if (state.lastInput.id == d.id) roles << tr("last hardware input");
+            lines << QString("%1  ·  %2  ·  %3").arg(QString::fromStdString(d.name))
+                     .arg(d.id).arg(roles.join(", "));
+            for (const auto& m : state.memory) {
+                if (m.domain.adapter == d.id && m.domain.kind == Kind::Local)
+                    lines << tr("Local usage %1 MiB of %2 MiB").arg(m.usage>>20).arg(m.budget>>20);
+            }
+        }
+        if (state.lastTransfer == Transfer::Host) lines << tr("Last input: D3D11VA via system memory");
+        if (state.lastTransfer == Transfer::Copy) lines << tr("Last input: D3D11 GPU copy to shared texture");
+        if (state.lastTransfer == Transfer::Shared) lines << tr("Last input: D3D11 shared texture");
+        if (state.lastTransfer == Transfer::Software) lines << tr("Last input: software upload");
+        lines << tr("CPU pool %1 MiB, idle %2 MiB").arg(state.accounts[{}].tracked>>20).arg(state.idleCpu>>20);
+        QMessageBox::information(this,tr("GPU and Memory"),lines.join("\n"));
+    });
     auto* timelinePreviewAction = playbackMenu->addAction(tr("Return to Timeline"));
     timelinePreviewAction->setShortcut(QKeySequence("Escape"));
 

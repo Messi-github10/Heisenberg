@@ -37,6 +37,9 @@ function(heisenberg_deploy_runtime target)
     if(NOT WIN32)
         return()
     endif()
+    if(HEISENBERG_ENABLE_PERFORMANCE AND TARGET Tracy::TracyClient)
+        heisenberg_deploy_tracy(${target})
+    endif()
     heisenberg_collect_runtime_dlls(debug_runtime_files release_runtime_files)
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target}>/licenses/heisenberg"

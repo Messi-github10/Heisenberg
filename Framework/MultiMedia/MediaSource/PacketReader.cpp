@@ -1,3 +1,4 @@
+#include <ResourceSystem/ResourceSystem.hpp>
 #include "PacketReader.hpp"
 #include <ThreadSystem/DedicatedThread/DedicatedThread.hpp>
 #include <array>
@@ -87,7 +88,7 @@ PacketReader::Result PacketReader::videoPacket(int stream, uint64_t generation, 
     if (result.status == ReadStatus::Packet) {
         stats.peakPacketBytes = std::max(stats.peakPacketBytes, PacketQueue::payload(result.frame));
         result.frame.metadata.generation = generation;
-        if (!queue_.reserveRead()) return result;
+        if (!resource::applicationResources().allowPrefetch() || !queue_.reserveRead()) return result;
         pendingEpoch_ = epoch_;
         try {
             pending_ = submitRead(std::packaged_task<Result()>([this, stream, generation, &stats] {

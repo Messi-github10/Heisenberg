@@ -1,3 +1,5 @@
+#include <ResourceSystem/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
 #include "VulkanImageResource.hpp"
 #include <Utiles/Logger/Logger.hpp>
 #include <volk.h>
@@ -11,19 +13,6 @@ VulkanImageResource::VulkanImageResource(const VulkanImageContext& context)
 
 VulkanImageResource::~VulkanImageResource() {
     reset();
-}
-
-uint32_t VulkanImageResource::findMemoryType(
-    uint32_t bits, VkMemoryPropertyFlags flags) const {
-    VkPhysicalDeviceMemoryProperties properties{};
-    vkGetPhysicalDeviceMemoryProperties(context_.physicalDevice, &properties);
-    for (uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
-        if ((bits & (1u << i))
-            && (properties.memoryTypes[i].propertyFlags & flags) == flags) {
-            return i;
-        }
-    }
-    return std::numeric_limits<uint32_t>::max();
 }
 
 bool VulkanImageResource::ensure(
@@ -55,28 +44,12 @@ bool VulkanImageResource::ensure(
     imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-    if (vkCreateImage(context_.device, &imageInfo, nullptr, &image_) != VK_SUCCESS) {
-        LOG_ERROR("Platform image: vkCreateImage failed");
-        return false;
-    }
-
-    VkMemoryRequirements requirements{};
-    vkGetImageMemoryRequirements(context_.device, image_, &requirements);
-    const uint32_t memoryType = findMemoryType(
-        requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (memoryType == std::numeric_limits<uint32_t>::max()) {
-        LOG_ERROR("Platform image: no device-local image memory type");
-        reset();
-        return false;
-    }
-
-    VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    allocation.allocationSize = requirements.size;
-    allocation.memoryTypeIndex = memoryType;
-    if (vkAllocateMemory(context_.device, &allocation, nullptr, &memory_) != VK_SUCCESS
-        || vkBindImageMemory(context_.device, image_, memory_, 0) != VK_SUCCESS) {
-        LOG_ERROR("Platform image: image memory allocation failed");
-        reset();
+    try {
+        auto owner = renderer::VulkanContext::shared();
+        if (VkDevice(owner->device())!=context_.device) return false;
+        allocation_ = owner->allocator().image(imageInfo,image_,false);
+    } catch (const std::exception& error) {
+        LOG_ERROR("Vulkan image allocation failed: {}",error.what());
         return false;
     }
 
@@ -105,11 +78,9 @@ bool VulkanImageResource::ensure(
 void VulkanImageResource::reset() {
     if (!context_.device) return;
     if (view_) vkDestroyImageView(context_.device, view_, nullptr);
-    if (image_) vkDestroyImage(context_.device, image_, nullptr);
-    if (memory_) vkFreeMemory(context_.device, memory_, nullptr);
+    allocation_.reset();
     view_ = VK_NULL_HANDLE;
     image_ = VK_NULL_HANDLE;
-    memory_ = VK_NULL_HANDLE;
     extent_ = {};
     vkFormat_ = VK_FORMAT_UNDEFINED;
     usage_ = 0;

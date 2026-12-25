@@ -17,8 +17,9 @@ AllocationStats sampleAllocator(VmaAllocator allocator, bool reported, bool deta
         auto& b = budgets[i];
         auto& stats = detailed ? full.memoryHeap[i].statistics : b.statistics;
         result.heaps.push_back({heap.size, b.budget, b.usage, stats.blockBytes, stats.allocationBytes,
-            stats.blockCount, stats.allocationCount, bool(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT),
-            full.memoryHeap[i].unusedRangeSizeMax});
+                                stats.blockCount, stats.allocationCount,
+                                bool(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT),
+                                full.memoryHeap[i].unusedRangeSizeMax});
     }
     return result;
 }

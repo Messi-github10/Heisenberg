@@ -7,11 +7,13 @@
 #include <MultiMedia/Video/Decoder/IDecoder.hpp>
 
 namespace heisenberg {
+namespace resource { class DeviceLease; }
 namespace decoder {
 
 class D3D11Decoder final : public IDecoder {
 public:
-    D3D11Decoder();
+    static bool supports(const Stream&);
+    explicit D3D11Decoder(resource::DeviceLease);
     ~D3D11Decoder() override;
 
     // ---- 生命周期 ----

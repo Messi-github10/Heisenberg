@@ -1,5 +1,6 @@
 #pragma once
 #include "../DriverBase.hpp"
+#include <ResourceSystem/Device/DeviceManager.hpp>
 #include "VulkanDescriptors.hpp"
 #include "VulkanInterop.hpp"
 
@@ -8,7 +9,7 @@ namespace heisenberg::RenderHardwareInterface {
 
 class VulkanDriver final : public DriverBase {
 public:
-    VulkanDriver(VkInstance, VkPhysicalDevice, VkDevice, VkQueue, uint32_t);
+    VulkanDriver(resource::DeviceLease, MemoryAllocator&, VkPhysicalDevice, VkDevice, VkQueue, uint32_t);
     ~VulkanDriver() override;
     const Dispatcher& dispatcher() const override;
     void begin(uint64_t point) override;
@@ -25,10 +26,11 @@ public:
 private:
     void abortBatch() noexcept override;
     void pixels(const PixelBufferDescriptor&, bool upload);
+    resource::DeviceLease lease_;
     VkPhysicalDevice gpu_;
     VkDevice device_;
     uint32_t family_;
-    MemoryAllocator allocator_;
+    MemoryAllocator& allocator_;
     VulkanCommands commands_;
     VulkanResources resources_;
     // Staging slots for small, frequently changing constant blocks. Each

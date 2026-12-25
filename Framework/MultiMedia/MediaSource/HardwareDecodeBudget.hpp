@@ -14,7 +14,7 @@ public:
         uint64_t pools = 0, reservedBytes = 0, surfaces = 0;
     };
     static Usage usage();
-    static bool reserve(AVHWFramesContext& pool, uint64_t byteLimit);
+    static bool reserve(AVHWFramesContext& pool, uint64_t byteLimit, uint64_t adapter=0);
     static bool retain(AVFrame& frame);
 };
 

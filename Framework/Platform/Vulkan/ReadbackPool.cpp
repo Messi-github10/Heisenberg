@@ -1,3 +1,6 @@
+#include <ResourceSystem/ResourceSystem.hpp>
+#include <ResourceSystem/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
 #include "ReadbackPool.hpp"
 #include <Platform/Vulkan/ReadbackMemory.hpp>
 #include "VulkanQueueSync.hpp"
@@ -10,6 +13,8 @@ extern "C" {
 namespace heisenberg::renderer {
 namespace {
 void check(VkResult result, const char* operation) {
+    if (result == VK_ERROR_DEVICE_LOST)
+        resource::applicationResources().reportVulkanLoss(result, operation);
     if (result != VK_SUCCESS) throw std::runtime_error(std::string(operation) + ": " + std::to_string(result));
 }
 } // namespace
@@ -19,19 +24,16 @@ struct ReadbackPool::Slot {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    void* mapped = nullptr;
+    std::shared_ptr<VulkanContext> owner = VulkanContext::shared();
+    RenderHardwareInterface::MemoryAllocator::Block allocation;
     bool pending = false;
     RenderedFrame source;
     AVFrame view{};
 
     ~Slot() {
         if (pending) vkWaitForFences(ctx.device, 1, &fence, VK_TRUE, UINT64_MAX);
-        if (mapped) vkUnmapMemory(ctx.device, memory);
         if (pool) vkDestroyCommandPool(ctx.device, pool, nullptr);
         if (fence) vkDestroyFence(ctx.device, fence, nullptr);
-        if (buffer) vkDestroyBuffer(ctx.device, buffer, nullptr);
-        if (memory) vkFreeMemory(ctx.device, memory, nullptr);
     }
 
     void init(platform::VulkanImageContext context, VkExtent2D extent) {
@@ -39,18 +41,8 @@ struct ReadbackPool::Slot {
         VkBufferCreateInfo b{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         b.size = uint64_t(extent.width) * extent.height * 8;
         b.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        check(vkCreateBuffer(ctx.device, &b, nullptr, &buffer), "create readback buffer");
-        VkMemoryRequirements req{};
-        vkGetBufferMemoryRequirements(ctx.device, buffer, &req);
-        VkPhysicalDeviceMemoryProperties props{};
-        vkGetPhysicalDeviceMemoryProperties(ctx.physicalDevice, &props);
-        VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        alloc.allocationSize = req.size;
-        alloc.memoryTypeIndex = readbackMemoryType(props, req.memoryTypeBits);
-        if (alloc.memoryTypeIndex == UINT32_MAX) throw std::runtime_error("No coherent readback memory");
-        check(vkAllocateMemory(ctx.device, &alloc, nullptr, &memory), "allocate readback memory");
-        check(vkBindBufferMemory(ctx.device, buffer, memory, 0), "bind readback memory");
-        check(vkMapMemory(ctx.device, memory, 0, b.size, 0, &mapped), "map readback memory");
+        if (VkDevice(owner->device())!=ctx.device) throw std::runtime_error("Readback device mismatch");
+        allocation = owner->allocator().buffer(b,buffer,true,true,1,false);
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pi.queueFamilyIndex = ctx.queueFamilyIndex;
         check(vkCreateCommandPool(ctx.device, &pi, nullptr, &pool), "create readback command pool");
@@ -63,7 +55,6 @@ struct ReadbackPool::Slot {
         view.width = extent.width;
         view.height = extent.height;
         view.format = AV_PIX_FMT_RGBAF16;
-        view.data[0] = static_cast<uint8_t*>(mapped);
         view.linesize[0] = int(extent.width) * 8;
     }
 
@@ -122,6 +113,8 @@ struct ReadbackPool::Slot {
     void collect() {
         if (!pending) throw std::logic_error("Readback already consumed");
         check(vkWaitForFences(ctx.device, 1, &fence, VK_TRUE, UINT64_MAX), "wait for readback");
+        auto* ptr = owner->allocator().mappedRead(allocation,uint64_t(view.width)*view.height*8);
+        view.data[0] = static_cast<uint8_t*>(const_cast<void*>(ptr));
         pending = false;
         source = {};
     }

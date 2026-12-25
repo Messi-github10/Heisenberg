@@ -1,5 +1,6 @@
 #include "MultiOutputConsumer.hpp"
 #include <Export/Queue/FrameQueue.hpp>
+#include <ResourceSystem/ResourceSystem.hpp>
 #include <algorithm>
 #include <numeric>
 #include <set>
@@ -37,6 +38,11 @@ MultiOutputConsumer::MultiOutputConsumer(ResolvedExportConfiguration& c, const T
         try {
             outputs_.push_back(std::make_unique<AvformatConsumer>(c.targets[i], project, p.targets[i], result,
                                                                   passes ? p.pass : 0, passes ? passes->path(i) : ""));
+            if (c.targets[i].settings.video) {
+                const auto format = outputs_.back()->conversion();
+                auto& input = minimumInputs_[format];
+                if (!input) input = VideoEncoder::reserveInput(format.width, format.height, format.nv12);
+            }
             result.targets[i].encoder = c.targets[i].encoder;
             result.targets[i].encoderLuid = c.targets[i].encoderLuid;
         } catch (const std::exception& error) {
@@ -92,13 +98,17 @@ void MultiOutputConsumer::run(IExportSource& source, const std::function<void()>
         stats.readbackBytes += uint64_t(master->width) * master->height * 8;
         queue.submit(std::move(pending), [master = std::move(master)](VideoBatch& task) mutable {
             for (auto& [format, dst] : task.converted)
-                dst = VideoEncoder::prepare(*master, format.width, format.height, format.nv12);
+                dst = VideoEncoder::prepareInto(*master, format.width, format.height, format.nv12,
+                                                std::move(dst));
             // Release the mapped slot before the job publishes its result.
             master.reset();
         });
     };
     while (config_.window) {
-        while (queue.size() + bool(pending) < config_.window) {
+        // Under pressure finish already accepted frames in order before
+        // admitting more. Never discard the pending readback or its ticket.
+        const auto depth = resource::applicationResources().allowPrefetch() ? config_.window : 1;
+        while (queue.size() + bool(pending) < depth) {
             int64_t frame = INT64_MAX;
             for (const auto& output : outputs_) frame = std::min(frame, output->nextFrame());
             if (frame == INT64_MAX) break;
@@ -109,7 +119,11 @@ void MultiOutputConsumer::run(IExportSource& source, const std::function<void()>
             for (auto& output : outputs_)
                 if (output->nextFrame() == frame) {
                     batch->deliveries.push_back({output.get(), output->reserve(frame)});
-                    batch->converted.try_emplace(output->conversion());
+                    const auto format = output->conversion();
+                    auto [entry, inserted] = batch->converted.try_emplace(format);
+                    auto& input = minimumInputs_.at(format);
+                    if (inserted && input.use_count() == 1 && av_frame_is_writable(input.get()))
+                        entry->second = input;
                 }
             // Convert the preceding frame while decoding and rendering this one.
             // Its readback could already progress during the previous encode.

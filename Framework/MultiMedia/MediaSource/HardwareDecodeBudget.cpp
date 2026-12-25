@@ -1,6 +1,7 @@
 #include "HardwareDecodeBudget.hpp"
 #include <Utiles/Logger/Logger.hpp>
 #include <array>
+#include <ResourceSystem/ResourceSystem.hpp>
 #include <mutex>
 #include <new>
 extern "C" {
@@ -16,6 +17,7 @@ constexpr unsigned maxSlices = 64;
 
 struct Reservation {
     uint64_t bytes = 0;
+    resource::Allocation charge, slotsCharge;
     std::array<unsigned, maxSlices> references{};
     unsigned outstanding = 0;
 };
@@ -52,13 +54,20 @@ HardwareDecodeBudget::Usage HardwareDecodeBudget::usage() {
     return used;
 }
 
-bool HardwareDecodeBudget::reserve(AVHWFramesContext& pool, uint64_t byteLimit) {
+bool HardwareDecodeBudget::reserve(AVHWFramesContext& pool, uint64_t byteLimit, uint64_t adapter) {
     if (pool.width <= 0 || pool.height <= 0 || pool.width > 16384 || pool.height > 16384 ||
         pool.initial_pool_size <= 0 || pool.initial_pool_size > maxSlices ||
         pool.free || pool.user_opaque) return false;
     // Conservative row alignment for admission. Driver allocation may differ.
     const uint64_t row = (pool.width * (pool.sw_format == AV_PIX_FMT_P010 ? 2 : 1) + 255) & ~255;
     const uint64_t bytes = row * ((pool.height + 31) & ~31) * 3 / 2 * pool.initial_pool_size;
+    resource::Domain gpu{resource::Kind::Local,adapter};
+    resource::Domain slotsDomain{resource::Kind::DecodeSlots,adapter};
+    auto count = static_cast<uint64_t>(pool.initial_pool_size);
+    auto room = resource::applicationResources().reserve({{gpu,bytes},{slotsDomain,count}},{"D3D11VA"});
+    if (!room) return false;
+    auto charge = room.value.commit(gpu,bytes);
+    auto surfaces = room.value.commit(slotsDomain,count);
     std::lock_guard lock(mutex);
     if (used.pools >= 8 || used.reservedBytes + bytes > byteLimit) {
         LOG_WARN("HardwareDecodeBudget: rejected {}x{} {}surface pool ({} bytes; limit {} bytes, pools {}, reserved {} bytes)",
@@ -66,7 +75,7 @@ bool HardwareDecodeBudget::reserve(AVHWFramesContext& pool, uint64_t byteLimit) 
                  used.pools, used.reservedBytes);
         return false;
     }
-    auto* ticket = new (std::nothrow) Reservation{bytes};
+    auto* ticket = new (std::nothrow) Reservation{bytes,std::move(charge),std::move(surfaces)};
     if (!ticket) return false;
     ++used.pools;
     used.reservedBytes += bytes;

@@ -9,7 +9,7 @@
 
 namespace heisenberg {
 
-enum class ThreadRole { Decode, Render, Driver, Export };
+enum class ThreadRole { Decode, Render, Driver, Export, ResourceMonitor };
 
 struct ThreadKey {
     ThreadRole role;

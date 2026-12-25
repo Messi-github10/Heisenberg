@@ -15,6 +15,7 @@ namespace heisenberg {
 namespace renderer {
 
 struct GpuContext::Impl {
+    std::shared_ptr<VulkanContext> owner = VulkanContext::shared();
     pl_log pl_logger = nullptr;
     pl_vulkan pl_vk = nullptr;
 };
@@ -47,7 +48,8 @@ void GpuContext::importVulkan(const VulkanResources& vkRes) {
     auto enabledFeatures = vkRes.enabledFeatures;
     auto extensions = vkRes.enabledExtensions;
     if (!enabledFeatures) {
-        auto& shared = VulkanContext::instance();
+        auto nativeContext = VulkanContext::shared();
+        auto& shared = *nativeContext;
         if (vkRes.device != shared.device())
             throw std::invalid_argument("GpuContext import needs the actual enabled Vulkan feature contract");
         enabledFeatures = shared.enabledDeviceFeatures();
@@ -68,6 +70,7 @@ void GpuContext::importVulkan(const VulkanResources& vkRes) {
     vp.queue_graphics = { vkRes.graphicsQF, 1 };
     vp.queue_compute  = { 0 };
     vp.queue_transfer = { 0 };
+    vp.queue_ctx = &queueAccess(vkRes.graphicsQueue);
     vp.lock_queue = lockVulkanQueue;
     vp.unlock_queue = unlockVulkanQueue;
 

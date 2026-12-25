@@ -21,7 +21,8 @@ void VulkanImageLease::release(platform::VulkanSyncPoint completed) {
 
 ExternalImage borrowPlacebo(pl_gpu gpu, pl_tex tex, Format format, Usage usage, uint64_t generation) {
     auto vk = pl_vulkan_get(gpu);
-    auto& context = renderer::VulkanContext::instance();
+    auto nativeContext = renderer::VulkanContext::shared();
+    auto& context = *nativeContext;
     require(vk && vk->device == VkDevice(context.device()) && tex &&
             tex->params.h > 0 && !tex->params.d, "Expected shared-device libplacebo 2D texture");
     platform::VulkanImageRef ref;

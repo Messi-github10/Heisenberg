@@ -1,4 +1,9 @@
+#include <MultiMedia/Video/PooledFrame.hpp>
+#include <ResourceSystem/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
+#include <Utiles/Performance/IPerformance.hpp>
 #include "RenderEngine.hpp"
+#include <ResourceSystem/ResourceSystem.hpp>
 #include <Platform/Vulkan/ReadbackMemory.hpp>
 #include "Color/ColorConfiguration.hpp"
 #include "Color/ColorSpaceUtils.hpp"
@@ -30,6 +35,7 @@
 
 extern "C" {
 #include <libavutil/pixdesc.h>
+#include <libavutil/hwcontext.h>
 }
 
 #include <d3d11.h>
@@ -94,6 +100,7 @@ struct RenderEngine::Impl {
     uint64_t sequence = 0;
 
     // Declared first so all dependent resources die before the imported context.
+    resource::DeviceLease renderLease,decodeLease;
     std::unique_ptr<GpuContext> ownedContext;
     pl_gpu gpu = nullptr;
     pl_vulkan vulkan = nullptr;
@@ -133,9 +140,9 @@ struct RenderEngine::Impl {
         }
 
         auto next = std::make_shared<D3D11VulkanInterop>();
-        require(next->init(d3dDevice.Get(), d3dContext.Get(), context.device, context.physicalDevice,
-                           context.queue, context.queueFamilyIndex, std::get<0>(key), std::get<1>(key)),
-                "Cannot initialize interop");
+        if (!next->init(d3dDevice.Get(), d3dContext.Get(), context.device, context.physicalDevice,
+                        context.queue, context.queueFamilyIndex, std::get<0>(key), std::get<1>(key)))
+            return {};
         return interops.emplace(key, std::move(next)).first->second;
     }
 
@@ -177,8 +184,15 @@ struct RenderEngine::Impl {
     }
 
     void checkCancellation() {
+        require(!renderLease.key().generation || bool(renderLease), "Vulkan device lost");
         observeCancellation();
         require(!cancellationObserved, "Rendering cancelled");
+    }
+
+    void checkGpu(VkResult status, const char* operation) const {
+        if (status == VK_ERROR_DEVICE_LOST && renderLease.key().generation)
+            resource::applicationResources().reportFailure(renderLease.key(), status, operation);
+        require(status == VK_SUCCESS, operation);
     }
 
     void waitGpu(VulkanSyncPoint point) {
@@ -188,7 +202,7 @@ struct RenderEngine::Impl {
         VkResult status;
         do { observeCancellation(); status = vkWaitSemaphores(context.device, &info, 10'000'000); }
         while (status == VK_TIMEOUT);
-        require(status == VK_SUCCESS, "Renderer timeline wait failed");
+        checkGpu(status, "Renderer timeline wait failed");
     }
 
     void check() const {
@@ -211,11 +225,11 @@ struct RenderEngine::Impl {
             require(vkEndCommandBuffer(cmd) == VK_SUCCESS, "Cannot end commands");
             VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; require(vkCreateFence(context.device, &fi, nullptr, &fence) == VK_SUCCESS, "Cannot create fence");
             VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO}; si.commandBufferCount = 1; si.pCommandBuffers = &cmd;
-            require(synchronizedQueueSubmit(context.queue, 1, &si, fence) == VK_SUCCESS, "Renderer submit failed");
+            checkGpu(synchronizedQueueSubmit(context.queue, 1, &si, fence), "Renderer submit failed");
             VkResult status;
             do { observeCancellation(); status = vkWaitForFences(context.device, 1, &fence, VK_TRUE, 10'000'000); }
             while (status == VK_TIMEOUT);
-            require(status == VK_SUCCESS, "Renderer fence failed");
+            checkGpu(status, "Renderer fence failed");
             checkCancellation();
         } catch (...) { if (fence) vkDestroyFence(context.device, fence, nullptr); vkDestroyCommandPool(context.device, pool, nullptr); throw; }
         vkDestroyFence(context.device, fence, nullptr); vkDestroyCommandPool(context.device, pool, nullptr);
@@ -271,19 +285,18 @@ RenderEngine::~RenderEngine() = default;
 
 bool RenderEngine::initialize(std::string* error) {
     try {
-        auto& vk = VulkanContext::instance();
-        vk.initLoader();
-        vk.createInstance();
-        vk.createDevice();
-        auto& d3d = D3D11Context::instance();
-        d3d.createDevice();
+        auto lease = resource::applicationResources().videoDevice(resource::Api::Vulkan);
+        auto native = lease.value.context<VulkanContext>();
+        if (!native) throw std::runtime_error("Vulkan acquisition failed: " + lease.detail);
+        auto& vk = *native;
         VulkanResources resources{vk.vkInstance(), vk.physicalDevice(), vk.device(),
                                   vk.graphicsQueueFamily(), vk.graphicsQueue(), vk.getInstanceProcAddr()};
         resources.enabledFeatures = vk.enabledDeviceFeatures();
         resources.enabledExtensions = vk.enabledDeviceExtensions();
         auto context = std::make_unique<GpuContext>(resources);
-        if (!initialize(context->plGpu(), context->plVulkan(), d3d.device(), d3d.context(), error))
+        if (!initialize(context->plGpu(), context->plVulkan(), nullptr, nullptr, error))
             return false;
+        impl_->renderLease = std::move(lease.value);
         impl_->ownedContext = std::move(context);
         return true;
     } catch (const std::exception& e) {
@@ -299,7 +312,8 @@ bool RenderEngine::initialize(pl_gpu gpu, pl_vulkan vk, ID3D11Device* device, ID
     }
     try {
         require(gpu && vk, "RenderEngine needs an external GPU context");
-        auto& shared = VulkanContext::instance();
+        auto nativeContext = VulkanContext::shared();
+        auto& shared = *nativeContext;
         require(vk->device == VkDevice(shared.device()) && vk->queue_graphics.index == shared.graphicsQueueFamily(),
                 "RenderEngine needs the platform device and graphics queue for image sharing");
         impl_->gpu = gpu; impl_->vulkan = vk; impl_->owner = std::this_thread::get_id();
@@ -365,7 +379,7 @@ void RenderEngine::resize(int width, int height) {
 }
 
 bool RenderEngine::present(const RenderedFrame& frame) {
-    if (!hasSurface()) return false;
+    if (!hasSurface() || (impl_->renderLease.key().generation && !impl_->renderLease)) return false;
     impl_->check();
     return impl_->presenter->presentFrame(frame, *impl_->placeboRenderer);
 }
@@ -536,6 +550,7 @@ RenderedFrame RenderEngine::renderFrame(const RenderRequest& submitted, const Co
             {color::kWorkingSpace, rg::AlphaMode::Straight}};
         auto result = graph.expansion().compute("Black canvas", "generator.black", {}, target);
         auto prepare = [&](const Contribution& contribution) {
+            require(!impl_->renderLease.key().generation || bool(impl_->renderLease),"Vulkan device lost");
             const auto& source = contribution.layer.frame;
             const auto* clip = contribution.clip;
             std::string overrideSpace = request.inputColorSpace;
@@ -548,7 +563,25 @@ RenderedFrame RenderEngine::renderFrame(const RenderRequest& submitted, const Co
                                               rhi::Format::RGBA16F, rhi::Usage::Sampled};
             const rg::ImageContract encoded{selection.colorSpace, rg::AlphaMode::Straight};
             Image working;
-            if (av->format == AV_PIX_FMT_D3D11) {
+            bool hostTransfer = false, gpuCopy = false;
+            std::shared_ptr<AVFrame> readback;
+            if (av->format == AV_PIX_FMT_D3D11 && impl_->renderLease.key().generation) {
+                auto& resources = resource::applicationResources();
+                if (!impl_->decodeLease) {
+                    impl_->interops.clear();
+                    impl_->decodeLease = resources.videoDevice(resource::Api::D3D11).value;
+                    auto native = impl_->decodeLease.context<D3D11Context>();
+                    require(native!=nullptr,"D3D11 device unavailable");
+                    impl_->d3dDevice = native->device();
+                    impl_->d3dContext = native->context();
+                }
+                require(av->data[0]!=nullptr,"Missing D3D11 texture");
+                Microsoft::WRL::ComPtr<ID3D11Device> owner;
+                reinterpret_cast<ID3D11Texture2D*>(av->data[0])->GetDevice(&owner);
+                require(owner.Get()==impl_->d3dDevice.Get(),"Stale D3D11 surface generation");
+                hostTransfer = impl_->decodeLease.key().id!=impl_->renderLease.key().id;
+            }
+            if (av->format == AV_PIX_FMT_D3D11 && !hostTransfer) {
                 require(impl_->d3dDevice && impl_->d3dContext, "D3D11 source needs interop device");
                 require(av->data[0] != nullptr, "D3D11 source needs a texture");
                 const auto index = extentUses[{av->width,av->height}]++;
@@ -556,14 +589,32 @@ RenderedFrame RenderEngine::renderFrame(const RenderRequest& submitted, const Co
                 activeInterops.insert(key);
                 auto interop = impl_->interopFor(key);
                 D3D11_TEXTURE2D_DESC native{}; reinterpret_cast<ID3D11Texture2D*>(av->data[0])->GetDesc(&native); VulkanImageRef imported;
-                const bool importedOk = native.Format == DXGI_FORMAT_R16G16B16A16_FLOAT
-                    ? interop->processRgbFrame(av,imported) : interop->processFrame(av,imported);
+                gpuCopy = native.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ||
+                          native.Width != UINT(av->width) || native.Height != UINT(av->height);
+                const bool importedOk = interop && (native.Format == DXGI_FORMAT_R16G16B16A16_FLOAT
+                    ? interop->processRgbFrame(av,imported) : interop->processFrame(av,imported));
                 if (!importedOk) {
                     impl_->interops.erase(key);
-                    require(false, "Cannot import D3D11 frame");
-                }
-                working = graph.input(rhi::borrowD3D11(interop,imported), encoded);
-            } else {
+                    hostTransfer = true;
+                } else working = graph.input(rhi::borrowD3D11(interop,imported), encoded);
+            }
+            if (hostTransfer) {
+                auto& resources = resource::applicationResources();
+                require(resources.config().host && av->hw_frames_ctx,"NoTransferPath");
+                PERF_SCOPE("Resource.Transfer");
+                auto fmt = reinterpret_cast<AVHWFramesContext*>(av->hw_frames_ctx->data)->sw_format;
+                readback.reset(av_frame_alloc(),[](AVFrame* f){av_frame_free(&f);});
+                require(bool(readback),"Readback frame allocation failed");
+                auto* f = readback.get();
+                f->format=fmt;
+                f->width=av->width;
+                f->height=av->height;
+                require(allocatePooledFrame(*f,"D3D11 readback"),"Readback budget unavailable");
+                require(av_hwframe_transfer_data(f,av,0)>=0 && av_frame_copy_props(f,av)>=0,
+                        "D3D11 hardware readback failed");
+                av=f;
+            }
+            if (av->format!=AV_PIX_FMT_D3D11) {
                 auto contract = kWorkingImageContract;
                 contract.primaries = effects::ColorPrimaries::unknown;
                 contract.transfer = effects::ColorTransfer::unknown;
@@ -573,6 +624,14 @@ RenderedFrame RenderEngine::renderFrame(const RenderRequest& submitted, const Co
                 require(uploaded != nullptr, "Cannot upload source frame");
                 impl_->unpack(*uploaded,unpacked);
                 working = graph.input(rhi::borrowImage(unpacked.image(),desc,[](auto) {}), encoded);
+            }
+            if (impl_->renderLease) {
+                const bool hardware = hostTransfer || av->format==AV_PIX_FMT_D3D11;
+                resource::applicationResources().recordTransfer(
+                    hardware ? impl_->decodeLease.key() : resource::DeviceKey{},
+                    hostTransfer ? resource::Transfer::Host :
+                    gpuCopy ? resource::Transfer::Copy :
+                    hardware ? resource::Transfer::Shared : resource::Transfer::Software);
             }
             if (selection.colorSpace != color::kWorkingSpace) {
                 auto processor = impl_->colorPipeline->processor(selection.colorSpace, color::kWorkingSpace);
@@ -604,6 +663,7 @@ RenderedFrame RenderEngine::renderFrame(const RenderRequest& submitted, const Co
                 reinterpret_cast<ID3D11Texture2D*>(av->data[0])->GetDesc(&native);
                 path << " dxgiFormat=" << int(native.Format);
             }
+            if (hostTransfer) path << " delivery=D3D11VA-host-Vulkan";
             path << " effectiveRange=" << (repr.levels == PL_COLOR_LEVELS_FULL ? "full" : "limited");
             if (metadata.colorRange == AVCOL_RANGE_UNSPECIFIED)
                 path << (repr.levels == PL_COLOR_LEVELS_FULL ? " (unspecified; RGB adapter uses full)"
@@ -713,7 +773,6 @@ RenderedFrame RenderEngine::output(const RenderedFrame& input, const ColorOutput
 std::shared_ptr<AVFrame> RenderEngine::download(
     const RenderedFrame& input, DownloadFormat format, std::string* error) {
     VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
 
     try {
         impl_->check();
@@ -729,23 +788,9 @@ std::shared_ptr<AVFrame> RenderEngine::download(
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bi.size = bytes;
         bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        require(vkCreateBuffer(impl_->context.device, &bi, nullptr, &buffer) == VK_SUCCESS,
-                "Cannot allocate readback buffer");
-
-        VkMemoryRequirements req;
-        vkGetBufferMemoryRequirements(impl_->context.device, buffer, &req);
-        VkPhysicalDeviceMemoryProperties props;
-        vkGetPhysicalDeviceMemoryProperties(impl_->context.physicalDevice, &props);
-
-        const auto type = readbackMemoryType(props, req.memoryTypeBits);
-        require(type != UINT32_MAX, "No coherent readback memory");
-
-        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        ai.allocationSize = req.size;
-        ai.memoryTypeIndex = type;
-        require(vkAllocateMemory(impl_->context.device, &ai, nullptr, &memory) == VK_SUCCESS &&
-                    vkBindBufferMemory(impl_->context.device, buffer, memory, 0) == VK_SUCCESS,
-                "Cannot bind readback memory");
+        auto owner = VulkanContext::shared();
+        auto& allocator = owner->allocator();
+        auto allocation = allocator.buffer(bi,buffer,true,true,1,false);
 
         impl_->commands([&](VkCommandBuffer cmd) {
             Impl::barrier(cmd, image, image.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -776,11 +821,9 @@ std::shared_ptr<AVFrame> RenderEngine::download(
         raw->colorspace = AVCOL_SPC_RGB;
         raw->color_primaries = AVCOL_PRI_UNSPECIFIED;
         raw->color_trc = input.encoded() ? AVCOL_TRC_UNSPECIFIED : AVCOL_TRC_LINEAR;
-        require(av_frame_get_buffer(raw, 32) >= 0, "Cannot allocate download pixels");
+        require(allocatePooledFrame(*raw,"render download"), "Cannot allocate download pixels");
 
-        void* mapped;
-        require(vkMapMemory(impl_->context.device, memory, 0, bytes, 0, &mapped) == VK_SUCCESS,
-                "Cannot map readback");
+        auto* mapped = allocator.mappedRead(allocation,bytes);
         const auto* halves = static_cast<const uint16_t*>(mapped);
 
         for (uint32_t y = 0; y < image.extent.height; ++y) {
@@ -798,17 +841,8 @@ std::shared_ptr<AVFrame> RenderEngine::download(
             }
         }
 
-        vkUnmapMemory(impl_->context.device, memory);
-        vkDestroyBuffer(impl_->context.device, buffer, nullptr);
-        vkFreeMemory(impl_->context.device, memory, nullptr);
         return frame;
     } catch (const std::exception& e) {
-        if (buffer) {
-            vkDestroyBuffer(impl_->context.device, buffer, nullptr);
-        }
-        if (memory) {
-            vkFreeMemory(impl_->context.device, memory, nullptr);
-        }
         if (error) {
             *error = e.what();
         }

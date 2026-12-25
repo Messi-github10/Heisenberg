@@ -1,6 +1,7 @@
 #include "VideoNormalizer.hpp"
 
 #include <Platform/D3D11/D3D11Context.hpp>
+#include <ResourceSystem/ResourceSystem.hpp>
 #include <Platform/Software/SoftwareContext.hpp>
 #include <RenderEngine/Color/ColorSpaceUtils.hpp>
 #include <RenderEngine/PlaceboRenderer.hpp>
@@ -136,13 +137,12 @@ std::shared_ptr<AVFrame> transferToSoftware(const AVFrame* source,
         return std::shared_ptr<AVFrame>(clone, avframeDeleter);
     }
 
-    renderer::D3D11Context::instance().createDevice();
     AVFrame* software = av_frame_alloc();
     if (!software) {
         setError(error, "Failed to allocate software frame");
         return {};
     }
-    software->format = AV_PIX_FMT_NV12;
+    software->format = AV_PIX_FMT_NONE;
     if (av_hwframe_transfer_data(software, source, 0) < 0) {
         av_frame_free(&software);
         setError(error, "Failed to transfer D3D11 frame to system memory");
@@ -388,6 +388,7 @@ pl_rect2df letterbox(const AVFrame& source, const TimelineSettings& settings) {
 } // namespace
 
 struct VideoNormalizer::Impl {
+    resource::DeviceLease lease;
     TimelineSettings profile;
     pl_log log = nullptr;
     pl_d3d11 d3d = nullptr;
@@ -462,6 +463,7 @@ struct VideoNormalizer::Impl {
         gpu = nullptr;
         device = nullptr;
         context = nullptr;
+        lease = {};
         ready = false;
     }
 
@@ -504,10 +506,10 @@ bool VideoNormalizer::initialize(const TimelineSettings& profile, std::string* e
     if (!profile.valid(error)) return false;
     impl_->profile = profile;
 
-    auto& d3d11 = renderer::D3D11Context::instance();
-    d3d11.createDevice();
-    impl_->device = d3d11.device();
-    impl_->context = d3d11.context();
+    impl_->lease = resource::applicationResources().videoDevice(resource::Api::D3D11).value;
+    auto d3d11 = impl_->lease.context<renderer::D3D11Context>();
+    impl_->device = d3d11 ? d3d11->device() : nullptr;
+    impl_->context = d3d11 ? d3d11->context() : nullptr;
     if (!impl_->device || !impl_->context) {
         setError(error, "Failed to create D3D11 device for TimelineSettings canvas");
         shutdown();

@@ -39,7 +39,8 @@ AvformatConsumer::AvformatConsumer(ResolvedExportTarget& t, const TimelineSettin
         v.statsPath = statsPath;
         analysis_ = pass == 1;
         // Candidate changes are confined to preparation, before registration.
-        auto& vk = renderer::VulkanContext::instance();
+        auto nativeContext = renderer::VulkanContext::shared();
+        auto& vk = *nativeContext;
         if (vk.deviceLuidValid()) {
             uint64_t id;
             std::memcpy(&id, vk.deviceLuid().data(), sizeof(id));

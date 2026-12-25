@@ -1,7 +1,6 @@
 #include "CompositionExecutor.hpp"
 #include <MultiMedia/MediaSource/AudioStreamState.hpp>
 #include <MultiMedia/Audio/AudioResampler.hpp>
-#include <Platform/D3D11/D3D11Context.hpp>
 #include "Decode/DecodeScheduler.hpp"
 #include "ExecutionPolicy/ExportExecutionPolicy.hpp"
 #include "ExecutionPolicy/PreviewExecutionPolicy.hpp"
@@ -93,7 +92,7 @@ struct CompositionExecutor::Impl {
                 clip.audioSelection, options.prefetch, options.skipNonReference, clip.resolvedAudio};
         result.fileVersion = clip.fileVersion;
         if (!clip.audioSelectionError.empty()) result.audioSelection = {AudioSelection::Mode::Disabled};
-        if (result.hardware) result.deviceGeneration = renderer::D3D11Context::instance().identity().generation;
+        // Resolve hardware lazily when the first video sample is requested.
         return result;
     }
 

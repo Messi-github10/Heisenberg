@@ -13,7 +13,8 @@ struct ColorGpuPass::Impl {
     RenderSession session{kProgramCacheCapacity};
 
     explicit Impl(platform::VulkanImageContext c) : context(c) {
-        auto& shared = VulkanContext::instance();
+        auto nativeContext = VulkanContext::shared();
+        auto& shared = *nativeContext;
         if (c.device != VkDevice(shared.device()) || c.queue != VkQueue(shared.graphicsQueue()) ||
             c.queueFamilyIndex != shared.graphicsQueueFamily())
             throw std::invalid_argument("Color pass requires the platform graphics queue");

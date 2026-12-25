@@ -1,4 +1,5 @@
 #include "IPreviewer.hpp"
+#include <ResourceSystem/ResourceSystem.hpp>
 #include "VideoEngine.hpp"
 #include <Composition/CompositionBuilder.hpp>
 #include <RenderEngine/RenderEngine.hpp>
@@ -35,6 +36,38 @@ public:
     Previewer() {
         playback_ = std::make_unique<VideoEngine>();
         bindPlayback();
+        // Hold the event gate only for enqueueing. Native presentation and
+        // teardown both belong to the render thread, including during loss.
+        deviceEvents_ = resource::applicationResources().subscribe(
+            [this, weak = std::weak_ptr(events_)](const resource::Event& event) {
+                using Type = resource::Event::Type;
+                if (event.type != Type::Memory &&
+                    (event.key.api != resource::Api::Vulkan ||
+                     (event.type != Type::Lost && event.type != Type::Recovered))) return;
+                auto gate = weak.lock();
+                if (!gate) return;
+                std::lock_guard lock(gate->lifetime);
+                if (!gate->alive || (event.type == Type::Memory && !gate->waitingForDevice)) return;
+                render_.post([this, key = event.key, type = event.type] {
+                    if (!events_->alive) return;
+                    if (type != Type::Lost) {
+                        if (!events_->waitingForDevice || !surface_) return;
+                        // Another preview or export may still be draining. Retry
+                        // on a recovery event or a later sample, never per frame.
+                        retrySurface(surface_, videoWidth_, videoHeight_);
+                        return;
+                    }
+                    if (renderKey_ != key) return;
+                    auto* surface = surface_;
+                    const int width = videoWidth_, height = videoHeight_;
+                    detachWindowOnRenderThread();
+                    renderEngine_.reset();
+                    renderKey_ = {};
+                    if (!surface || !events_->alive) return;
+                    attemptsLeft_ = 3;
+                    retrySurface(surface, width, height);
+                });
+            });
         render_.start([this] {
             if (!playback_) return 2;
             int waitMs = 2;
@@ -274,7 +307,11 @@ public:
         if (shutdownDone_) return;
         shutdownDone_ = true;
 
-        events_->alive.store(false, std::memory_order_release);
+        {
+            std::lock_guard lock(events_->lifetime);
+            events_->alive.store(false, std::memory_order_release);
+            deviceEvents_.reset();
+        }
         events_->listener.store(nullptr, std::memory_order_release);
         if (playback_) playback_->shutdown();
         render_.postSync([this] {
@@ -374,10 +411,10 @@ private:
     }
 
     struct Events {
-        std::mutex mutex;
+        std::mutex lifetime, mutex;
         TaskDispatcher dispatcher;
         std::atomic<Listener*> listener{nullptr};
-        std::atomic<bool> alive{true};
+        std::atomic<bool> alive{true}, waitingForDevice{false};
         std::atomic<uint64_t> generation{0};
     };
     template<class F> void notifyListener(F callback, uint64_t generation = 0) {
@@ -653,6 +690,18 @@ private:
         return nullptr;
     }
 
+    void retrySurface(void* surface, int width, int height) {
+        attachWindowOnRenderThread(surface, width, height);
+        if (surface_ || !events_->alive) return;
+        if (--attemptsLeft_ > 0 && !renderEngine_) {
+            surface_ = surface;
+            videoWidth_ = width;
+            videoHeight_ = height;
+            events_->waitingForDevice = true;
+        }
+        notifyListener([](Listener& l) { l.onRenderFailed("Vulkan device unavailable"); });
+    }
+
     void attachWindowOnRenderThread(void* nativeSurface, int width, int height) {
         if (!playback_) return;
         detachWindowOnRenderThread();
@@ -666,10 +715,11 @@ private:
                 return;
             }
             renderEngine_ = std::move(engine);
+            renderKey_ = resource::applicationResources().snapshot().vulkan;
             try {
-                renderEngine_->prepareColorWheels([this](Task task) {
-                    render_.post([this, task = std::move(task)] {
-                        if (renderEngine_ && !isPlaying()) task();
+                renderEngine_->prepareColorWheels([this, key = renderKey_](Task task) {
+                    render_.post([this, key, task = std::move(task)] {
+                        if (renderEngine_ && renderKey_ == key && !isPlaying()) task();
                     });
                 });
             } catch (const std::exception& e) {
@@ -680,6 +730,7 @@ private:
             LOG_ERROR("IPreviewer: surface initialization failed: {}", error);
             return;
         }
+        surface_ = nativeSurface;
         videoWidth_ = width;
         videoHeight_ = height;
         renderPacket();
@@ -688,6 +739,8 @@ private:
     }
 
     void detachWindowOnRenderThread() {
+        events_->waitingForDevice = false;
+        surface_ = nullptr;
         if (renderEngine_) renderEngine_->detachSurface();
         lastRendered_ = {};
         videoWidth_ = 0;
@@ -698,6 +751,10 @@ private:
     std::shared_ptr<Events> events_ = std::make_shared<Events>();
     std::unique_ptr<VideoEngine> playback_;
     std::unique_ptr<renderer::RenderEngine> renderEngine_;
+    resource::Subscription deviceEvents_;
+    resource::DeviceKey renderKey_;
+    void* surface_ = nullptr;
+    int attemptsLeft_ = 0;
     std::optional<DecodedFrame> lastPacket_;
     // At most one render in progress and one replaceable edit waiting.
     std::mutex effectsMutex_;
@@ -721,7 +778,7 @@ private:
 } // namespace
 
 void IPreviewer::initLoader() {
-    renderer::VulkanContext::instance().initLoader();
+    renderer::VulkanContext::shared()->initLoader();
 }
 
 std::unique_ptr<IPreviewer> IPreviewer::create() {

@@ -1,7 +1,10 @@
+#include <ResourceSystem/D3D11/D3D11Context.hpp>
+#include <ResourceSystem/ResourceSystem.hpp>
 #include "D3D11VulkanInterop.hpp"
 #include <Utiles/Logger/Logger.hpp>
 #include <RenderEngine/Color/ColorSpaceUtils.hpp>
 #include <windows.h>
+#include <wrl/client.h>
 #include <d3d11.h>
 #include <d3d11_4.h>
 #include <dxgi1_2.h>
@@ -79,7 +82,8 @@ bool createTimelineSemaphore(VkDevice device, VkSemaphore* out, VkExternalSemaph
     return vkCreateSemaphore(device, &createInfo, nullptr, out) == VK_SUCCESS;
 }
 
-bool signalD3D11Fence(ID3D11DeviceContext* context, ID3D11Fence* fence, uint64_t value) {
+bool signalD3D11Fence(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Fence* fence, uint64_t value) {
+    std::lock_guard guard(D3D11Context::access(device));
     ID3D11DeviceContext4* context4 = nullptr;
     if (context && SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(&context4)))) {
         const auto status = context4->Signal(fence, value);
@@ -95,6 +99,10 @@ bool signalD3D11Fence(ID3D11DeviceContext* context, ID3D11Fence* fence, uint64_t
 
 struct D3D11VulkanInterop::Impl {
     struct FrameResource {
+        // The imported VkDeviceMemory aliases this texture. Only reserve
+        // additional bytes if the driver's requirement exceeds the estimate.
+        resource::Allocation textureBytes, alignmentBytes, cropBytes;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> crop;
         ID3D11Texture2D* sharedTexture = nullptr;
         HANDLE sharedHandle = nullptr;
 
@@ -115,6 +123,7 @@ struct D3D11VulkanInterop::Impl {
         uint64_t borrowedGeneration = 0;
     };
 
+    resource::Domain local{resource::Kind::Local};
     ID3D11Device* d3dDevice = nullptr;
     ID3D11DeviceContext* d3dContext = nullptr;
     VkDevice vkDevice = VK_NULL_HANDLE;
@@ -173,7 +182,7 @@ struct D3D11VulkanInterop::Impl {
 
     bool exportToVulkan(FrameResource& frame, platform::VulkanImageRef& outputImage) {
         ++frame.fenceValue;
-        if (!signalD3D11Fence(d3dContext, frame.d3dFence, frame.fenceValue)) return false;
+        if (!signalD3D11Fence(d3dDevice,d3dContext, frame.d3dFence, frame.fenceValue)) return false;
 
         if (!importVulkanImage(frame)) {
             LOG_ERROR("D3D11VulkanInterop: failed to import shared RGBA texture into Vulkan");
@@ -265,6 +274,11 @@ struct D3D11VulkanInterop::Impl {
                        | D3D11_BIND_UNORDERED_ACCESS;
         desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED
                        | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
+        if (width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+            height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) return false;
+        const auto bytes = uint64_t(width) * height * 8;
+        auto room = resource::applicationResources().reserve({{local, bytes}}, {"D3D11 shared RGBA"});
+        if (!room) return false;
         const HRESULT hr = d3dDevice->CreateTexture2D(&desc, nullptr,
                                                        &frame.sharedTexture);
         if (FAILED(hr)) {
@@ -272,7 +286,8 @@ struct D3D11VulkanInterop::Impl {
                       static_cast<unsigned>(hr));
             return false;
         }
-        return true;
+        frame.textureBytes = room.value.commit(local, bytes);
+        return bool(frame.textureBytes);
     }
 
     bool createFence(FrameResource& frame) {
@@ -309,6 +324,9 @@ struct D3D11VulkanInterop::Impl {
             return false;
         }
 
+        // Importing a Win32 NT handle retains the payload, but ownership
+        // of the original handle stays with the application.
+        CloseHandle(frame.fenceHandle);
         frame.fenceHandle = nullptr;
         return createTimelineSemaphore(vkDevice, &frame.reuseSemaphore);
     }
@@ -388,6 +406,12 @@ struct D3D11VulkanInterop::Impl {
 
         VkMemoryRequirements requirements{};
         vkGetImageMemoryRequirements(vkDevice, frame.image, &requirements);
+        if (requirements.size > frame.textureBytes->bytes && !frame.alignmentBytes) {
+            const auto extra = requirements.size - frame.textureBytes->bytes;
+            auto room = resource::applicationResources().reserve({{local, extra}}, {"RGBA alignment"});
+            if (!room) return false;
+            frame.alignmentBytes = room.value.commit(local, extra);
+        }
         const uint32_t compatibleTypeBits =
             handleMemoryTypeBits != 0
                 ? (requirements.memoryTypeBits & handleMemoryTypeBits)
@@ -447,6 +471,7 @@ struct D3D11VulkanInterop::Impl {
             return false;
         }
 
+        CloseHandle(frame.sharedHandle);
         frame.sharedHandle = nullptr;
 
         VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -513,6 +538,8 @@ struct D3D11VulkanInterop::Impl {
             frame.sharedTexture->Release();
         
         frame.sharedTexture = nullptr;
+        frame.alignmentBytes.reset();
+        frame.textureBytes.reset();
     }
 };
 
@@ -566,7 +593,12 @@ bool D3D11VulkanInterop::init(ID3D11Device* device,
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     properties2.pNext = &idProperties;
     vkGetPhysicalDeviceProperties2(vkPhysicalDevice, &properties2);
-    if (adapterLuidValid && idProperties.deviceLUIDValid) {
+    if (!adapterLuidValid || !idProperties.deviceLUIDValid || idProperties.deviceNodeMask != 1) {
+        shutdown();
+        return false;
+    }
+    std::memcpy(&impl_->local.adapter, &adapterDesc.AdapterLuid, sizeof(impl_->local.adapter));
+    {
         LUID vulkanLuid{};
         static_assert(sizeof(vulkanLuid) == VK_LUID_SIZE);
         std::memcpy(&vulkanLuid, idProperties.deviceLUID, sizeof(vulkanLuid));
@@ -585,7 +617,10 @@ bool D3D11VulkanInterop::init(ID3D11Device* device,
     struct pl_d3d11_params d3dParams = pl_d3d11_default_params;
     d3dParams.device = device;
     d3dParams.allow_software = false;
-    impl_->d3d = pl_d3d11_create(impl_->log, &d3dParams);
+    {
+        std::lock_guard guard(D3D11Context::access(device));
+        impl_->d3d = pl_d3d11_create(impl_->log, &d3dParams);
+    }
     if (!impl_->d3d) {
         shutdown();
         return false;
@@ -675,8 +710,11 @@ void D3D11VulkanInterop::shutdown() {
     impl_->acquireCommand = VK_NULL_HANDLE;
     impl_->releaseCommand = VK_NULL_HANDLE;
 
-    if (impl_->renderer) pl_renderer_destroy(&impl_->renderer);
-    if (impl_->d3d) pl_d3d11_destroy(&impl_->d3d);
+    if (impl_->d3d) {
+        std::lock_guard guard(D3D11Context::access(impl_->d3dDevice));
+        if (impl_->renderer) pl_renderer_destroy(&impl_->renderer);
+        pl_d3d11_destroy(&impl_->d3d);
+    }
     if (impl_->log) pl_log_destroy(&impl_->log);
 
     impl_->gpu = nullptr;
@@ -720,7 +758,7 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame,
     const bool valid = owner && owner == impl_->d3dDevice && SUCCEEDED(owner->GetDeviceRemovedReason());
     if (owner) owner->Release();
     if (!valid) return false;
-    const int arraySlice = static_cast<int>(reinterpret_cast<intptr_t>(hwFrame->data[1]));
+    int arraySlice = static_cast<int>(reinterpret_cast<intptr_t>(hwFrame->data[1]));
     D3D11_TEXTURE2D_DESC decoderDesc{};
     decoderTexture->GetDesc(&decoderDesc);
     if (arraySlice < 0 || static_cast<UINT>(arraySlice) >= decoderDesc.ArraySize) return false;
@@ -758,6 +796,38 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame,
         return false;
     Impl::FrameResource& frame = *slot;
 
+    // D3D's multithread protection covers individual calls only. Two
+    // libplacebo renderers share the immediate context, so bindings,
+    // draw and cleanup must form one sequence. Never wait on Vulkan here.
+    std::unique_lock renderLock(D3D11Context::access(impl_->d3dDevice));
+    // Normalized shader coordinates address the full D3D resource, including
+    // decoder padding. Use a visible-size surface to clamp chroma at the edges.
+    const UINT w = impl_->width, h = impl_->height;
+    if (decoderDesc.Width != w || decoderDesc.Height != h) {
+        if ((w | h) & 1 || w > decoderDesc.Width || h > decoderDesc.Height) return false;
+        D3D11_TEXTURE2D_DESC desc{};
+        if (frame.crop) frame.crop->GetDesc(&desc);
+        if (desc.Format != decoderDesc.Format) {
+            frame.crop.Reset();
+            frame.cropBytes.reset();
+            desc = decoderDesc;
+            desc.Width = w;
+            desc.Height = h;
+            desc.ArraySize = 1;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            desc.MiscFlags = 0;
+            const auto bytes = uint64_t(w) * h * 3 / (is10Bit ? 1 : 2);
+            auto ticket = resource::applicationResources().reserve({{impl_->local, bytes}}, {"D3D11 crop"});
+            if (!ticket || FAILED(impl_->d3dDevice->CreateTexture2D(&desc, nullptr, &frame.crop)))
+                return false;
+            frame.cropBytes = ticket.value.commit(impl_->local, bytes);
+        }
+        const D3D11_BOX box{0, 0, 0, w, h, 1};
+        impl_->d3dContext->CopySubresourceRegion(frame.crop.Get(), 0, 0, 0, 0, decoderTexture,
+                                                 arraySlice, &box);
+        decoderTexture = frame.crop.Get();
+        arraySlice = 0;
+    }
     const int uvWidth = (impl_->width + 1) / 2;
     const int uvHeight = (impl_->height + 1) / 2;
     pl_d3d11_wrap_params yParams{};
@@ -817,7 +887,7 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame,
         source.repr.bits.color_depth = 10;
         source.repr.bits.bit_shift = 6;
     } else {
-    source.repr.bits.sample_depth = 8;
+        source.repr.bits.sample_depth = 8;
         source.repr.bits.color_depth = 8;
         source.repr.bits.bit_shift = 0;
     }
@@ -868,11 +938,16 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame,
                  static_cast<int>(target.color.transfer));
     }
 
-    const bool rendered = pl_render_image(impl_->renderer, &source, &target,
-                                           &pl_render_default_params);
+    pl_render_params params = pl_render_default_params;
+    params.disable_linear_scaling = true;
+    params.background = PL_CLEAR_SKIP;
+    params.border = PL_CLEAR_COLOR;
+    params.background_transparency = 1.0f;
+    const bool rendered = pl_render_image(impl_->renderer, &source, &target, &params);
     pl_tex_destroy(impl_->gpu, &yTexture);
     pl_tex_destroy(impl_->gpu, &uvTexture);
     pl_tex_destroy(impl_->gpu, &destination);
+    renderLock.unlock();
     if (!rendered) {
         LOG_ERROR("D3D11VulkanInterop: libplacebo D3D11 NV12->RGBA render failed");
         return false;
@@ -901,8 +976,11 @@ bool D3D11VulkanInterop::processRgbFrame(const AVFrame* hwFrame,
     if (!slot) return false;
     
     Impl::FrameResource& frame = *slot;
-    impl_->d3dContext->CopyResource(frame.sharedTexture, sourceTexture);
-    impl_->d3dContext->Flush();
+    {
+        std::lock_guard guard(D3D11Context::access(impl_->d3dDevice));
+        impl_->d3dContext->CopyResource(frame.sharedTexture, sourceTexture);
+        impl_->d3dContext->Flush();
+    }
 
     if (++impl_->diagnosticFrames <= 3 || impl_->diagnosticFrames % 60 == 0) {
         LOG_INFO("D3D11VulkanInterop: frame#{} Profile canvas {}x{} rgba16f",

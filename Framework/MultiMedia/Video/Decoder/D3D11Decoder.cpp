@@ -1,6 +1,8 @@
 #include <MultiMedia/Video/Decoder/D3D11Decoder.hpp>
 
 #include <Common/Codec.hpp>
+#include "../D3D11Device.hpp"
+#include <ResourceSystem/ResourceSystem.hpp>
 #include <MultiMedia/MediaSource/HardwareDecodeBudget.hpp>
 #include <dxgi1_4.h>
 #include <MultiMedia/MediaSource/DecodeBudget.hpp>
@@ -51,6 +53,7 @@ void avframeDeleter(AVFrame* frame) {
 }
 
 struct HardwareSetup {
+    uint64_t adapter{};
     uint64_t limit = 0;
     int error = 0;
 };
@@ -81,7 +84,7 @@ AVPixelFormat selectD3D11Format(AVCodecContext* ctx, const AVPixelFormat* format
             std::max(frames->initial_pool_size, std::max(budgetSlices, 1)));
         auto* d3d = reinterpret_cast<AVD3D11VAFramesContext*>(frames->hwctx);
         d3d->BindFlags |= D3D11_BIND_DECODER | D3D11_BIND_SHADER_RESOURCE;
-        if (!media_source::HardwareDecodeBudget::reserve(*frames, setup.limit)) {
+        if (!media_source::HardwareDecodeBudget::reserve(*frames, setup.limit, setup.adapter)) {
             av_buffer_unref(&ref);
             setup.error = AVERROR(ENOBUFS);
             break;
@@ -100,6 +103,7 @@ AVPixelFormat selectD3D11Format(AVCodecContext* ctx, const AVPixelFormat* format
 } // namespace
 
 struct D3D11Decoder::Impl {
+    resource::DeviceLease lease;
     const AVCodec* codec = nullptr;
     AVCodecContext* ctx = nullptr;
     AVBufferRef* hwDeviceCtx = nullptr;
@@ -131,64 +135,42 @@ struct D3D11Decoder::Impl {
     }
 };
 
-D3D11Decoder::D3D11Decoder() : impl_(std::make_unique<Impl>()) {}
+D3D11Decoder::D3D11Decoder(resource::DeviceLease lease) : impl_(std::make_unique<Impl>()) {
+    impl_->lease = std::move(lease);
+}
 D3D11Decoder::~D3D11Decoder() { impl_->close(); }
+
+// FFmpeg may list a software-only decoder first for the same codec ID.
+static const AVCodec* hardwareCodec(const Stream& stream) {
+    auto id = toAVCodecID(stream.codec.codecId);
+    if (id == AV_CODEC_ID_NONE || stream.codec.video.bitDepth > 10 ||
+        stream.codec.width() <= 0 || stream.codec.height() <= 0 ||
+        stream.codec.width() > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+        stream.codec.height() > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) return nullptr;
+    void* cursor = nullptr;
+    while (const AVCodec* codec = av_codec_iterate(&cursor))
+        if (codec->id == id && av_codec_is_decoder(codec) && supportsD3D11VA(codec)) return codec;
+    return nullptr;
+}
+
+bool D3D11Decoder::supports(const Stream& stream) {
+    return hardwareCodec(stream) != nullptr;
+}
 
 int D3D11Decoder::open(const Stream& stream) {
     impl_->close();
-    const AVCodecID codecId = toAVCodecID(stream.codec.codecId);
-    if (codecId == AV_CODEC_ID_NONE) return -1;
-    auto pinned = renderer::D3D11Context::instance().acquireDevice();
+    impl_->codec = hardwareCodec(stream);
+    if (!impl_->codec) return AVERROR(ENOSYS);
+    auto native = impl_->lease.context<renderer::D3D11Context>();
+    if (!native) return -2;
+    auto pinned = native->acquireDevice();
     auto* device = pinned.get();
     if (!device) return -2;
 
-    // avcodec_find_decoder() returns the first registered decoder for the
-    // codec, which may be software-only (e.g. libdav1d/libvpx for AV1/VP9).
-    // Prefer the first decoder that can actually run on D3D11VA.
-    {
-        const AVCodec* fallback = nullptr;
-        void* opaque = nullptr;
-        while (const AVCodec* codec = av_codec_iterate(&opaque)) {
-            if (codec->id != codecId || !av_codec_is_decoder(codec)) continue;
-            if (!fallback) fallback = codec;
-            if (supportsD3D11VA(codec)) { impl_->codec = codec; break; }
-        }
-        if (!impl_->codec) impl_->codec = fallback;
-    }
-    if (!impl_->codec) return -3;
-    if (!supportsD3D11VA(impl_->codec)) { impl_->close(); return -4; }
-
-    if (stream.codec.width() <= 0 || stream.codec.height() <= 0 ||
-        stream.codec.width() > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
-        stream.codec.height() > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || stream.codec.video.bitDepth > 10)
-        return AVERROR(ENOSYS);
     decltype(impl_->instance) reservation;
     if (!reservation.grow(1)) return AVERROR(ENOBUFS);
-    AVBufferRef* deviceRef = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
-    if (!deviceRef) return -5;
-    auto* deviceContext = reinterpret_cast<AVD3D11VADeviceContext*>(
-        reinterpret_cast<AVHWDeviceContext*>(deviceRef->data)->hwctx);
-    if (!deviceContext) {
-        av_buffer_unref(&deviceRef);
-        return -5;
-    }
-    // Supplying the device is sufficient.  FFmpeg obtains and owns the
-    // immediate/video contexts during av_hwdevice_ctx_init().  Passing our
-    // immediate context here is unnecessary and can expose a stale context
-    // across decoder-thread initialization.
-    // FFmpeg releases AVD3D11VADeviceContext::device when the AVHW device
-    // context is destroyed. Retain a reference for that ownership.
-    device->AddRef();
-    deviceContext->device = device;
-    // The decoded NV12/P010 surfaces are sampled by libplacebo for the
-    // D3D11-side color conversion, so they must expose both decoder and
-    // shader-resource bindings.
-    deviceContext->BindFlags = D3D11_BIND_DECODER | D3D11_BIND_SHADER_RESOURCE;
-    deviceContext->MiscFlags = 0;
-    if (av_hwdevice_ctx_init(deviceRef) < 0) {
-        av_buffer_unref(&deviceRef);
-        return -6;
-    }
+    AVBufferRef* deviceRef = wrapD3D11Device(impl_->lease,true);
+    if (!deviceRef) return -6;
     impl_->hwDeviceCtx = deviceRef;
 
     impl_->ctx = avcodec_alloc_context3(impl_->codec);
@@ -228,6 +210,7 @@ int D3D11Decoder::open(const Stream& stream) {
         }
         dxgi->Release();
     }
+    impl_->setup.adapter = impl_->lease.key().id;
     impl_->setup.limit = limit;
     impl_->ctx->opaque = &impl_->setup;
     impl_->ctx->get_format = selectD3D11Format;
@@ -292,7 +275,8 @@ std::shared_ptr<AVFrame> D3D11Decoder::receiveFrame() {
         texture->GetDesc(&desc);
         texture->GetDevice(&owner);
     }
-    auto* device = renderer::D3D11Context::instance().device();
+    auto native = impl_->lease.context<renderer::D3D11Context>();
+    auto* device = native ? native->device() : nullptr;
     const bool valid = owner && owner == device && SUCCEEDED(owner->GetDeviceRemovedReason())
         && reinterpret_cast<uintptr_t>(raw->data[1]) < desc.ArraySize
         && raw->width > 0 && raw->height > 0 && raw->width <= desc.Width && raw->height <= desc.Height

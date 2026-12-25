@@ -1,4 +1,5 @@
 #include "VideoEncoder.hpp"
+#include "../PooledFrame.hpp"
 #include "Backend/EncoderDevice.hpp"
 #include "EncoderInternal.hpp"
 #include <algorithm>
@@ -158,7 +159,8 @@ struct VideoEncoder::Impl {
         if (failed) throw EncodingError("video encoder failed; discard this instance");
         if (drained) throw EncodingError("video encoder already drained");
     }
-    static std::shared_ptr<AVFrame> convert(const EncodedRgbFrameView& view, int width, int height, bool nv12) {
+    static std::shared_ptr<AVFrame> convert(const EncodedRgbFrameView& view, int width, int height, bool nv12,
+                                            std::shared_ptr<AVFrame> yuv = {}) {
         const int bytes = pixelBytes(view.format);
         require(view.data != nullptr, "RGB data is null");
         require(view.width > 0 && view.height > 0 && width > 0 && height > 0 && !(width & 1) && !(height & 1),
@@ -166,16 +168,10 @@ struct VideoEncoder::Impl {
         const int64_t minimumRow = static_cast<int64_t>(view.width) * bytes;
         require(view.rowBytes >= minimumRow && view.rowBytes <= std::numeric_limits<std::ptrdiff_t>::max() / view.height,
                 "invalid or overflowing RGB stride");
-        std::shared_ptr<AVFrame> yuv(frame().release(), FrameDeleter{});
-        yuv->format = nv12 ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
-        yuv->width = width;
-        yuv->height = height;
-        yuv->color_range = AVCOL_RANGE_MPEG;
-        yuv->colorspace = AVCOL_SPC_BT709;
-        yuv->color_primaries = AVCOL_PRI_BT709;
-        yuv->color_trc = AVCOL_TRC_BT709;
-        yuv->chroma_location = AVCHROMA_LOC_CENTER;
-        check(av_frame_get_buffer(yuv.get(), 32), "av_frame_get_buffer(video)");
+        if (!yuv) yuv = VideoEncoder::reserveInput(width, height, nv12);
+        require(yuv->width == width && yuv->height == height &&
+                yuv->format == (nv12 ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P) &&
+                av_frame_is_writable(yuv.get()), "Encoder input is still in use");
         // Direct full-range R'G'B' -> limited BT.709 Y'CbCr, not a relabel.
         // Box-average the four nonlinear chroma samples, yielding center-sited
         // 4:2:0. Keep float precision until final 8-bit quantization.
@@ -232,10 +228,28 @@ EncodedPackets VideoEncoder::encode(const EncodedRgbFrameView& rgb, int64_t pts)
     require(rgb.width == impl_->context->width && rgb.height == impl_->context->height, "RGB dimensions do not match encoder");
     return encodePrepared(*Impl::convert(rgb, rgb.width, rgb.height, impl_->context->pix_fmt == AV_PIX_FMT_NV12), pts);
 }
+std::shared_ptr<AVFrame> VideoEncoder::reserveInput(int width, int height, bool nv12) {
+    require(width > 0 && height > 0 && !(width & 1) && !(height & 1), "Invalid video conversion size");
+    std::shared_ptr<AVFrame> yuv(frame().release(), FrameDeleter{});
+    yuv->format = nv12 ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
+    yuv->width = width;
+    yuv->height = height;
+    yuv->color_range = AVCOL_RANGE_MPEG;
+    yuv->colorspace = AVCOL_SPC_BT709;
+    yuv->color_primaries = AVCOL_PRI_BT709;
+    yuv->color_trc = AVCOL_TRC_BT709;
+    yuv->chroma_location = AVCHROMA_LOC_CENTER;
+    if (!allocatePooledFrame(*yuv,"encoder input",true)) throw EncodingError("Encoder input budget exhausted");
+    return yuv;
+}
 std::shared_ptr<AVFrame> VideoEncoder::prepare(const AVFrame& rgb, int w, int h, bool nv12) {
+    return prepareInto(rgb, w, h, nv12, {});
+}
+std::shared_ptr<AVFrame> VideoEncoder::prepareInto(const AVFrame& rgb, int w, int h, bool nv12,
+                                                   std::shared_ptr<AVFrame> input) {
     require(!rgb.hw_frames_ctx && (rgb.format == AV_PIX_FMT_RGBAF32 || rgb.format == AV_PIX_FMT_RGBAF16), "Expected floating point RGBA");
     return Impl::convert({rgb.data[0],rgb.linesize[0],rgb.width,rgb.height,
-                         rgb.format == AV_PIX_FMT_RGBAF16 ? EncodedRgbFormat::RGBA16F : EncodedRgbFormat::RGBA32F}, w, h, nv12);
+                         rgb.format == AV_PIX_FMT_RGBAF16 ? EncodedRgbFormat::RGBA16F : EncodedRgbFormat::RGBA32F}, w, h, nv12, std::move(input));
 }
 EncodedPackets VideoEncoder::encodePrepared(const AVFrame& input, int64_t pts) {
     impl_->state();
