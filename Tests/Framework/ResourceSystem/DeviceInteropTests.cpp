@@ -109,12 +109,20 @@ INSTANTIATE_TEST_SUITE_P(Adapters, ResourceInterop, testing::Bool());
 } // namespace
 
 namespace {
-enum class Scenario { Normal, Elevated, CrossAdapter, Denied };
+enum class Scenario { Normal, Elevated, CrossAdapter, Denied, Amd };
 class ResourceExport : public testing::TestWithParam<Scenario> {};
 TEST_P(ResourceExport, PreviewAndExportShareOneGenerationAndDrain) {
     const bool elevated = GetParam() == Scenario::Elevated;
     const bool cross = GetParam() == Scenario::CrossAdapter;
+    const bool amd = GetParam() == Scenario::Amd;
     ResourceConfig policy;
+    if (amd) {
+        for (const auto& d : heisenberg::renderer::createGpuDeviceProvider()->enumerate(false))
+            if (d.matched && !d.software && d.vendor == 0x1002)
+                policy.render = policy.decode = {Policy::Require, d.id};
+        if (!policy.render.id) GTEST_SKIP() << "Requires AMD Vulkan and D3D11";
+        policy.host = false;
+    }
     if (GetParam() == Scenario::Denied) policy.encodeSlots = 0;
     if (cross) {
         for (auto& d : heisenberg::renderer::createGpuDeviceProvider()->enumerate(false)) {
@@ -173,10 +181,11 @@ TEST_P(ResourceExport, PreviewAndExportShareOneGenerationAndDrain) {
         target.outputPath = output.path.string();
         target.gop = 24;
         target.threads = 1;
-        if (cross) {
+        if (cross || amd) {
             config.output.hardwareDecode = true;
             config.output.allowDecodeFallback = false;
-            target.backend = EncoderBackend::NVENC;
+            target.backend = amd ? EncoderBackend::AMF : EncoderBackend::NVENC;
+            target.allowSoftwareFallback = false;
             target.adapterLuid = policy.render.id;
             target.bitRate = 1500000;
             target.width = 640;
@@ -216,14 +225,16 @@ TEST_P(ResourceExport, PreviewAndExportShareOneGenerationAndDrain) {
         EXPECT_EQ(result.statistics.renderedFrames, 48);
         if (elevated) EXPECT_EQ(result.statistics.peakFrames, 1);
         EXPECT_GT(std::filesystem::file_size(output.path), 0);
-        if (cross) {
+        if (cross || amd) {
+            EXPECT_EQ(result.statistics.readbackBytes, 0u);
             ASSERT_EQ(result.targets.size(), 1);
             EXPECT_EQ(result.targets.front().encoderLuid, policy.render.id);
-            EXPECT_EQ(result.targets.front().encoder, "h264_nvenc");
+            EXPECT_EQ(result.targets.front().encoder, amd ? "h264_amf" : "h264_nvenc");
             auto state = resources.snapshot();
             EXPECT_EQ(state.vulkan.id, policy.render.id);
             EXPECT_EQ(state.lastInput.id, policy.decode.id);
-            EXPECT_EQ(state.lastTransfer, Transfer::Host);
+            if (cross) EXPECT_EQ(state.lastTransfer, Transfer::Host);
+            else EXPECT_NE(state.lastTransfer, Transfer::Host);
             media_source::SourceConfig verify;
             verify.path = output.path.string();
             verify.audio = {48000, 2, ChannelLayout::Stereo};
@@ -241,7 +252,7 @@ TEST_P(ResourceExport, PreviewAndExportShareOneGenerationAndDrain) {
     }
 }
 INSTANTIATE_TEST_SUITE_P(Policy, ResourceExport,
-                         testing::Values(Scenario::Normal, Scenario::Elevated, Scenario::CrossAdapter, Scenario::Denied));
+                         testing::Values(Scenario::Normal, Scenario::Elevated, Scenario::CrossAdapter, Scenario::Denied, Scenario::Amd));
 } // namespace
 
 #include <windows.h>

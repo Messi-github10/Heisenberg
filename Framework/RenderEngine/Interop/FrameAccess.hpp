@@ -9,7 +9,8 @@ struct FrameAccess {
                                 effects::GraphImageContract, int64_t position, AVRational);
     static vulkan::VulkanImageRef image(const RenderedFrame&);
     static vulkan::VulkanSyncPoint completionSignal(const RenderedFrame&);
-    static vulkan::VulkanImageContext readbackContext(const RenderedFrame&);
+    static vulkan::VulkanImageContext deviceContext(const RenderedFrame&);
+    static void publish(RenderedFrame& frame) { frame.publish(); }
     static void release(const RenderedFrame&, vulkan::VulkanSyncPoint);
 };
 }

@@ -1,0 +1,33 @@
+#version 450
+// One invocation owns two adjacent 2x2 chroma blocks (one packed UV word).
+layout(local_size_x=16, local_size_y=8) in;
+layout(binding=0) uniform sampler2D src;
+layout(std430, binding=1) writeonly buffer Output { uint words[]; };
+layout(push_constant) uniform Settings { uint width, height, pitch; };
+uint code(float value, float high) {
+    return uint(clamp(floor(value + 0.5), 16.0, high));
+}
+void main() {
+    uvec2 origin = gl_GlobalInvocationID.xy * uvec2(4, 2);
+    if (origin.x >= width || origin.y >= height) return;
+    uint y0 = 0, y1 = 0, uv = 0;
+    for (uint block = 0; block < 2; ++block) {
+        if (origin.x + block * 2 >= width) break;
+        vec2 sum = vec2(0);
+        for (uint dy=0; dy<2; ++dy) for (uint dx=0; dx<2; ++dx) {
+            uint i = block * 2 + dx;
+            vec2 at = (vec2(origin + uvec2(i, dy)) + 0.5) / vec2(width, height);
+            vec3 rgb = clamp(textureLod(src, at, 0).rgb, 0.0, 1.0);
+            float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+            uint packed = code(16.0 + 219.0*y, 235.0) << (8*i);
+            if (dy == 0) y0 |= packed; else y1 |= packed;
+            sum += (rgb.br - y) / vec2(1.8556, 1.5748);
+        }
+        uv |= (code(128.0 + 56.0*sum.x, 240.0) |
+              (code(128.0 + 56.0*sum.y, 240.0) << 8)) << (block*16);
+    }
+    uint pos = origin.y*pitch + origin.x/4;
+    words[pos] = y0;
+    words[pos+pitch] = y1;
+    words[(height + origin.y/2)*pitch + origin.x/4] = uv;
+}

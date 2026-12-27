@@ -1,5 +1,5 @@
 #include "ExportPipeline.hpp"
-#include <RenderEngine/Readback/ReadbackPool.hpp>
+#include <RenderEngine/Interop/CpuDownload.hpp>
 #include <RenderEngine/Color/ColorConfiguration.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <algorithm>
@@ -9,7 +9,8 @@ namespace heisenberg {
 struct ExportPipeline::Video {
     renderer::RenderEngine renderer;
     renderer::color::ColorConfiguration color;
-    std::unique_ptr<renderer::ReadbackPool> readbacks;
+    size_t window{};
+    std::unique_ptr<renderer::CpuDownload> cpu;
 };
 
 ExportPipeline::ExportPipeline(const ExportSessionConfig& c, CompositionExecutor::Cancel stop, size_t window)
@@ -35,13 +36,13 @@ ExportPipeline::ExportPipeline(const ExportSessionConfig& c, CompositionExecutor
     auto& renderer = video_->renderer;
     std::string error;
     if (!renderer.initialize(&error)) throw std::runtime_error(error);
-    if (window > 1) video_->readbacks = std::make_unique<renderer::ReadbackPool>(window);
+    video_->window = window;
     renderer.setCancellation(std::move(stop));
     if (c.effectGraph && !renderer.setEffectGraphSnapshot(*c.effectGraph, &error)) throw std::runtime_error(error);
 }
 ExportPipeline::~ExportPipeline() = default;
 
-IExportSource::Readback ExportPipeline::videoFrame(int64_t frame) {
+renderer::RenderedFrame ExportPipeline::videoFrame(int64_t frame) {
     if (!video_) throw std::logic_error("Video branch disabled");
     const auto decoded = executor_.videoFrame(frame, context_);
     if (!decoded) throw std::runtime_error(decoded.error);
@@ -78,11 +79,14 @@ IExportSource::Readback ExportPipeline::videoFrame(int64_t frame) {
     std::string error;
     auto result = video_->renderer.renderOutput(request, target, &error);
     if (!result) throw std::runtime_error(error);
-    if (video_->readbacks) return video_->readbacks->submit(result);
-    auto pixels = video_->renderer.download(result, renderer::DownloadFormat::RgbaFloat, &error);
-    if (!pixels) throw std::runtime_error(error);
-    return [pixels] { return pixels; };
+    return result;
 }
+
+IExportSource::CpuTicket ExportPipeline::download(const renderer::RenderedFrame& frame) {
+    if (!video_->cpu) video_->cpu = std::make_unique<renderer::CpuDownload>(video_->window);
+    return video_->cpu->submit(frame);
+}
+
 std::shared_ptr<const AudioFrame> ExportPipeline::audioSamples(const std::string& bus, int64_t begin, int64_t end) {
     auto& executor = bus == "main" ? executor_ : *buses_.at(bus);
     auto pcm = executor.audioSamples(begin, end, context_);

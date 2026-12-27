@@ -27,8 +27,7 @@
 | `RenderEngine/RenderHardwareInterface/Driver` | 驱动对象登记、在途引用、上传命令与提交完成通知 |
 | `RenderEngine/RenderGraph/TransientAllocator` | 根据 Pass 依赖规划临时资源复用和别名 |
 | `RenderEngine/Backend/LibPlacebo` | 借用会话渲染器执行图像处理 |
-| `RenderEngine/Interop`、`ImageInput` | FFmpeg 硬件设备绑定、纹理校验、跨 API 同步和软件帧上传 |
-| `RenderEngine/Readback` | 录制回读指令，等待完成并映射结果 |
+| `RenderEngine/Interop` | D3D11 纹理共享、软件帧上传、GPU 编码表面和显式 CPU 下载 |
 
 资源池和提交生命周期见 [GPU 资源管理](GpuResources.md)。
 

@@ -14,6 +14,7 @@ struct VideoBatch {
     struct Delivery {
         AvformatConsumer* output;
         int64_t end;
+        std::shared_ptr<AVFrame> gpu;
     };
     int64_t projectFrame;
     std::vector<Delivery> deliveries;
@@ -38,7 +39,7 @@ MultiOutputConsumer::MultiOutputConsumer(ResolvedExportConfiguration& c, const T
         try {
             outputs_.push_back(std::make_unique<AvformatConsumer>(c.targets[i], project, p.targets[i], result,
                                                                   passes ? p.pass : 0, passes ? passes->path(i) : ""));
-            if (c.targets[i].settings.video) {
+            if (c.targets[i].settings.video && !outputs_.back()->usesGpuInput()) {
                 const auto format = outputs_.back()->conversion();
                 auto& input = minimumInputs_[format];
                 if (!input) input = VideoEncoder::reserveInput(format.width, format.height, format.nv12);
@@ -90,9 +91,13 @@ void MultiOutputConsumer::run(IExportSource& source, const std::function<void()>
         }
     };
     std::shared_ptr<VideoBatch> pending;
-    IExportSource::Readback ticket;
+    IExportSource::CpuTicket ticket;
     auto dispatch = [&] {
         if (!pending) return;
+        if (!ticket) {
+            queue.submitReady(std::move(pending));
+            return;
+        }
         auto master = ticket();
         ticket = {};
         stats.readbackBytes += uint64_t(master->width) * master->height * 8;
@@ -119,6 +124,7 @@ void MultiOutputConsumer::run(IExportSource& source, const std::function<void()>
             for (auto& output : outputs_)
                 if (output->nextFrame() == frame) {
                     batch->deliveries.push_back({output.get(), output->reserve(frame)});
+                    if (output->usesGpuInput()) continue;
                     const auto format = output->conversion();
                     auto [entry, inserted] = batch->converted.try_emplace(format);
                     auto& input = minimumInputs_.at(format);
@@ -130,8 +136,10 @@ void MultiOutputConsumer::run(IExportSource& source, const std::function<void()>
             dispatch();
             auto next = source.videoFrame(frame);
             ++stats.renderedFrames;
+            for (auto& delivery : batch->deliveries)
+                if (delivery.output->usesGpuInput()) delivery.gpu = delivery.output->prepareGpu(next);
+            if (!batch->converted.empty()) ticket = source.download(next);
             pending = std::move(batch);
-            ticket = std::move(next);
             stats.peakFrames = std::max(stats.peakFrames, queue.size() + 1);
             stats.peakGpuFrameBytes = stats.peakFrames * config_.gpuBytesPerSlot;
             stats.peakQueueBytes =
@@ -146,7 +154,8 @@ void MultiOutputConsumer::run(IExportSource& source, const std::function<void()>
         for (auto& target : outputs_) target->subtitles(batch.projectFrame - clock.begin());
         for (const auto& delivery : batch.deliveries) {
             checkpoint();
-            delivery.output->video(*batch.converted.at(delivery.output->conversion()), delivery.end);
+            const auto& input = delivery.gpu ? delivery.gpu : batch.converted.at(delivery.output->conversion());
+            delivery.output->video(*input, delivery.end);
         }
         queue.acknowledge();
     }

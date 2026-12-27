@@ -7,11 +7,11 @@ struct AVFrame;
 namespace heisenberg::renderer {
 // One pool per renderer/device lifetime. Submit and collect on its owner.
 // The returned immutable view pins coherent storage through CPU conversion.
-class ReadbackPool {
+class CpuDownload {
 public:
     using Ticket = std::function<std::shared_ptr<const AVFrame>()>;
-    explicit ReadbackPool(size_t limit) : slots_(limit) {}
-    ReadbackPool(const ReadbackPool&) = delete;
+    explicit CpuDownload(size_t limit) : slots_(limit) {}
+    CpuDownload(const CpuDownload&) = delete;
     Ticket submit(const RenderedFrame&);
 
 private:

@@ -2,7 +2,8 @@
 file(GLOB_RECURSE FRAMEWORK_SOURCES CONFIGURE_DEPENDS
     Common/*.cpp Composition/*.cpp Editor/*.cpp Export/*.cpp Models/*.cpp
     MultiMedia/*.cpp Preview/*.cpp Project/*.cpp
-    RenderEngine/Readback/*.cpp
+    RenderEngine/Interop/TextureInput.cpp RenderEngine/Interop/CpuDownload.cpp RenderEngine/Interop/EncoderSurface.cpp
+    RenderEngine/Interop/CudaSurface.cpp RenderEngine/Interop/AmfSurface.cpp
     RenderEngine/Blend/*.cpp RenderEngine/Color/*.cpp RenderEngine/Presentation/*.cpp)
 file(GLOB render_frontend CONFIGURE_DEPENDS RenderEngine/*.cpp)
 list(APPEND FRAMEWORK_SOURCES ${render_frontend})
@@ -64,7 +65,7 @@ endif()
 add_library(HeisenbergRenderBackend STATIC
     RenderEngine/Backend/LibPlacebo/PlaceboRenderer.cpp
     RenderEngine/Interop/FFmpegHardwareBridge.cpp
-    RenderEngine/ImageInput/SoftwareFrameUploader.cpp
+    RenderEngine/Interop/SoftwareFrameUploader.cpp
     RenderEngine/Interop/D3D11VulkanInterop.cpp
 )
 target_include_directories(HeisenbergRenderBackend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -82,7 +83,16 @@ endif()
 set(native_render_sources ${FRAMEWORK_SOURCES})
 list(FILTER native_render_sources INCLUDE REGEX "/RenderEngine/")
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/RenderEngine/")
-add_library(HeisenbergRenderEngine OBJECT RenderEngine/Interop/PlaceboImage.cpp ${native_render_sources})
+set(nv12_shader "${CMAKE_CURRENT_SOURCE_DIR}/RenderEngine/Interop/Nv12.comp")
+set(nv12_header "${CMAKE_CURRENT_BINARY_DIR}/Nv12Shader.hpp")
+add_custom_command(OUTPUT "${nv12_header}"
+    COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2 "${nv12_shader}" -o Nv12.spv
+    COMMAND "${SPIRV_VAL}" --target-env vulkan1.2 Nv12.spv
+    COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2 --vn nv12Shader "${nv12_shader}" -o "${nv12_header}"
+    DEPENDS "${nv12_shader}" VERBATIM)
+add_library(HeisenbergRenderEngine OBJECT "${nv12_header}" RenderEngine/Interop/PlaceboImage.cpp ${native_render_sources})
+target_include_directories(HeisenbergRenderEngine PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/Dependence/GpuInterop/include")
 target_link_libraries(HeisenbergRenderEngine PRIVATE
     HeisenbergRenderBackend HeisenbergGpuRuntime HeisenbergUtiles HeisenbergVulkanDriver
     HeisenbergMultithreadedRendering HeisenbergRenderCommandSystem HeisenbergImageOperatorSystem

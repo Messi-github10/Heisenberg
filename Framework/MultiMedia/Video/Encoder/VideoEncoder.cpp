@@ -1,4 +1,5 @@
 #include "VideoEncoder.hpp"
+#include <RenderEngine/Interop/EncoderSurface.hpp>
 #include "../PooledFrame.hpp"
 #include "Backend/EncoderDevice.hpp"
 #include "EncoderInternal.hpp"
@@ -81,6 +82,8 @@ void VideoEncoderSettings::validate() const {
 }
 
 struct VideoEncoder::Impl {
+    // Close the codec before unregistering persistent CUDA pointers.
+    std::unique_ptr<renderer::EncoderSurface> surface;
     CodecPtr context;
 
     bool drained = false, failed = false;
@@ -106,16 +109,25 @@ struct VideoEncoder::Impl {
         require(!hardware || settings.bitRate > 0, "Hardware encoder requires a target bit rate");
         context.reset(avcodec_alloc_context3(codec));
         if (!context) throw std::bad_alloc();
-        if (hardware) {
-            if (!settings.adapterLuid) throw EncodingError("Missing hardware encoder adapter");
-            bindEncoderDevice(*context, name, settings.adapterLuid);
-        }
         context->width = settings.width;
         context->height = settings.height;
         context->time_base = av_inv_q(settings.frameRate);
         context->framerate = settings.frameRate;
         context->sample_aspect_ratio = settings.sampleAspect;
         context->pix_fmt = hardware ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
+        if (hardware) {
+            if (!settings.adapterLuid) throw EncodingError("Missing hardware encoder adapter");
+            if (name.ends_with("_nvenc") || name.ends_with("_amf")) {
+                try {
+                    surface = std::make_unique<renderer::EncoderSurface>(*context, name, settings.adapterLuid);
+                } catch (const std::exception& error) {
+                    throw EncodingError(name + " GPU interop: " + error.what());
+                }
+            } else {
+                bindEncoderDevice(*context, name, settings.adapterLuid);
+            }
+        }
+        const auto expectedFormat = context->pix_fmt;
         context->thread_count = settings.threads;
         if (settings.bitRate) context->bit_rate = settings.bitRate;
         if (settings.maxBitRate) {
@@ -149,7 +161,7 @@ struct VideoEncoder::Impl {
             if (av_dict_count(options)) throw EncodingError("video encoder left unrecognized options");
         } catch (...) { av_dict_free(&options); throw; }
         av_dict_free(&options);
-        if (context->pix_fmt != (hardware ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P) ||
+        if (context->pix_fmt != expectedFormat ||
             context->width != settings.width || context->height != settings.height ||
             av_cmp_q(context->time_base, av_inv_q(settings.frameRate)) ||
             context->colorspace != AVCOL_SPC_BT709 || context->color_range != AVCOL_RANGE_MPEG)
@@ -251,13 +263,22 @@ std::shared_ptr<AVFrame> VideoEncoder::prepareInto(const AVFrame& rgb, int w, in
     return Impl::convert({rgb.data[0],rgb.linesize[0],rgb.width,rgb.height,
                          rgb.format == AV_PIX_FMT_RGBAF16 ? EncodedRgbFormat::RGBA16F : EncodedRgbFormat::RGBA32F}, w, h, nv12, std::move(input));
 }
+bool VideoEncoder::usesGpuInput() const noexcept { return bool(impl_->surface); }
+
+std::shared_ptr<AVFrame> VideoEncoder::prepareGpu(const renderer::RenderedFrame& frame) {
+    impl_->state();
+    if (!impl_->surface) throw EncodingError("Encoder has no native GPU input");
+    return impl_->surface->convert(frame);
+}
+
 EncodedPackets VideoEncoder::encodePrepared(const AVFrame& input, int64_t pts) {
     impl_->state();
     require(pts == impl_->lastPts + 1 && pts < INT64_MAX, "Video input is not continuous from zero");
     require(input.width == impl_->context->width && input.height == impl_->context->height &&
             input.format == impl_->context->pix_fmt && input.color_range == AVCOL_RANGE_MPEG &&
-            input.colorspace == AVCOL_SPC_BT709 && input.buf[0] && input.data[0] && input.data[1] &&
-            (input.format == AV_PIX_FMT_NV12 || input.data[2]), "Unexpected video surface");
+            input.colorspace == AVCOL_SPC_BT709 && input.buf[0] && input.data[0] &&
+            (impl_->surface ? input.hw_frames_ctx && input.hw_frames_ctx->data == impl_->context->hw_frames_ctx->data
+                            : input.data[1] && (input.format == AV_PIX_FMT_NV12 || input.data[2])), "Unexpected video surface");
     auto yuv = frame();
     check(av_frame_ref(yuv.get(), &input), "reference video surface");
     yuv->sample_aspect_ratio = impl_->context->sample_aspect_ratio;

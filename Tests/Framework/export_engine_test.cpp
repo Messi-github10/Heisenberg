@@ -3,7 +3,7 @@
 #include <Models/BlendMode.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <Export/ExportEngine.hpp>
-#include <RenderEngine/Readback/ReadbackMemory.hpp>
+#include <ResourceSystem/Runtime/Vulkan/ReadbackMemory.hpp>
 #include <Preview/VideoEngine.hpp>
 #include <Project/VideoProject.hpp>
 #include <gtest/gtest.h>
@@ -1487,6 +1487,84 @@ TEST(ExportSessionTest, IndependentTrackRoutesAndTimedTextAreClippedToSelection)
     EXPECT_EQ(starts, (std::vector<int64_t>{0, 7}));
     av_packet_free(&packet);
     avformat_close_input(&f);
+}
+
+TEST(ExportSessionTest, NativeEncoderRequiresNoCpuMaster) {
+    OutputFolder folder;
+    ExportRequest request;
+    request.snapshot = snapshot(12);
+    request.outputPath = utf8(folder.output());
+    auto config = freezeExport(request);
+    auto& target = config.output.targets.front();
+    target.backend = EncoderBackend::NVENC;
+    target.allowSoftwareFallback = false;
+    target.bitRate = 2000000;
+    target.width = 642;
+    target.height = 480;
+    target.bFrames = 2;
+    target.crf.reset();
+    target.overwrite = true;
+    if (!preflight(config).ok()) GTEST_SKIP() << "No NVENC candidate";
+    for (const bool hevc : {false, true}) {
+        target.videoCodec = hevc ? ExportVideoCodec::H265 : ExportVideoCodec::H264;
+        config.output.hardwareDecode = hevc;
+        config.output.allowDecodeFallback = false;
+        ExportSession session(config);
+        auto ready = session.start().get();
+        ASSERT_EQ(ready.status, ExportStartStatus::Ready) << ready.error;
+        EXPECT_EQ(ready.resolved.targets.front().encoder, hevc ? "hevc_nvenc" : "h264_nvenc");
+        session.wait();
+        auto result = session.result();
+        ASSERT_TRUE(result.succeeded()) << result.error;
+        EXPECT_EQ(result.statistics.readbackBytes, 0u);
+        EXPECT_EQ(result.statistics.renderedFrames, 12u);
+        const auto decoded = readback(folder.output(), hevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264, 12, 642, 480);
+        ASSERT_EQ(decoded.pictures, 12);
+        EXPECT_GT(decoded.brightness.front(), 25.);
+    }
+}
+
+TEST(ExportSessionTest, MixedNativeAndSoftwareShareOneCpuDownload) {
+    OutputFolder folder;
+    ExportRequest request;
+    request.snapshot = snapshot(12);
+    request.outputPath = utf8(folder.output());
+    auto config = freezeExport(request);
+    auto cpu = config.output.targets.front();
+    auto& gpu = config.output.targets.front();
+    gpu.backend = EncoderBackend::NVENC;
+    gpu.allowSoftwareFallback = false;
+    gpu.bitRate = 2000000;
+    gpu.width = 640;
+    gpu.height = 480;
+    gpu.bFrames = 0;
+    gpu.crf.reset();
+    if (!preflight(config).ok()) GTEST_SKIP() << "No NVENC candidate";
+    cpu.backend = EncoderBackend::Software;
+    cpu.outputPath = utf8(folder.root / "cpu.mp4");
+    cpu.width = 640;
+    cpu.height = 480;
+    config.output.targets.push_back(cpu);
+    cpu.outputPath = utf8(folder.root / "small.mp4");
+    cpu.width = 320;
+    cpu.height = 240;
+    config.output.targets.push_back(cpu);
+    ExportSession session(config);
+    auto ready = session.start().get();
+    ASSERT_EQ(ready.status, ExportStartStatus::Ready) << ready.error;
+    ASSERT_EQ(ready.resolved.targets.front().encoder, "h264_nvenc");
+    session.wait();
+    auto result = session.result();
+    ASSERT_TRUE(result.succeeded()) << result.error;
+    EXPECT_EQ(result.statistics.readbackBytes, 12ull * 160 * 120 * 8);
+    EXPECT_EQ(result.statistics.renderedFrames, 12u);
+    const auto hardware = readback(folder.output(), AV_CODEC_ID_H264, 12, 640, 480);
+    const auto software = readback(folder.root / "cpu.mp4", AV_CODEC_ID_H264, 12, 640, 480);
+    ASSERT_EQ(hardware.pictures, 12);
+    ASSERT_EQ(software.pictures, 12);
+    EXPECT_EQ(readback(folder.root / "small.mp4", AV_CODEC_ID_H264, 12, 320, 240).pictures, 12);
+    for (size_t i = 0; i < 12; ++i)
+        EXPECT_NEAR(hardware.brightness.at(i), software.brightness.at(i), 4.);
 }
 
 TEST(ExportSessionTest, BackendAttemptsStayWithinPermissionAndPreserveStream) {

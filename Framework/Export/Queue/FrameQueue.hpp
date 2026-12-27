@@ -6,7 +6,7 @@
 #include <stdexcept>
 
 namespace heisenberg {
-// One slot covers the downloaded master, every requested conversion and
+// One slot covers native encoder surfaces, any requested CPU conversions and
 // their completion. Slots remain occupied through consumer acknowledgement.
 template <class Batch> class FrameQueue {
     struct Slot {
@@ -26,6 +26,10 @@ public:
     }
     size_t size() const { return slots_.size(); }
     bool full() const { return size() >= limit_; }
+    void submitReady(std::shared_ptr<Batch> batch) {
+        if (full()) throw std::logic_error("Export window full");
+        slots_.push_back({std::move(batch), std::nullopt});
+    }
     template <class Prepare> void submit(std::shared_ptr<Batch> batch, Prepare prepare) {
         if (full()) throw std::logic_error("Export window full");
         auto& slot = slots_.emplace_back(Slot{batch});

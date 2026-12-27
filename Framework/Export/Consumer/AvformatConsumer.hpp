@@ -21,6 +21,8 @@ public:
     void open(void* stagingHandle);
     int64_t nextFrame() const;
     Conversion conversion() const;
+    bool usesGpuInput() const { return video_ && video_->usesGpuInput(); }
+    std::shared_ptr<AVFrame> prepareGpu(const renderer::RenderedFrame& frame) { return video_->prepareGpu(frame); }
     int64_t reserve(int64_t frame);
     void video(const AVFrame&, int64_t end);
     void audio(const std::string& bus, const AudioFrame&);

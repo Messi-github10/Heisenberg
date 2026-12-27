@@ -51,7 +51,7 @@ session.wait();
 
 调度上限可通过 `configureExportScheduler` 在空闲时调整，并可用 `RejectWhenBusy` 策略在满载时直接拒绝新会话；拒绝与排队取消都以启动结果或终态反映给调用端。每次导出失败在 `ExportResult::failures` 中保留首个致命原因（阶段、目标、流、位置、原生错误码与输入接收状态），后续取消或清理错误不会覆盖它。
 
-默认视频窗口为两帧。窗口为一帧时使用同步下载，适合对照。多帧窗口使用 Vulkan RGBA16F 读回槽，复制提交成功后以 fence 确认可读，转换任务在共享 JobSystem 中执行。转换完毕才释放映射视图。硬件编码路径也经过主存，目前没有 Vulkan 到编码表面的直接共享。
+默认视频窗口为两帧。NVENC 和 AMF 通过 RenderEngine/Interop 接收 GPU 上转换好的 NV12。纯 GPU 输出跳过 CPU 下载与转换任务。软件编码和现有 QSV 路径需要 CPU 帧，多个此类目标共享每帧一次的 RGBA16F 下载。复制完成后由 fence 确认可读，转换任务结束后释放映射视图。统计中的 readbackBytes 只计导出端下载。
 
 `queueBytes` 与 `gpuFrameBytes` 分别限制导出队列和保留输出图像的估算预算。峰值按预留槽报告，驱动、解码器、编码器内部缓存和渲染图中间图像另计。默认分别为 512 MiB 与 256 MiB。取消时等待已提交的设备工作和第三方调用安全退出。
 

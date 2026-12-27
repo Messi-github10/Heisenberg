@@ -101,7 +101,10 @@ void capabilities(ResolvedExportTarget& r, PreflightReport& report) {
         !s.adapterLuid && avcodec_find_encoder_by_name(software))
         r.candidates.push_back({software});
     if (r.candidates.empty()) fail("backend", "No permitted encoder supports the requested rate control and codec");
-    r.transfer = "GPU readback + CPU BT.709 limited 4:2:0";
+    if (r.candidates.empty()) return;
+    r.transfer = r.candidates.front().name.ends_with("_nvenc") ? "Vulkan NV12 -> CUDA NT handle -> NVENC" :
+                 r.candidates.front().name.ends_with("_amf") ? "Vulkan NV12 -> NT shared D3D11 -> AMF" :
+                 "GPU download -> CPU BT.709 limited 4:2:0";
 }
 } // namespace
 

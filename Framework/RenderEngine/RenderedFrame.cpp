@@ -106,7 +106,7 @@ VulkanImageRef FrameAccess::image(const RenderedFrame& frame) {
     return storage_ ? storage_->resource.ref(storage_->ready) : VulkanImageRef{};
 }
 
-VulkanImageContext FrameAccess::readbackContext(const RenderedFrame& frame) { return frame.storage_->context; }
+VulkanImageContext FrameAccess::deviceContext(const RenderedFrame& frame) { return frame.storage_->context; }
 
 RenderedFrame::Extent RenderedFrame::extent() const {
     const auto size = FrameAccess::image(*this).extent;

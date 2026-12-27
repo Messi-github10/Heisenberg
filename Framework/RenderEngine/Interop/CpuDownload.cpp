@@ -2,8 +2,8 @@
 #include <ResourceSystem/ResourceSystem.hpp>
 #include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <ResourceSystem/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
-#include "ReadbackPool.hpp"
-#include <RenderEngine/Readback/ReadbackMemory.hpp>
+#include "CpuDownload.hpp"
+#include <ResourceSystem/Runtime/Vulkan/ReadbackMemory.hpp>
 #include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <algorithm>
 #include <stdexcept>
@@ -19,7 +19,7 @@ void check(VkResult result, const char* operation) {
     if (result != VK_SUCCESS) throw std::runtime_error(std::string(operation) + ": " + std::to_string(result));
 }
 } // namespace
-struct ReadbackPool::Slot {
+struct CpuDownload::Slot {
     vulkan::VulkanImageContext ctx;
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -121,12 +121,12 @@ struct ReadbackPool::Slot {
     }
 };
 
-ReadbackPool::Ticket ReadbackPool::submit(const RenderedFrame& input) {
+CpuDownload::Ticket CpuDownload::submit(const RenderedFrame& input) {
     const auto image = FrameAccess::image(input);
     if (!image.valid() || image.vkFormat != VK_FORMAT_R16G16B16A16_SFLOAT ||
         !(image.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
         throw std::runtime_error("Expected RGBA16F transfer source");
-    const auto context = FrameAccess::readbackContext(input);
+    const auto context = FrameAccess::deviceContext(input);
     auto slot = slots_.borrow([&](Slot& created) { created.init(context, image.extent); });
     if (slot->ctx.device != context.device) throw std::runtime_error("Readback device changed");
     slot->start(input);

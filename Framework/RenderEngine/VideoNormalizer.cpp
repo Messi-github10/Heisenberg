@@ -3,7 +3,7 @@
 
 #include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
 #include <ResourceSystem/ResourceSystem.hpp>
-#include <RenderEngine/ImageInput/SoftwareFrameUploader.hpp>
+#include <RenderEngine/Interop/SoftwareFrameUploader.hpp>
 #include <RenderEngine/Color/ColorSpaceUtils.hpp>
 #include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
 #include <Utiles/Logger/Logger.hpp>
