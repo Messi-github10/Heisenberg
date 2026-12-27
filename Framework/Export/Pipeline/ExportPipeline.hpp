@@ -6,10 +6,10 @@
 namespace heisenberg {
 class ExportPipeline final : public IExportSource {
 public:
-    ExportPipeline(const ExportSessionConfig&, CompositionExecutor::Cancel, size_t window);
+    ExportPipeline(const ExportSessionConfig&, CompositionExecutor::Cancel);
     ~ExportPipeline();
     renderer::RenderedFrame videoFrame(int64_t) override;
-    CpuTicket download(const renderer::RenderedFrame&) override;
+    void download(const renderer::RenderedFrame&, AVFrame& yuv) override;
     std::shared_ptr<const AudioFrame> audioSamples(const std::string& bus, int64_t begin, int64_t end) override;
 
 private:

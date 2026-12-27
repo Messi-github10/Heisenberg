@@ -1,9 +1,9 @@
 #include "EncoderSurface.hpp"
 #include "FrameAccess.hpp"
+#include <RenderEngine/Backend/LibPlacebo/PlaceboConverter.hpp>
 #include "NativeSurface.hpp"
 #include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <algorithm>
-#include <array>
 #include <cstring>
 
 namespace heisenberg::renderer {
@@ -27,6 +27,7 @@ void Memory::allocate(VkPhysicalDevice gpu, uint64_t adapter, VkMemoryRequiremen
     throw std::runtime_error("No device-local memory for encoder");
 }
 Slot::~Slot() {
+    if (sharedReady) vkDestroySemaphore(device, sharedReady, nullptr);
     if (image) vkDestroyImage(device, image, nullptr);
     if (output) vkDestroyBuffer(device, output, nullptr);
 }
@@ -37,12 +38,14 @@ void Slot::allocate(std::shared_ptr<VulkanContext> vk, uint64_t adapter, uint64_
         throw std::runtime_error("Encoder input budget exhausted");
     owner = std::move(vk);
     device = bufferMemory.device = imageMemory.device = owner->device();
+    if (!cuda) return;
+
     VkExternalMemoryBufferCreateInfo externalInfo{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
     externalInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    info.pNext = cuda ? &externalInfo : nullptr;
+    info.pNext = &externalInfo;
     info.size = bytes;
-    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     check(vkCreateBuffer(device, &info, nullptr, &output), "Create encoder buffer");
     VkMemoryRequirements req{};
     vkGetBufferMemoryRequirements(device, output, &req);
@@ -50,12 +53,14 @@ void Slot::allocate(std::shared_ptr<VulkanContext> vk, uint64_t adapter, uint64_
     exportInfo.handleTypes = externalInfo.handleTypes;
     VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
     dedicated.buffer = output;
-    dedicated.pNext = cuda ? &exportInfo : nullptr;
+    dedicated.pNext = &exportInfo;
     bufferMemory.allocate(owner->physicalDevice(), adapter, req, &dedicated);
     check(vkBindBufferMemory(device, output, bufferMemory.handle, 0), "Bind encoder buffer");
 }
 }
 using interop::check;
+using vulkan::VulkanImageRef;
+
 struct EncoderSurface::Impl {
     resource::DeviceLease lease;
     std::shared_ptr<VulkanContext> vk;
@@ -63,12 +68,7 @@ struct EncoderSurface::Impl {
     std::vector<std::shared_ptr<interop::Slot>> slots;
     AVBufferRef* frames{};
     VkDevice device{};
-    VkDescriptorSetLayout descriptors{};
-    VkDescriptorPool pool{};
-    VkDescriptorSet set{};
-    VkPipelineLayout layout{};
-    VkPipeline pipeline{};
-    VkSampler sampler{};
+    PlaceboConverter converter;
     VkCommandPool commands{};
     VkCommandBuffer cmd{};
     VkFence fence{};
@@ -78,54 +78,9 @@ struct EncoderSurface::Impl {
         av_buffer_unref(&frames);
         if (fence) vkDestroyFence(device, fence, nullptr);
         if (commands) vkDestroyCommandPool(device, commands, nullptr);
-        if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
-        if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
-        if (pool) vkDestroyDescriptorPool(device, pool, nullptr);
-        if (descriptors) vkDestroyDescriptorSetLayout(device, descriptors, nullptr);
-        if (sampler) vkDestroySampler(device, sampler, nullptr);
     }
+
     void init() {
-        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-        si.magFilter = si.minFilter = VK_FILTER_LINEAR;
-        si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        check(vkCreateSampler(device, &si, nullptr, &sampler), "NV12 sampler");
-        VkDescriptorSetLayoutBinding bindings[] = {
-            {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT},
-            {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT}
-        };
-        VkDescriptorSetLayoutCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        di.bindingCount = 2;
-        di.pBindings = bindings;
-        check(vkCreateDescriptorSetLayout(device, &di, nullptr, &descriptors), "NV12 descriptors");
-        VkDescriptorPoolSize sizes[] = {{bindings[0].descriptorType, 1}, {bindings[1].descriptorType, 1}};
-        VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        pi.maxSets = 1;
-        pi.poolSizeCount = 2;
-        pi.pPoolSizes = sizes;
-        check(vkCreateDescriptorPool(device, &pi, nullptr, &pool), "NV12 descriptor pool");
-        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, pool, 1, &descriptors};
-        check(vkAllocateDescriptorSets(device, &ai, &set), "NV12 descriptor set");
-        VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 12};
-        VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-        li.setLayoutCount = li.pushConstantRangeCount = 1;
-        li.pSetLayouts = &descriptors;
-        li.pPushConstantRanges = &range;
-        check(vkCreatePipelineLayout(device, &li, nullptr, &layout), "NV12 layout");
-        VkShaderModuleCreateInfo shader{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        static constexpr uint32_t nv12Shader[] = {
-#include "Nv12.inc"
-        };
-        shader.codeSize = sizeof(nv12Shader);
-        shader.pCode = nv12Shader;
-        VkShaderModule module{};
-        check(vkCreateShaderModule(device, &shader, nullptr, &module), "NV12 shader");
-        VkComputePipelineCreateInfo compute{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-        compute.layout = layout;
-        compute.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-                         VK_SHADER_STAGE_COMPUTE_BIT, module, "main"};
-        auto result = vkCreateComputePipelines(device, {}, 1, &compute, nullptr, &pipeline);
-        vkDestroyShaderModule(device, module, nullptr);
-        check(result, "NV12 compute pipeline");
         VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         cp.queueFamilyIndex = vk->graphicsQueueFamily();
         check(vkCreateCommandPool(device, &cp, nullptr, &commands), "NV12 commands");
@@ -135,45 +90,46 @@ struct EncoderSurface::Impl {
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         check(vkCreateFence(device, &fi, nullptr, &fence), "NV12 fence");
     }
-    void convert(const vulkan::VulkanImageRef&, interop::Slot&);
+    void copy(const VulkanImageRef& y, const VulkanImageRef& uv, interop::Slot&);
 };
 
-void EncoderSurface::Impl::convert(const vulkan::VulkanImageRef& image, interop::Slot& slot) {
-    VkDescriptorImageInfo src{sampler, image.view, image.layout};
-    VkDescriptorBufferInfo dst{slot.output, 0, VK_WHOLE_SIZE};
-    VkWriteDescriptorSet writes[] = {
-        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &src},
-        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &dst}
-    };
-    vkUpdateDescriptorSets(device, 2, writes, 0, nullptr);
+void EncoderSurface::Impl::copy(const VulkanImageRef& y, const VulkanImageRef& uv, interop::Slot& slot) {
     check(vkResetCommandPool(device, commands, 0), "Reset NV12 pool");
     check(vkResetFences(device, 1, &fence), "Reset NV12 fence");
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     check(vkBeginCommandBuffer(cmd, &begin), "Begin NV12");
-    VkBufferMemoryBarrier ownership{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
-    ownership.buffer = slot.output;
-    ownership.size = VK_WHOLE_SIZE;
-    if (slot.external) {
-        ownership.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
-        ownership.dstQueueFamilyIndex = vk->graphicsQueueFamily();
-        ownership.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+
+    if (cuda) {
+        VkBufferMemoryBarrier ownership{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+        ownership.buffer = slot.output;
+        ownership.size = VK_WHOLE_SIZE;
+        if (slot.external) {
+            ownership.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+            ownership.dstQueueFamilyIndex = vk->graphicsQueueFamily();
+            ownership.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 0, 0, nullptr, 1, &ownership, 0, nullptr);
+        }
+
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.bufferRowLength = pitch;
+        region.imageExtent = {width, height, 1};
+        vkCmdCopyImageToBuffer(cmd, y.image, y.layout, slot.output, 1, &region);
+
+        region.bufferOffset = VkDeviceSize(pitch) * height;
+        region.bufferRowLength = pitch / 2;
+        region.imageExtent = {width / 2, height / 2, 1};
+        vkCmdCopyImageToBuffer(cmd, uv.image, uv.layout, slot.output, 1, &region);
+
+        ownership.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        ownership.dstAccessMask = 0;
+        ownership.srcQueueFamilyIndex = vk->graphicsQueueFamily();
+        ownership.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                              0, 0, nullptr, 1, &ownership, 0, nullptr);
-    }
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
-    const uint32_t params[] = {width, height, pitch / 4};
-    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params), params);
-    vkCmdDispatch(cmd, (width+63)/64, (height+15)/16, 1);
-    ownership.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    ownership.dstAccessMask = cuda ? 0 : VK_ACCESS_TRANSFER_READ_BIT;
-    ownership.srcQueueFamilyIndex = cuda ? vk->graphicsQueueFamily() : VK_QUEUE_FAMILY_IGNORED;
-    ownership.dstQueueFamilyIndex = cuda ? VK_QUEUE_FAMILY_EXTERNAL : VK_QUEUE_FAMILY_IGNORED;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                         cuda ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         0, 0, nullptr, 1, &ownership, 0, nullptr);
-    if (!cuda) {
+    } else {
         VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
         barrier.dstQueueFamilyIndex = vk->graphicsQueueFamily();
@@ -183,15 +139,17 @@ void EncoderSurface::Impl::convert(const vulkan::VulkanImageRef& image, interop:
         barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              0, 0, nullptr, 0, nullptr, 1, &barrier);
-        VkBufferImageCopy planes[2]{};
-        planes[0].bufferRowLength = pitch;
-        planes[0].imageSubresource = {VK_IMAGE_ASPECT_PLANE_0_BIT, 0, 0, 1};
-        planes[0].imageExtent = {width, height, 1};
-        planes[1].bufferOffset = VkDeviceSize(pitch)*height;
-        planes[1].bufferRowLength = pitch/2;
-        planes[1].imageSubresource = {VK_IMAGE_ASPECT_PLANE_1_BIT, 0, 0, 1};
-        planes[1].imageExtent = {width/2, height/2, 1};
-        vkCmdCopyBufferToImage(cmd, slot.output, slot.image, barrier.newLayout, 2, planes);
+
+        VkImageCopy region{};
+        region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.dstSubresource = {VK_IMAGE_ASPECT_PLANE_0_BIT, 0, 0, 1};
+        region.extent = {width, height, 1};
+        vkCmdCopyImage(cmd, y.image, y.layout, slot.image, barrier.newLayout, 1, &region);
+
+        region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_PLANE_1_BIT;
+        region.extent = {width / 2, height / 2, 1};
+        vkCmdCopyImage(cmd, uv.image, uv.layout, slot.image, barrier.newLayout, 1, &region);
+
         barrier.oldLayout = barrier.newLayout;
         barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -202,22 +160,29 @@ void EncoderSurface::Impl::convert(const vulkan::VulkanImageRef& image, interop:
                              0, 0, nullptr, 0, nullptr, 1, &barrier);
     }
     check(vkEndCommandBuffer(cmd), "End NV12");
+
+    // Wait on both plane transitions on the GPU, including across queue families.
+    const VkSemaphore waits[] = {y.ready.semaphore, uv.ready.semaphore, slot.sharedReady};
+    const uint64_t values[] = {y.ready.value, uv.ready.value, 0};
+    const VkPipelineStageFlags stages[] = {
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
+    };
+    VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+    timeline.waitSemaphoreValueCount = slot.waitForEncoder() ? 3 : 2;
+    timeline.pWaitSemaphoreValues = values;
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.pNext = &timeline;
+    submit.waitSemaphoreCount = timeline.waitSemaphoreValueCount;
+    submit.pWaitSemaphores = waits;
+    submit.pWaitDstStageMask = stages;
+    if (slot.sharedReady) {
+        submit.signalSemaphoreCount = 1;
+        submit.pSignalSemaphores = &slot.sharedReady;
+    }
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &cmd;
-    VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
-    VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-    if (image.ready.valid()) {
-        timeline.waitSemaphoreValueCount = 1;
-        timeline.pWaitSemaphoreValues = &image.ready.value;
-        submit.pNext = &timeline;
-        submit.waitSemaphoreCount = 1;
-        submit.pWaitSemaphores = &image.ready.semaphore;
-        submit.pWaitDstStageMask = &stage;
-    }
     check(synchronizedQueueSubmit(vk->graphicsQueue(), 1, &submit, fence), "Submit NV12");
-    // FFmpeg's encoder input API has no Vulkan wait semaphore field. Only
-    // wait for this conversion, never map the pixels or idle the whole device.
+    // Finish reading the borrowed libplacebo planes before returning them.
     check(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "Wait NV12");
     slot.external = cuda;
 }
@@ -266,12 +231,15 @@ std::shared_ptr<AVFrame> EncoderSurface::convert(const RenderedFrame& input) {
         it = std::prev(s.slots.end());
     }
     auto slot = *it;
-    s.convert(image, *slot);
+    s.converter.nv12(input, s.width, s.height, [&](const VulkanImageRef& y, const VulkanImageRef& uv) {
+        s.copy(y, uv, *slot);
+    });
+
     std::shared_ptr<AVFrame> frame(av_frame_alloc(), [](AVFrame* f) { av_frame_free(&f); });
     if (!frame) throw std::bad_alloc();
     frame->width = s.width;
     frame->height = s.height;
-    frame->format = s.cuda ? AV_PIX_FMT_CUDA : AV_PIX_FMT_D3D11;
+    frame->format = reinterpret_cast<AVHWFramesContext*>(s.frames->data)->format;
     frame->color_range = AVCOL_RANGE_MPEG;
     frame->colorspace = AVCOL_SPC_BT709;
     frame->color_primaries = AVCOL_PRI_BT709;

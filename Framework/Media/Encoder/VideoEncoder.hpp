@@ -32,8 +32,7 @@ struct VideoEncoderSettings {
 
 // ODT is already applied: RGB is full-range, nonlinear BT.709 R'G'B',
 // normalized [0,1] for float; opaque/composited (alpha is ignored). No ODT here.
-// Floats are explicitly unpacked on CPU, not passed to swscale. NaN/Inf fails;
-// finite excursions are clipped. Half/float are native-endian IEEE-754.
+// libplacebo converts on the Vulkan device. NaN/Inf fails before upload.
 struct EncodedRgbFrameView {
     const void* data = nullptr;
     std::ptrdiff_t rowBytes = 0; // positive; data points at the first/top row

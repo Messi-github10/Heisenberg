@@ -90,30 +90,9 @@ void MultiOutputConsumer::run(IExportSource& source, const std::function<void()>
             sample = next;
         }
     };
-    std::shared_ptr<VideoBatch> pending;
-    IExportSource::CpuTicket ticket;
-    auto dispatch = [&] {
-        if (!pending) return;
-        if (!ticket) {
-            queue.submitReady(std::move(pending));
-            return;
-        }
-        auto master = ticket();
-        ticket = {};
-        stats.readbackBytes += uint64_t(master->width) * master->height * 8;
-        queue.submit(std::move(pending), [master = std::move(master)](VideoBatch& task) mutable {
-            for (auto& [format, dst] : task.converted)
-                dst = VideoEncoder::prepareInto(*master, format.width, format.height, format.nv12,
-                                                std::move(dst));
-            // Release the mapped slot before the job publishes its result.
-            master.reset();
-        });
-    };
     while (config_.window) {
-        // Under pressure finish already accepted frames in order before
-        // admitting more. Never discard the pending readback or its ticket.
         const auto depth = resource::applicationResources().allowPrefetch() ? config_.window : 1;
-        while (queue.size() + bool(pending) < depth) {
+        while (queue.size() < depth) {
             int64_t frame = INT64_MAX;
             for (const auto& output : outputs_) frame = std::min(frame, output->nextFrame());
             if (frame == INT64_MAX) break;
@@ -131,21 +110,21 @@ void MultiOutputConsumer::run(IExportSource& source, const std::function<void()>
                     if (inserted && input.use_count() == 1 && av_frame_is_writable(input.get()))
                         entry->second = input;
                 }
-            // Convert the preceding frame while decoding and rendering this one.
-            // Its readback could already progress during the previous encode.
-            dispatch();
             auto next = source.videoFrame(frame);
             ++stats.renderedFrames;
             for (auto& delivery : batch->deliveries)
                 if (delivery.output->usesGpuInput()) delivery.gpu = delivery.output->prepareGpu(next);
-            if (!batch->converted.empty()) ticket = source.download(next);
-            pending = std::move(batch);
-            stats.peakFrames = std::max(stats.peakFrames, queue.size() + 1);
+            for (auto& [format, dst] : batch->converted) {
+                if (!dst) dst = VideoEncoder::reserveInput(format.width, format.height, format.nv12);
+                source.download(next, *dst);
+                stats.readbackBytes += uint64_t(format.width) * format.height * 3 / 2;
+            }
+            queue.submitReady(std::move(batch));
+            stats.peakFrames = std::max(stats.peakFrames, queue.size());
             stats.peakGpuFrameBytes = stats.peakFrames * config_.gpuBytesPerSlot;
             stats.peakQueueBytes =
                 config_.audioBytes + config_.auxiliaryBytes + stats.peakFrames * config_.bytesPerSlot;
         }
-        if (!queue.size()) dispatch();
         if (!queue.size()) break;
         if (end) mixUntil(std::min(end, project_.audioSamplePosition(queue.front().projectFrame)));
         checkpoint();

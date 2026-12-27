@@ -1,5 +1,5 @@
 #include "ExportPipeline.hpp"
-#include <RenderEngine/Interop/CpuDownload.hpp>
+#include <RenderEngine/Backend/LibPlacebo/PlaceboConverter.hpp>
 #include <RenderEngine/Color/ColorConfiguration.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <algorithm>
@@ -9,11 +9,10 @@ namespace heisenberg {
 struct ExportPipeline::Video {
     renderer::RenderEngine renderer;
     renderer::color::ColorConfiguration color;
-    size_t window{};
-    std::unique_ptr<renderer::CpuDownload> cpu;
+    std::unique_ptr<renderer::PlaceboConverter> converter;
 };
 
-ExportPipeline::ExportPipeline(const ExportSessionConfig& c, CompositionExecutor::Cancel stop, size_t window)
+ExportPipeline::ExportPipeline(const ExportSessionConfig& c, CompositionExecutor::Cancel stop)
     : context_{0, stop} {
     CompositionExecutor::Options options{c.output.hardwareDecode, CompositionErrorPolicy::Strict};
     options.parallel = c.output.parallelDecode;
@@ -36,7 +35,6 @@ ExportPipeline::ExportPipeline(const ExportSessionConfig& c, CompositionExecutor
     auto& renderer = video_->renderer;
     std::string error;
     if (!renderer.initialize(&error)) throw std::runtime_error(error);
-    video_->window = window;
     renderer.setCancellation(std::move(stop));
     if (c.effectGraph && !renderer.setEffectGraphSnapshot(*c.effectGraph, &error)) throw std::runtime_error(error);
 }
@@ -82,9 +80,9 @@ renderer::RenderedFrame ExportPipeline::videoFrame(int64_t frame) {
     return result;
 }
 
-IExportSource::CpuTicket ExportPipeline::download(const renderer::RenderedFrame& frame) {
-    if (!video_->cpu) video_->cpu = std::make_unique<renderer::CpuDownload>(video_->window);
-    return video_->cpu->submit(frame);
+void ExportPipeline::download(const renderer::RenderedFrame& frame, AVFrame& yuv) {
+    if (!video_->converter) video_->converter = std::make_unique<renderer::PlaceboConverter>();
+    video_->converter->download(frame, yuv);
 }
 
 std::shared_ptr<const AudioFrame> ExportPipeline::audioSamples(const std::string& bus, int64_t begin, int64_t end) {

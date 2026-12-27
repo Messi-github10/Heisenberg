@@ -4,7 +4,7 @@
 #include "Backend/EncoderDevice.hpp"
 #include "EncoderInternal.hpp"
 #include <algorithm>
-#include <array>
+#include <RenderEngine/Backend/LibPlacebo/PlaceboConverter.hpp>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -27,38 +27,22 @@ int pixelBytes(EncodedRgbFormat format) {
     }
     throw std::invalid_argument("unsupported RGB format");
 }
-double unpackHalf(uint16_t bits) {
-    const unsigned exponent = (bits >> 10) & 31;
-    const unsigned fraction = bits & 1023;
-    double value;
-    if (exponent == 31) return std::numeric_limits<double>::quiet_NaN();
-    if (exponent == 0) value = std::ldexp(static_cast<double>(fraction), -24);
-    else value = std::ldexp(1.0 + fraction / 1024.0, static_cast<int>(exponent) - 15);
-    return (bits & 0x8000) ? -value : value;
-}
-double half(const uint8_t* data) {
-    static const auto values = [] {
-        std::array<float, 65536> table;
-        for (size_t i = 0; i < table.size(); ++i) table[i] = static_cast<float>(unpackHalf(uint16_t(i)));
-        return table;
-    }();
-    uint16_t bits;
-    std::memcpy(&bits, data, sizeof(bits));
-    return values[bits];
-}
-double component(const uint8_t* data, EncodedRgbFormat format, int index) {
-    double result;
-    if (format == EncodedRgbFormat::RGBA32F) {
-        float value;
-        std::memcpy(&value, data + index * 4, sizeof(value));
-        result = value;
-    } else if (format == EncodedRgbFormat::RGBA16F) result = half(data + index * 2);
-    else result = data[index] / 255.0;
-    require(std::isfinite(result), "RGB contains NaN/Inf");
-    return std::clamp(result, 0.0, 1.0);
-}
-uint8_t quantize(double value, int low, int high) {
-    return static_cast<uint8_t>(std::clamp(std::lround(value), static_cast<long>(low), static_cast<long>(high)));
+void validateFloatRgb(const EncodedRgbFrameView& view) {
+    const bool half = view.format == EncodedRgbFormat::RGBA16F;
+    if (!half && view.format != EncodedRgbFormat::RGBA32F) return;
+
+    const int bytes = half ? 2 : 4;
+    const uint32_t exponent = half ? 0x7c00u : 0x7f800000u;
+    for (int y = 0; y < view.height; ++y) {
+        auto* row = static_cast<const uint8_t*>(view.data) + y * view.rowBytes;
+        for (int x = 0; x < view.width; ++x) {
+            for (int channel = 0; channel < 3; ++channel) {
+                uint32_t bits{};
+                std::memcpy(&bits, row + (size_t(x) * 4 + channel) * bytes, bytes);
+                require((bits & exponent) != exponent, "RGB contains NaN/Inf");
+            }
+        }
+    }
 }
 }
 
@@ -84,6 +68,7 @@ void VideoEncoderSettings::validate() const {
 struct VideoEncoder::Impl {
     // Close the codec before unregistering persistent CUDA pointers.
     std::unique_ptr<renderer::EncoderSurface> surface;
+    std::unique_ptr<renderer::PlaceboConverter> converter;
     CodecPtr context;
 
     bool drained = false, failed = false;
@@ -172,7 +157,7 @@ struct VideoEncoder::Impl {
         if (drained) throw EncodingError("video encoder already drained");
     }
     static std::shared_ptr<AVFrame> convert(const EncodedRgbFrameView& view, int width, int height, bool nv12,
-                                            std::shared_ptr<AVFrame> yuv = {}) {
+                                            std::shared_ptr<AVFrame> yuv, std::unique_ptr<renderer::PlaceboConverter>& converter) {
         const int bytes = pixelBytes(view.format);
         require(view.data != nullptr, "RGB data is null");
         require(view.width > 0 && view.height > 0 && width > 0 && height > 0 && !(width & 1) && !(height & 1),
@@ -184,45 +169,22 @@ struct VideoEncoder::Impl {
         require(yuv->width == width && yuv->height == height &&
                 yuv->format == (nv12 ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P) &&
                 av_frame_is_writable(yuv.get()), "Encoder input is still in use");
-        // Direct full-range R'G'B' -> limited BT.709 Y'CbCr, not a relabel.
-        // Box-average the four nonlinear chroma samples, yielding center-sited
-        // 4:2:0. Keep float precision until final 8-bit quantization.
-        const auto* base = static_cast<const uint8_t*>(view.data);
-        const auto read = [&](int x, int y, int c) {
-            return component(base + y * view.rowBytes + static_cast<std::ptrdiff_t>(x) * bytes, view.format, c);
-        };
-        const auto sample = [&](int x, int y, int c) {
-            if (width == view.width && height == view.height) return read(x, y, c);
-            const auto u = std::clamp((x+0.5)*view.width/width-0.5, 0., double(view.width-1));
-            const auto v = std::clamp((y+0.5)*view.height/height-0.5, 0., double(view.height-1));
-            const int x0 = int(u), x1 = std::min(view.width-1,x0+1);
-            const int y0 = int(v), y1 = std::min(view.height-1,y0+1);
-            return std::lerp(std::lerp(read(x0,y0,c),read(x1,y0,c),u-x0),
-                             std::lerp(read(x0,y1,c),read(x1,y1,c),u-x0),v-y0);
-        };
-        for (int y = 0; y < height; y += 2) {
-            for (int x = 0; x < width; x += 2) {
-                double cb = 0.0, cr = 0.0;
-                for (int dy = 0; dy < 2; ++dy) for (int dx = 0; dx < 2; ++dx) {
-                    const double r = sample(x+dx,y+dy,0);
-                    const double g = sample(x+dx,y+dy,1);
-                    const double b = sample(x+dx,y+dy,2);
-                    const double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                    yuv->data[0][(y + dy) * yuv->linesize[0] + x + dx] = quantize(16.0 + 219.0 * luma, 16, 235);
-                    cb += (b - luma) / (2.0 * (1.0 - 0.0722));
-                    cr += (r - luma) / (2.0 * (1.0 - 0.2126));
-                }
-                const auto u = quantize(128.0 + 56.0 * cb, 16, 240);
-                const auto v = quantize(128.0 + 56.0 * cr, 16, 240);
-                if (nv12) {
-                    auto* uv = yuv->data[1] + (y/2)*yuv->linesize[1] + x;
-                    uv[0] = u; uv[1] = v;
-                } else {
-                    yuv->data[1][(y/2)*yuv->linesize[1]+x/2] = u;
-                    yuv->data[2][(y/2)*yuv->linesize[2]+x/2] = v;
-                }
-            }
+        require(view.rowBytes <= INT_MAX, "RGB stride exceeds AVFrame limits");
+        validateFloatRgb(view);
+
+        AVFrame rgb{};
+        rgb.data[0] = const_cast<uint8_t*>(static_cast<const uint8_t*>(view.data));
+        rgb.linesize[0] = static_cast<int>(view.rowBytes);
+        rgb.width = view.width;
+        rgb.height = view.height;
+        switch (view.format) {
+        case EncodedRgbFormat::RGB24: rgb.format = AV_PIX_FMT_RGB24; break;
+        case EncodedRgbFormat::RGBA8: rgb.format = AV_PIX_FMT_RGBA; break;
+        case EncodedRgbFormat::RGBA16F: rgb.format = AV_PIX_FMT_RGBAF16; break;
+        case EncodedRgbFormat::RGBA32F: rgb.format = AV_PIX_FMT_RGBAF32; break;
         }
+        if (!converter) converter = std::make_unique<renderer::PlaceboConverter>();
+        converter->convert(rgb, *yuv);
         return yuv;
     }
 };
@@ -238,7 +200,8 @@ AVRational VideoEncoder::timeBase() const noexcept {
 EncodedPackets VideoEncoder::encode(const EncodedRgbFrameView& rgb, int64_t pts) {
     impl_->state();
     require(rgb.width == impl_->context->width && rgb.height == impl_->context->height, "RGB dimensions do not match encoder");
-    return encodePrepared(*Impl::convert(rgb, rgb.width, rgb.height, impl_->context->pix_fmt == AV_PIX_FMT_NV12), pts);
+    return encodePrepared(*Impl::convert(rgb, rgb.width, rgb.height, impl_->context->pix_fmt == AV_PIX_FMT_NV12,
+                                        {}, impl_->converter), pts);
 }
 std::shared_ptr<AVFrame> VideoEncoder::reserveInput(int width, int height, bool nv12) {
     require(width > 0 && height > 0 && !(width & 1) && !(height & 1), "Invalid video conversion size");
@@ -260,8 +223,9 @@ std::shared_ptr<AVFrame> VideoEncoder::prepare(const AVFrame& rgb, int w, int h,
 std::shared_ptr<AVFrame> VideoEncoder::prepareInto(const AVFrame& rgb, int w, int h, bool nv12,
                                                    std::shared_ptr<AVFrame> input) {
     require(!rgb.hw_frames_ctx && (rgb.format == AV_PIX_FMT_RGBAF32 || rgb.format == AV_PIX_FMT_RGBAF16), "Expected floating point RGBA");
+    std::unique_ptr<renderer::PlaceboConverter> converter;
     return Impl::convert({rgb.data[0],rgb.linesize[0],rgb.width,rgb.height,
-                         rgb.format == AV_PIX_FMT_RGBAF16 ? EncodedRgbFormat::RGBA16F : EncodedRgbFormat::RGBA32F}, w, h, nv12, std::move(input));
+                         rgb.format == AV_PIX_FMT_RGBAF16 ? EncodedRgbFormat::RGBA16F : EncodedRgbFormat::RGBA32F}, w, h, nv12, std::move(input), converter);
 }
 bool VideoEncoder::usesGpuInput() const noexcept { return bool(impl_->surface); }
 

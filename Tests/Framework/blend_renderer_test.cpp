@@ -5,7 +5,7 @@
 #include <Models/BlendMode.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
-#include <RenderEngine/Blend/VulkanBlendPass.hpp>
+#include <RenderEngine/Blend/BlendPass.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImageResource.hpp>
 #include <Resources/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
@@ -295,29 +295,44 @@ TEST_F(BlendRendererTest, OneNativePipelineHandlesEveryModeAndCancellationWithou
     vulkan::VulkanImageResource output(context);
     ASSERT_TRUE(output.ensure({16,12},VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_STORAGE_BIT|
         VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,effects::kWorkingImageContract));
-    VulkanBlendPass pass(context);
+    BlendPass pass(context);
+    const auto backdrop = FrameAccess::image(input);
+    const auto layer = FrameAccess::image(source);
+
     for (const auto& descriptor : blendModes()) {
-        VulkanBlendParameters parameters; parameters.mode=descriptor.mode; parameters.opacity=.65f;
-        const auto ready=pass.execute(heisenberg::renderer::FrameAccess::image(input),heisenberg::renderer::FrameAccess::image(source),output.ref(),parameters);
-        ASSERT_TRUE(ready.valid()); output.setLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        BlendParameters parameters;
+        parameters.mode = descriptor.mode;
+        parameters.opacity = .65f;
+
+        const auto ready = pass.execute(backdrop, layer, output.ref(), parameters);
+        ASSERT_TRUE(ready.valid());
+        output.setLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
-    const auto stats=pass.cacheStats();
-    EXPECT_EQ(stats.shaderCompilations,1u); EXPECT_EQ(stats.pipelineCreations,1u);
-    EXPECT_EQ(stats.dispatches,blendModes().size());
-    EXPECT_THROW(pass.execute(heisenberg::renderer::FrameAccess::image(input),heisenberg::renderer::FrameAccess::image(source),heisenberg::renderer::FrameAccess::image(input)),std::invalid_argument);
-    VulkanBlendParameters invalid; invalid.mode=static_cast<BlendMode>(999);
-    EXPECT_THROW(pass.execute(heisenberg::renderer::FrameAccess::image(input),heisenberg::renderer::FrameAccess::image(source),output.ref(),invalid),std::invalid_argument);
-    pass.setCancellation([] {return true;});
-    EXPECT_THROW(pass.execute(heisenberg::renderer::FrameAccess::image(input),heisenberg::renderer::FrameAccess::image(source),output.ref()),std::runtime_error);
-    EXPECT_EQ(pass.cacheStats().dispatches,stats.dispatches);
-    int checks=0;
-    pass.setCancellation([&] {return ++checks >= 3;});
-    EXPECT_THROW(pass.execute(heisenberg::renderer::FrameAccess::image(input),heisenberg::renderer::FrameAccess::image(source),output.ref()),std::runtime_error);
-    EXPECT_GE(checks,3);
-    EXPECT_EQ(pass.cacheStats().dispatches,stats.dispatches+1);
+
+    const auto stats = pass.cacheStats();
+    EXPECT_EQ(stats.shaderCompilations, 1u);
+    EXPECT_EQ(stats.pipelineCreations, 1u);
+    EXPECT_EQ(stats.dispatches, blendModes().size());
+
+    EXPECT_THROW(pass.execute(backdrop, layer, backdrop), std::invalid_argument);
+
+    BlendParameters invalid;
+    invalid.mode = static_cast<BlendMode>(999);
+    EXPECT_THROW(pass.execute(backdrop, layer, output.ref(), invalid), std::invalid_argument);
+
+    pass.setCancellation([] { return true; });
+    EXPECT_THROW(pass.execute(backdrop, layer, output.ref()), std::runtime_error);
+    EXPECT_EQ(pass.cacheStats().dispatches, stats.dispatches);
+
+    int checks = 0;
+    pass.setCancellation([&] { return ++checks >= 3; });
+    EXPECT_THROW(pass.execute(backdrop, layer, output.ref()), std::runtime_error);
+    EXPECT_GE(checks, 3);
+    EXPECT_EQ(pass.cacheStats().dispatches, stats.dispatches + 1);
+
     pass.setCancellation({});
-    EXPECT_TRUE(pass.execute(heisenberg::renderer::FrameAccess::image(input),heisenberg::renderer::FrameAccess::image(source),output.ref()).valid());
-    EXPECT_EQ(pass.cacheStats().shaderCompilations,1u);
+    EXPECT_TRUE(pass.execute(backdrop, layer, output.ref()).valid());
+    EXPECT_EQ(pass.cacheStats().shaderCompilations, 1u);
 }
 
 TEST_F(BlendRendererTest, UnknownModeRejectsPreviewStrictHiddenAndZeroOpacityPlans) {

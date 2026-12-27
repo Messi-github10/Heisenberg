@@ -110,12 +110,13 @@ INSTANTIATE_TEST_SUITE_P(Adapters, ResourceInterop, testing::Bool());
 } // namespace
 
 namespace {
-enum class Scenario { Normal, Elevated, CrossAdapter, Denied, Amd };
+enum class Scenario { Normal, Elevated, CrossAdapter, Denied, Amd, AmdHevc };
 class ResourceExport : public testing::TestWithParam<Scenario> {};
 TEST_P(ResourceExport, PreviewAndExportShareOneGenerationAndDrain) {
     const bool elevated = GetParam() == Scenario::Elevated;
     const bool cross = GetParam() == Scenario::CrossAdapter;
-    const bool amd = GetParam() == Scenario::Amd;
+    const bool hevc = GetParam() == Scenario::AmdHevc;
+    const bool amd = GetParam() == Scenario::Amd || hevc;
     ResourceConfig policy;
     if (amd) {
         for (const auto& d : heisenberg::renderer::createGpuDeviceProvider()->enumerate(false))
@@ -185,6 +186,7 @@ TEST_P(ResourceExport, PreviewAndExportShareOneGenerationAndDrain) {
         if (cross || amd) {
             config.output.hardwareDecode = true;
             config.output.allowDecodeFallback = false;
+            if (hevc) target.videoCodec = ExportVideoCodec::H265;
             target.backend = amd ? EncoderBackend::AMF : EncoderBackend::NVENC;
             target.allowSoftwareFallback = false;
             target.adapterLuid = policy.render.id;
@@ -209,6 +211,9 @@ TEST_P(ResourceExport, PreviewAndExportShareOneGenerationAndDrain) {
             return;
         }
         ASSERT_EQ(start.status, ExportStartStatus::Ready) << start.error;
+        if (amd) {
+            ASSERT_EQ(start.resolved.targets.front().transfer, "Vulkan NV12 -> NT shared AMF Vulkan surface");
+        }
         for (int i = 0; i < 12; ++i) {
             RenderRequest request;
             request.blank = true;
@@ -230,7 +235,7 @@ TEST_P(ResourceExport, PreviewAndExportShareOneGenerationAndDrain) {
             EXPECT_EQ(result.statistics.readbackBytes, 0u);
             ASSERT_EQ(result.targets.size(), 1);
             EXPECT_EQ(result.targets.front().encoderLuid, policy.render.id);
-            EXPECT_EQ(result.targets.front().encoder, amd ? "h264_amf" : "h264_nvenc");
+            EXPECT_EQ(result.targets.front().encoder, hevc ? "hevc_amf" : amd ? "h264_amf" : "h264_nvenc");
             auto state = resources.snapshot();
             EXPECT_EQ(state.vulkan.id, policy.render.id);
             EXPECT_EQ(state.lastInput.id, policy.decode.id);
@@ -241,8 +246,22 @@ TEST_P(ResourceExport, PreviewAndExportShareOneGenerationAndDrain) {
             verify.audio = {48000, 2, ChannelLayout::Stereo};
             auto source = media_source::createMediaSource();
             ASSERT_TRUE(source->open(verify));
-            for (int i = 0; i < 48; ++i)
-                ASSERT_TRUE(source->videoFrame({i, {1, 24}})) << i;
+            for (int i = 0; i < 48; ++i) {
+                auto sample = source->videoFrame({i, {1, 24}});
+                ASSERT_TRUE(sample) << i;
+                if (!amd) continue;
+                const auto* decoded = sample.value.frame->get();
+                ASSERT_TRUE(decoded && decoded->data[0] && !decoded->hw_frames_ctx);
+                int low = 255, high = 0;
+                for (int y = 0; y < decoded->height; y += 8) {
+                    auto* row = decoded->data[0] + y * decoded->linesize[0];
+                    for (int x = 0; x < decoded->width; x += 8) {
+                        low = std::min(low, int(row[x]));
+                        high = std::max(high, int(row[x]));
+                    }
+                }
+                EXPECT_GT(high - low, 32) << "Blank AMF frame " << i;
+            }
         }
     }
     admission.value.cancel();
@@ -253,7 +272,8 @@ TEST_P(ResourceExport, PreviewAndExportShareOneGenerationAndDrain) {
     }
 }
 INSTANTIATE_TEST_SUITE_P(Policy, ResourceExport,
-                         testing::Values(Scenario::Normal, Scenario::Elevated, Scenario::CrossAdapter, Scenario::Denied, Scenario::Amd));
+                         testing::Values(Scenario::Normal, Scenario::Elevated, Scenario::CrossAdapter, Scenario::Denied,
+                                         Scenario::Amd, Scenario::AmdHevc));
 } // namespace
 
 #include <windows.h>

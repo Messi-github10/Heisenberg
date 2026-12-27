@@ -94,9 +94,6 @@ inline pl_color_space colorSpaceFromAvFrame(const AVFrame* frame) {
         break;
     }
 
-    // Unspecified primaries/transfer are common in SDR files. Infer them
-    // from the matrix before falling back to libplacebo's defaults, so the
-    // software and D3D11 paths describe the same source frame.
     const pl_color_system system = colorSystemFromAvFrame(frame);
     if (color.primaries == PL_COLOR_PRIM_UNKNOWN) {
         if (system == PL_COLOR_SYSTEM_BT_601)

@@ -56,8 +56,8 @@ AvformatConsumer::AvformatConsumer(ResolvedExportTarget& t, const TimelineSettin
                 t.encoder = candidate.name;
                 t.encoderLuid = candidate.adapter;
                 t.transfer = candidate.name.ends_with("_nvenc") ? "Vulkan NV12 -> CUDA NT handle -> NVENC" :
-                             candidate.name.ends_with("_amf") ? "Vulkan NV12 -> NT shared D3D11 -> AMF" :
-                             "GPU download -> CPU BT.709 limited 4:2:0";
+                             candidate.name.ends_with("_amf") ? "Vulkan NV12 -> NT shared AMF Vulkan surface" :
+                             "libplacebo BT.709 limited 4:2:0 -> CPU download";
             } catch (const EncodingError& error) {
                 attempt.error = error.what();
                 result.warnings.push_back(candidate.name + ": " + error.what());

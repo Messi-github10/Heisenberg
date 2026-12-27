@@ -85,7 +85,7 @@ set(native_render_sources ${FRAMEWORK_SOURCES})
 list(FILTER native_render_sources INCLUDE REGEX "/RenderEngine/")
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/RenderEngine/")
 add_library(HeisenbergRenderEngine OBJECT RenderEngine/Interop/PlaceboImage.cpp ${native_render_sources})
-heisenberg_embed_shader(HeisenbergRenderEngine Nv12 Interop/Nv12)
+target_sources(HeisenbergRenderEngine PRIVATE RenderEngine/Backend/LibPlacebo/PlaceboConverter.cpp)
 target_include_directories(HeisenbergRenderEngine PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/Dependence/GpuInterop/include")
 target_link_libraries(HeisenbergRenderEngine PRIVATE

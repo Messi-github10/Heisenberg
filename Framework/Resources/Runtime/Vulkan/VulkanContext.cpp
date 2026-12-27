@@ -123,6 +123,8 @@ std::vector<const char*> VulkanContext::requiredInstanceExtensions() const {
     std::vector<const char*> exts = {
         VK_KHR_SURFACE_EXTENSION_NAME,
         VK_KHR_WIN32_SURFACE_EXTENSION_NAME,
+        // AMF resolves the KHR aliases even on Vulkan 1.2.
+        VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME,
         // The imported libplacebo swapchain calls capabilities2 entry points.
         VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
     };

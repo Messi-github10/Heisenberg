@@ -181,7 +181,7 @@ struct ExportSession::Impl {
             }
             tracker.current.pass = pass;
             final.stage = "initialize composition";
-            ExportPipeline pipeline(config, [this] { return cancelled.load(); }, report.resolved.window);
+            ExportPipeline pipeline(config, [this] { return cancelled.load(); });
             check();
             final.stage = "initialize encoding";
             auto consumer = prepareFileConsumer(report.resolved, config.plan.settings, tracker, final, passes.get());

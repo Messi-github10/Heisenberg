@@ -1524,7 +1524,7 @@ TEST(ExportSessionTest, NativeEncoderRequiresNoCpuMaster) {
     }
 }
 
-TEST(ExportSessionTest, MixedNativeAndSoftwareShareOneCpuDownload) {
+TEST(ExportSessionTest, MixedOutputsDownloadOnlyFinalSoftwarePlanes) {
     OutputFolder folder;
     ExportRequest request;
     request.snapshot = snapshot(12);
@@ -1556,7 +1556,7 @@ TEST(ExportSessionTest, MixedNativeAndSoftwareShareOneCpuDownload) {
     session.wait();
     auto result = session.result();
     ASSERT_TRUE(result.succeeded()) << result.error;
-    EXPECT_EQ(result.statistics.readbackBytes, 12ull * 160 * 120 * 8);
+    EXPECT_EQ(result.statistics.readbackBytes, 12ull * (640 * 480 + 320 * 240) * 3 / 2);
     EXPECT_EQ(result.statistics.renderedFrames, 12u);
     const auto hardware = readback(folder.output(), AV_CODEC_ID_H264, 12, 640, 480);
     const auto software = readback(folder.root / "cpu.mp4", AV_CODEC_ID_H264, 12, 640, 480);

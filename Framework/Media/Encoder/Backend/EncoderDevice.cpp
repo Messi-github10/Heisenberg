@@ -15,7 +15,7 @@ std::vector<uint64_t> encoderDevices(const std::string& name) {
     if (!devices.version) devices = resources.start();
     std::vector<uint64_t> adapters;
     for (const auto& device : devices.items) {
-        if (device.id && device.d3d && !device.software && device.vendor == vendor)
+        if (device.id && (name.ends_with("_amf") ? device.vulkan : device.d3d) && !device.software && device.vendor == vendor)
             adapters.push_back(device.id);
     }
     std::ranges::sort(adapters);

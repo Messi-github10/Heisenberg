@@ -24,6 +24,8 @@ struct Slot {
     VkDevice device{};
     VkBuffer output{};
     VkImage image{};
+    VkSemaphore sharedReady{};
+    virtual bool waitForEncoder() const { return false; }
     resource::Allocation encoderSlot;
     Memory bufferMemory, imageMemory;
     bool external = false;
