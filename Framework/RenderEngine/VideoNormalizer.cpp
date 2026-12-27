@@ -4,7 +4,7 @@
 
 #include <Resources/Runtime/D3D11/D3D11Context.hpp>
 #include <Resources/ResourceSystem.hpp>
-#include <RenderEngine/Interop/SoftwareFrameUploader.hpp>
+#include <RenderEngine/Backend/LibPlacebo/PlaneUploader.hpp>
 #include <RenderEngine/Color/ColorSpaceUtils.hpp>
 #include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
 
@@ -432,7 +432,7 @@ struct VideoNormalizer::Impl {
     ID3D11Texture2D* canvasTexture = nullptr;
     ID3D11Texture2D* stagingTexture = nullptr;
     ID3D11RenderTargetView* canvasRtv = nullptr;
-    std::unique_ptr<renderer::SoftwareFrameUploader> software;
+    std::unique_ptr<renderer::PlaneUploader> software;
     std::unique_ptr<renderer::PlaceboRenderer> render;
     pl_tex packedUpload = nullptr;
     pl_frame packedFrame{};
@@ -592,7 +592,7 @@ bool VideoNormalizer::initialize(const TimelineSettings& profile, std::string* e
     }
 
     try {
-        impl_->software = std::make_unique<renderer::SoftwareFrameUploader>(impl_->gpu);
+        impl_->software = std::make_unique<renderer::PlaneUploader>(impl_->gpu);
         impl_->render = std::make_unique<renderer::PlaceboRenderer>(impl_->gpu);
     } catch (const std::exception& exception) {
         setError(error, exception.what());

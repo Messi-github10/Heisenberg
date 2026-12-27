@@ -1,6 +1,6 @@
 #include <Resources/Runtime/LibPlacebo/PlaceboSession.hpp>
 #include <RenderEngine/Interop/FrameAccess.hpp>
-#include <RenderEngine/Interop/CpuDownload.hpp>
+#include <RenderEngine/Interop/TextureTransferRegistry.hpp>
 #include <Media/Frame/PooledFrame.hpp>
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <Resources/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
@@ -37,7 +37,7 @@
 #include <Composition/Grade/GradeGpuPrograms.hpp>
 #include <Models/ClipAppearance.hpp>
 #include <Models/LayerGeometry.hpp>
-#include <RenderEngine/Interop/TextureInput.hpp>
+#include <RenderEngine/TextureInput.hpp>
 #include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
 
 #include <Utiles/Logger/Logger.hpp>
@@ -788,8 +788,10 @@ RenderEngine::download(const RenderedFrame& input, DownloadFormat format, std::s
         impl_->checkCancellation();
         require(static_cast<bool>(input), "Download needs owned frame");
         const auto image = FrameAccess::image(input);
-        CpuDownload download(1);
-        const auto view = download.submit(input)();
+        auto download = interop::TextureTransferRegistry::create<interop::ITextureDownload>(
+            interop::TextureApi::Vulkan, interop::TextureApi::Cpu, interop::DownloadDesc{1}
+        );
+        const auto view = download->submit(input)();
         impl_->checkCancellation();
 
         AVFrame* raw = av_frame_alloc();

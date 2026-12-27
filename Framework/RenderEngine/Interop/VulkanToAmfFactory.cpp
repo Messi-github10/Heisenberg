@@ -1,4 +1,5 @@
-#include "NativeSurface.hpp"
+#include "ITextureTransferFactory.hpp"
+#include "FFmpegHardwareBridge.hpp"
 
 #include <Resources/Runtime/Vulkan/AmfVulkanDevice.hpp>
 
@@ -15,6 +16,7 @@ using amf::AMFFactory;
 using amf::AMF_MEMORY_TYPE;
 using amf::AMF_SURFACE_FORMAT;
 extern "C" {
+#include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_amf.h>
 }
 
@@ -78,19 +80,60 @@ struct AmfDevice {
     }
 };
 
-struct AmfSlot final : Slot {
+struct AmfSlot final : SharedTexture {
     std::shared_ptr<AmfDevice> amfDevice;
     amf::AMFSurfacePtr surface;
     amf::AMFVulkanSurface* native{};
 
-    bool waitForEncoder() const override {
+    bool needsAcquireWait() const override {
         return native->Sync.bSubmitted;
     }
 
-    void attach(AVFrame& frame, int) override {
+    void recordCopy(
+        VkCommandBuffer cmd,
+        const vulkan::VulkanImageRef& y,
+        const vulkan::VulkanImageRef& uv,
+        uint32_t width,
+        uint32_t height
+    ) override {
+        VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+        barrier.dstQueueFamilyIndex = owner->graphicsQueueFamily();
+        barrier.image = image;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(
+            cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
+            1, &barrier
+        );
+
+        VkImageCopy region{};
+        region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.dstSubresource = {VK_IMAGE_ASPECT_PLANE_0_BIT, 0, 0, 1};
+        region.extent = {width, height, 1};
+        vkCmdCopyImage(cmd, y.image, y.layout, image, barrier.newLayout, 1, &region);
+
+        region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_PLANE_1_BIT;
+        region.extent = {width / 2, height / 2, 1};
+        vkCmdCopyImage(cmd, uv.image, uv.layout, image, barrier.newLayout, 1, &region);
+
+        barrier.oldLayout = barrier.newLayout;
+        barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.srcQueueFamilyIndex = owner->graphicsQueueFamily();
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+        barrier.dstAccessMask = 0;
+        vkCmdPipelineBarrier(
+            cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
+            nullptr, 1, &barrier
+        );
+    }
+
+    NativeTextureView nativeView() override {
         native->Sync.bSubmitted = true;
         native->eCurrentLayout = VK_IMAGE_LAYOUT_GENERAL;
-        frame.data[0] = reinterpret_cast<uint8_t*>(static_cast<amf::AMFSurface*>(surface));
+        return {reinterpret_cast<uint8_t*>(static_cast<amf::AMFSurface*>(surface)), nullptr, 0, 1};
     }
 
     void shareSemaphore() {
@@ -185,20 +228,35 @@ struct AmfSlot final : Slot {
         };
         import.handleType = handleType;
         import.handle = handle;
-        imageMemory.allocate(owner->physicalDevice(), adapter, req, &import);
-        check(vkBindImageMemory(device, image, imageMemory.handle, 0), "Bind shared AMF NV12");
+        memoryAllocation.allocate(owner->physicalDevice(), adapter, req, &import);
+        check(vkBindImageMemory(device, image, memoryAllocation.handle, 0), "Bind shared AMF NV12");
     }
 };
 
-struct AmfBackend final : Backend {
+struct AmfExport final : ITextureExport, video_device::HardwareDeviceProvider {
     std::shared_ptr<AmfDevice> device = std::make_shared<AmfDevice>();
     uint64_t adapter{};
-    uint32_t width{};
 
-    std::shared_ptr<Slot> create(uint32_t, uint32_t height) override {
+    AVBufferRef* refDevice() const override {
+        // The logical Vulkan device must outlive all references to the AMF context.
+        using DevicePin = std::shared_ptr<AmfDevice>;
+        auto pin = std::make_unique<DevicePin>(device);
+        auto* ref = device->ref;
+        auto* refCopy = av_buffer_create(
+            ref->data, ref->size, [](void* opaque, uint8_t*) { delete static_cast<DevicePin*>(opaque); },
+            pin.get(), AV_BUFFER_FLAG_READONLY
+        );
+        if (!refCopy) {
+            throw std::bad_alloc();
+        }
+        pin.release();
+        return refCopy;
+    }
+
+    std::shared_ptr<SharedTexture> createNv12(uint32_t width, uint32_t height) override {
         auto slot = std::make_shared<AmfSlot>();
         slot->amfDevice = device;
-        slot->allocate(device->owner, adapter, 0, false);
+        slot->allocate(device->owner);
         slot->share(adapter, width, height);
         slot->shareSemaphore();
         return slot;
@@ -206,25 +264,18 @@ struct AmfBackend final : Backend {
 };
 } // namespace
 
-std::unique_ptr<Backend> openAmf(AVCodecContext& codec, std::shared_ptr<VulkanContext> vk, uint64_t adapter) {
-    auto backend = std::make_unique<AmfBackend>();
-    backend->device->init(std::move(vk));
-    backend->adapter = adapter;
-    backend->width = codec.width;
-    // Cloned frames can outlive the encoder. Keep the Vulkan device alive until
-    // FFmpeg has released the last hardware context, even on partial initialization.
-    using DevicePin = std::shared_ptr<AmfDevice>;
-    auto pin = std::make_unique<DevicePin>(backend->device);
-    auto* ref = backend->device->ref;
-    codec.hw_device_ctx = av_buffer_create(
-        ref->data, ref->size, [](void* opaque, uint8_t*) { delete static_cast<DevicePin*>(opaque); },
-        pin.get(), AV_BUFFER_FLAG_READONLY
-    );
-    if (!codec.hw_device_ctx) {
-        throw std::bad_alloc();
+struct VulkanToAmfFactory final
+    : TextureTransferFactory<TextureApi::Vulkan, TextureApi::Amf, VulkanExportDesc> {
+    std::shared_ptr<ITextureTransfer> build(const VulkanExportDesc& options) const override {
+        auto transfer = std::make_shared<AmfExport>();
+        transfer->adapter = options.adapterLuid();
+        transfer->device->init(options.vk);
+        return transfer;
     }
-    pin.release();
-    codec.pix_fmt = AV_PIX_FMT_AMF_SURFACE;
-    return backend;
+};
+
+const ITextureTransferFactory& vulkanToAmfFactory() {
+    static const VulkanToAmfFactory factory;
+    return factory;
 }
 } // namespace heisenberg::renderer::interop

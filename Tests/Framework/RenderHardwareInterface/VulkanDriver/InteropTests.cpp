@@ -1,5 +1,5 @@
-#include <RenderEngine/Interop/D3D11VulkanInterop.hpp>
-#include <RenderEngine/Interop/PlaceboImage.hpp>
+#include <RenderEngine/Interop/TextureTransferRegistry.hpp>
+#include <RenderEngine/Backend/LibPlacebo/PlaceboImage.hpp>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/DriverApi.hpp>
 #include <Resources/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
 #include <Resources/Runtime/D3D11/D3D11Context.hpp>
@@ -13,6 +13,24 @@ extern "C" {
 
 namespace heisenberg::RenderHardwareInterface {
 
+TEST(RenderHardwareInterfaceInterop, TextureTransferDirectionsAndDescriptors) {
+    using namespace renderer::interop;
+    for (auto [source, target] : {std::pair{TextureApi::Cpu, TextureApi::Vulkan},
+                                 std::pair{TextureApi::D3D11, TextureApi::Vulkan},
+                                 std::pair{TextureApi::Vulkan, TextureApi::Cpu},
+                                 std::pair{TextureApi::Vulkan, TextureApi::Cuda},
+                                 std::pair{TextureApi::Vulkan, TextureApi::Amf}}) {
+        auto* factory = TextureTransferRegistry::find(source, target);
+        ASSERT_NE(factory, nullptr);
+        EXPECT_EQ(factory->sourceApi(), source);
+        EXPECT_EQ(factory->targetApi(), target);
+    }
+    EXPECT_THROW(TextureTransferRegistry::create(TextureApi::Cuda, TextureApi::Cpu, DownloadDesc{}), std::invalid_argument);
+    EXPECT_THROW(TextureTransferRegistry::create(TextureApi::Vulkan, TextureApi::Cpu, UploadDesc{}), std::invalid_argument);
+    EXPECT_THROW(TextureTransferRegistry::create(TextureApi::Vulkan, TextureApi::Cpu, DownloadDesc{0}), std::invalid_argument);
+    EXPECT_TRUE(TextureTransferRegistry::create<ITextureDownload>(TextureApi::Vulkan, TextureApi::Cpu, DownloadDesc{1}));
+}
+
 TEST(RenderHardwareInterfaceInterop, D3D11FrameCanBeReacquiredAfterReturn) {
     ThreadManager manager;
     manager.start(ThreadConfig{2});
@@ -20,9 +38,14 @@ TEST(RenderHardwareInterfaceInterop, D3D11FrameCanBeReacquiredAfterReturn) {
     auto& ctx = renderer::VulkanContext::instance();
     auto& d3d = renderer::D3D11Context::instance();
     d3d.createDevice();
-    auto provider = std::make_shared<renderer::D3D11VulkanInterop>();
-    ASSERT_TRUE(provider->init(d3d.device(), d3d.context(), ctx.device(), ctx.physicalDevice(),
-                               ctx.graphicsQueue(), ctx.graphicsQueueFamily(), 32, 32));
+    using namespace renderer::interop;
+    auto provider = TextureTransferRegistry::create<ITextureImport>(
+        TextureApi::D3D11, TextureApi::Vulkan, D3D11ImportDesc{
+        d3d.device(), d3d.context(),
+        {ctx.vkInstance(), ctx.physicalDevice(), ctx.device(), ctx.graphicsQueue(), ctx.graphicsQueueFamily()},
+        32, 32}
+    );
+    ASSERT_TRUE(provider);
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = desc.Height = 32;
     desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
@@ -34,8 +57,11 @@ TEST(RenderHardwareInterfaceInterop, D3D11FrameCanBeReacquiredAfterReturn) {
     frame.format = AV_PIX_FMT_D3D11;
     frame.data[0] = reinterpret_cast<uint8_t*>(texture.Get());
     for (int i = 0; i < 6; ++i) {
-        vulkan::VulkanImageRef image;
-        ASSERT_TRUE(provider->processRgbFrame(&frame, image));
+        renderer::interop::ITextureImport::ImportedFrame imported;
+        ASSERT_TRUE(provider->importFrame(&frame, imported));
+        EXPECT_EQ(imported.dxgiFormat, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        EXPECT_TRUE(imported.gpuCopy);
+        const auto& image = imported.image;
         TextureDescriptor sharedDesc{{32, 32, 1}, Format::RGBA16F, Usage::Sampled | Usage::Storage};
         auto t = api.importImage(borrowImage(image, sharedDesc, [provider, image](auto done) {
             provider->releaseFrame(image, done);
@@ -46,7 +72,7 @@ TEST(RenderHardwareInterfaceInterop, D3D11FrameCanBeReacquiredAfterReturn) {
         api.submit().wait();
     }
     manager.shutdown();
-    provider->shutdown();
+    provider.reset();
     EXPECT_EQ(ctx.validationErrorCount(), 0u);
 }
 

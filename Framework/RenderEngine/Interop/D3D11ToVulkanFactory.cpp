@@ -2,7 +2,8 @@
 #include <Resources/Runtime/D3D11/D3D11Context.hpp>
 #include <Resources/ResourceSystem.hpp>
 
-#include "D3D11VulkanInterop.hpp"
+#include "ITextureTransferFactory.hpp"
+#include <Common/NonCopy.hpp>
 
 #include <Utiles/Logger/Logger.hpp>
 
@@ -37,20 +38,50 @@ extern "C" {
 #include <memory>
 
 namespace heisenberg::renderer {
+class D3D11ToVulkanPool final : public NonCopy, public interop::ITextureImport {
+  public:
+    ~D3D11ToVulkanPool() override;
+
+    bool importFrame(const AVFrame*, ImportedFrame&) override;
+    void releaseFrame(const vulkan::VulkanImageRef& borrowed, const vulkan::VulkanSyncPoint& done) override;
+
+  private:
+    friend struct D3D11ToVulkanFactory;
+    D3D11ToVulkanPool();
+    bool init(
+        ID3D11Device* device,
+        ID3D11DeviceContext* context,
+        VkDevice vkDevice,
+        VkPhysicalDevice vkPhysicalDevice,
+        VkQueue graphicsQueue,
+        uint32_t graphicsQueueFamily,
+        int width,
+        int height
+    );
+    void shutdown();
+
+    bool processFrame(const AVFrame* hwFrame, vulkan::VulkanImageRef& out);
+    bool processRgbFrame(const AVFrame* hwFrame, vulkan::VulkanImageRef& out);
+    bool resize(int width, int height);
+
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
 namespace {
 
-constexpr size_t kFramePoolSize = D3D11VulkanInterop::poolSize;
+constexpr size_t kFramePoolSize = D3D11ToVulkanPool::poolSize;
 
 void logTextureDesc(const char* name, ID3D11Texture2D* texture) {
     if (!texture) {
-        LOG_ERROR("D3D11VulkanInterop: {} texture is null", name);
+        LOG_ERROR("D3D11ToVulkanPool: {} texture is null", name);
         return;
     }
 
     D3D11_TEXTURE2D_DESC desc{};
     texture->GetDesc(&desc);
     LOG_INFO(
-        "D3D11VulkanInterop: {} desc: {}x{} format={} mip={} array={} "
+        "D3D11ToVulkanPool: {} desc: {}x{} format={} mip={} array={} "
         "bind=0x{:x} misc=0x{:x} usage={} samples={}",
         name, desc.Width, desc.Height, static_cast<int>(desc.Format), desc.MipLevels, desc.ArraySize,
         desc.BindFlags, desc.MiscFlags, static_cast<int>(desc.Usage), desc.SampleDesc.Count
@@ -119,7 +150,7 @@ bool signalD3D11Fence(
 
 } // namespace
 
-struct D3D11VulkanInterop::Impl {
+struct D3D11ToVulkanPool::Impl {
     struct FrameResource {
         // The imported VkDeviceMemory aliases this texture. Only reserve
         // additional bytes if the driver's requirement exceeds the estimate.
@@ -218,7 +249,7 @@ struct D3D11VulkanInterop::Impl {
         }
 
         if (!importVulkanImage(frame)) {
-            LOG_ERROR("D3D11VulkanInterop: failed to import shared RGBA texture into Vulkan");
+            LOG_ERROR("D3D11ToVulkanPool: failed to import shared RGBA texture into Vulkan");
             return false;
         }
 
@@ -316,7 +347,7 @@ struct D3D11VulkanInterop::Impl {
         }
         const HRESULT hr = d3dDevice->CreateTexture2D(&desc, nullptr, &frame.sharedTexture);
         if (FAILED(hr)) {
-            LOG_ERROR("D3D11VulkanInterop: CreateTexture2D failed (0x{:08x})", static_cast<unsigned>(hr));
+            LOG_ERROR("D3D11ToVulkanPool: CreateTexture2D failed (0x{:08x})", static_cast<unsigned>(hr));
             return false;
         }
         frame.textureBytes = room.value.commit(local, bytes);
@@ -375,7 +406,7 @@ struct D3D11VulkanInterop::Impl {
         }
 
         LOG_INFO(
-            "D3D11VulkanInterop: importing shared texture (handle={})",
+            "D3D11ToVulkanPool: importing shared texture (handle={})",
             static_cast<const void*>(frame.sharedHandle)
         );
 
@@ -389,8 +420,7 @@ struct D3D11VulkanInterop::Impl {
         resource->Release();
         if (FAILED(handleResult)) {
             LOG_ERROR(
-                "D3D11VulkanInterop: CreateSharedHandle failed (0x{:08x})",
-                static_cast<unsigned>(handleResult)
+                "D3D11ToVulkanPool: CreateSharedHandle failed (0x{:08x})", static_cast<unsigned>(handleResult)
             );
             return false;
         }
@@ -398,7 +428,7 @@ struct D3D11VulkanInterop::Impl {
         DWORD handleFlags = 0;
         const BOOL handleInfoOk = GetHandleInformation(frame.sharedHandle, &handleFlags);
         LOG_INFO(
-            "D3D11VulkanInterop: shared NT handle created={} valid={} "
+            "D3D11ToVulkanPool: shared NT handle created={} valid={} "
             "flags=0x{:x}",
             static_cast<const void*>(frame.sharedHandle), handleInfoOk ? 1 : 0, handleFlags
         );
@@ -416,7 +446,7 @@ struct D3D11VulkanInterop::Impl {
                 &handleProperties
             );
             LOG_INFO(
-                "D3D11VulkanInterop: D3D11 texture handle properties "
+                "D3D11ToVulkanPool: D3D11 texture handle properties "
                 "result={} memoryTypeBits=0x{:x}",
                 static_cast<int>(propertiesResult), handleProperties.memoryTypeBits
             );
@@ -425,7 +455,7 @@ struct D3D11VulkanInterop::Impl {
             }
         } else {
             LOG_WARN(
-                "D3D11VulkanInterop: vkGetMemoryWin32HandlePropertiesKHR "
+                "D3D11ToVulkanPool: vkGetMemoryWin32HandlePropertiesKHR "
                 "is unavailable"
             );
         }
@@ -446,7 +476,7 @@ struct D3D11VulkanInterop::Impl {
         imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         const VkResult createImageResult = vkCreateImage(vkDevice, &imageInfo, nullptr, &frame.image);
         if (createImageResult != VK_SUCCESS) {
-            LOG_ERROR("D3D11VulkanInterop: vkCreateImage failed ({})", static_cast<int>(createImageResult));
+            LOG_ERROR("D3D11ToVulkanPool: vkCreateImage failed ({})", static_cast<int>(createImageResult));
             destroyVulkan(frame);
             return false;
         }
@@ -465,7 +495,7 @@ struct D3D11VulkanInterop::Impl {
                                                 ? (requirements.memoryTypeBits & handleMemoryTypeBits)
                                                 : requirements.memoryTypeBits;
         LOG_INFO(
-            "D3D11VulkanInterop: Vulkan image memory requirements: size={} "
+            "D3D11ToVulkanPool: Vulkan image memory requirements: size={} "
             "alignment={} typeBits=0x{:x} handleTypeBits=0x{:x} "
             "compatibleTypeBits=0x{:x}",
             requirements.size, requirements.alignment, requirements.memoryTypeBits, handleMemoryTypeBits,
@@ -473,7 +503,7 @@ struct D3D11VulkanInterop::Impl {
         );
         if (compatibleTypeBits == 0) {
             LOG_ERROR(
-                "D3D11VulkanInterop: no Vulkan memory type is compatible "
+                "D3D11ToVulkanPool: no Vulkan memory type is compatible "
                 "with both the image and imported D3D11 handle"
             );
             destroyVulkan(frame);
@@ -485,11 +515,11 @@ struct D3D11VulkanInterop::Impl {
             memoryType = findMemoryType(vkPhysicalDevice, compatibleTypeBits, 0);
         }
         if (memoryType == UINT32_MAX) {
-            LOG_ERROR("D3D11VulkanInterop: no compatible Vulkan memory type");
+            LOG_ERROR("D3D11ToVulkanPool: no compatible Vulkan memory type");
             destroyVulkan(frame);
             return false;
         }
-        LOG_INFO("D3D11VulkanInterop: selected Vulkan memory type {}", memoryType);
+        LOG_INFO("D3D11ToVulkanPool: selected Vulkan memory type {}", memoryType);
 
         VkImportMemoryWin32HandleInfoKHR importInfo{VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR};
         importInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
@@ -505,13 +535,13 @@ struct D3D11VulkanInterop::Impl {
         allocation.memoryTypeIndex = memoryType;
         const VkResult allocateResult = vkAllocateMemory(vkDevice, &allocation, nullptr, &frame.memory);
         if (allocateResult != VK_SUCCESS) {
-            LOG_ERROR("D3D11VulkanInterop: vkAllocateMemory failed ({})", static_cast<int>(allocateResult));
+            LOG_ERROR("D3D11ToVulkanPool: vkAllocateMemory failed ({})", static_cast<int>(allocateResult));
             destroyVulkan(frame);
             return false;
         }
         const VkResult bindResult = vkBindImageMemory(vkDevice, frame.image, frame.memory, 0);
         if (bindResult != VK_SUCCESS) {
-            LOG_ERROR("D3D11VulkanInterop: vkBindImageMemory failed ({})", static_cast<int>(bindResult));
+            LOG_ERROR("D3D11ToVulkanPool: vkBindImageMemory failed ({})", static_cast<int>(bindResult));
             destroyVulkan(frame);
             return false;
         }
@@ -528,11 +558,11 @@ struct D3D11VulkanInterop::Impl {
         viewInfo.subresourceRange.layerCount = 1;
         const VkResult viewResult = vkCreateImageView(vkDevice, &viewInfo, nullptr, &frame.view);
         if (viewResult != VK_SUCCESS) {
-            LOG_ERROR("D3D11VulkanInterop: vkCreateImageView failed ({})", static_cast<int>(viewResult));
+            LOG_ERROR("D3D11ToVulkanPool: vkCreateImageView failed ({})", static_cast<int>(viewResult));
             destroyVulkan(frame);
             return false;
         }
-        LOG_INFO("D3D11VulkanInterop: Vulkan shared image import succeeded");
+        LOG_INFO("D3D11ToVulkanPool: Vulkan shared image import succeeded");
         return true;
     }
 
@@ -594,13 +624,38 @@ struct D3D11VulkanInterop::Impl {
     }
 };
 
-D3D11VulkanInterop::D3D11VulkanInterop() : impl_(std::make_unique<Impl>()) {}
+D3D11ToVulkanPool::D3D11ToVulkanPool() : impl_(std::make_unique<Impl>()) {}
 
-D3D11VulkanInterop::~D3D11VulkanInterop() {
+D3D11ToVulkanPool::~D3D11ToVulkanPool() {
     shutdown();
 }
 
-bool D3D11VulkanInterop::init(
+struct D3D11ToVulkanFactory final : interop::TextureTransferFactory<
+                                        interop::TextureApi::D3D11,
+                                        interop::TextureApi::Vulkan,
+                                        interop::D3D11ImportDesc> {
+    std::shared_ptr<interop::ITextureTransfer> build(const interop::D3D11ImportDesc& options) const override {
+        const auto& [device, context, vk, width, height] = options;
+        if (!device || !context || !vk.device || !vk.physicalDevice || !vk.queue || width <= 0 ||
+            height <= 0) {
+            throw std::invalid_argument("Invalid D3D11 import context or extent");
+        }
+        auto pool = std::shared_ptr<D3D11ToVulkanPool>(new D3D11ToVulkanPool());
+        if (!pool->init(
+                device, context, vk.device, vk.physicalDevice, vk.queue, vk.queueFamilyIndex, width, height
+            )) {
+            return {};
+        }
+        return pool;
+    }
+};
+
+const interop::ITextureTransferFactory& interop::d3d11ToVulkanFactory() {
+    static const D3D11ToVulkanFactory factory;
+    return factory;
+}
+
+bool D3D11ToVulkanPool::init(
     ID3D11Device* device,
     ID3D11DeviceContext* context,
     VkDevice vkDevice,
@@ -658,7 +713,7 @@ bool D3D11VulkanInterop::init(
         std::memcpy(&vulkanLuid, idProperties.deviceLUID, sizeof(vulkanLuid));
         if (adapterDesc.AdapterLuid.LowPart != vulkanLuid.LowPart ||
             adapterDesc.AdapterLuid.HighPart != vulkanLuid.HighPart) {
-            LOG_ERROR("D3D11VulkanInterop: D3D11/Vulkan adapter LUID mismatch");
+            LOG_ERROR("D3D11ToVulkanPool: D3D11/Vulkan adapter LUID mismatch");
             shutdown();
             return false;
         }
@@ -707,11 +762,11 @@ bool D3D11VulkanInterop::init(
         }
     }
 
-    LOG_INFO("D3D11VulkanInterop: initialized {}x{} (pool {})", width, height, kFramePoolSize);
+    LOG_INFO("D3D11ToVulkanPool: initialized {}x{} (pool {})", width, height, kFramePoolSize);
     return true;
 }
 
-void D3D11VulkanInterop::shutdown() {
+void D3D11ToVulkanPool::shutdown() {
     if (!impl_) {
         return;
     }
@@ -764,7 +819,7 @@ void D3D11VulkanInterop::shutdown() {
     impl_->readyValue = 0;
 }
 
-bool D3D11VulkanInterop::resize(int width, int height) {
+bool D3D11ToVulkanPool::resize(int width, int height) {
     if (!impl_ || width <= 0 || height <= 0) {
         return false;
     }
@@ -784,7 +839,19 @@ bool D3D11VulkanInterop::resize(int width, int height) {
     return init(device, context, vkDevice, physicalDevice, queue, queueFamily, width, height);
 }
 
-bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame, vulkan::VulkanImageRef& out) {
+bool D3D11ToVulkanPool::importFrame(const AVFrame* frame, ImportedFrame& out) {
+    if (!frame || frame->format != AV_PIX_FMT_D3D11 || !frame->data[0]) {
+        return false;
+    }
+    D3D11_TEXTURE2D_DESC desc{};
+    reinterpret_cast<ID3D11Texture2D*>(frame->data[0])->GetDesc(&desc);
+    const bool rgb = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+    out.dxgiFormat = static_cast<int>(desc.Format);
+    out.gpuCopy = rgb || desc.Width != UINT(frame->width) || desc.Height != UINT(frame->height);
+    return rgb ? processRgbFrame(frame, out.image) : processFrame(frame, out.image);
+}
+
+bool D3D11ToVulkanPool::processFrame(const AVFrame* hwFrame, vulkan::VulkanImageRef& out) {
     if (!impl_ || !hwFrame || hwFrame->format != AV_PIX_FMT_D3D11 || !hwFrame->data[0] ||
         impl_->frames.empty()) {
         return false;
@@ -822,7 +889,7 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame, vulkan::VulkanImag
     const uint64_t diagnosticFrame = ++impl_->diagnosticFrames;
     if (diagnosticFrame <= 3 || diagnosticFrame % 60 == 0) {
         LOG_INFO(
-            "D3D11VulkanInterop: frame#{} AVFrame: format={} size={}x{} "
+            "D3D11ToVulkanPool: frame#{} AVFrame: format={} size={}x{} "
             "data0={} data1={} arraySlice={} colorPrimaries={} "
             "colorTransfer={} colorspace={} range={} chroma={}",
             diagnosticFrame, hwFrame->format, hwFrame->width, hwFrame->height,
@@ -889,7 +956,7 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame, vulkan::VulkanImag
     yParams.h = impl_->height;
     pl_tex yTexture = pl_d3d11_wrap(impl_->gpu, &yParams);
     if (!yTexture) {
-        LOG_ERROR("D3D11VulkanInterop: failed to wrap decoder Y plane");
+        LOG_ERROR("D3D11ToVulkanPool: failed to wrap decoder Y plane");
         return false;
     }
 
@@ -901,7 +968,7 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame, vulkan::VulkanImag
     uvParams.h = uvHeight;
     pl_tex uvTexture = pl_d3d11_wrap(impl_->gpu, &uvParams);
     if (!uvTexture) {
-        LOG_ERROR("D3D11VulkanInterop: failed to wrap decoder UV plane");
+        LOG_ERROR("D3D11ToVulkanPool: failed to wrap decoder UV plane");
         pl_tex_destroy(impl_->gpu, &yTexture);
         return false;
     }
@@ -957,7 +1024,7 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame, vulkan::VulkanImag
     dstParams.tex = frame.sharedTexture;
     pl_tex destination = pl_d3d11_wrap(impl_->gpu, &dstParams);
     if (!destination) {
-        LOG_ERROR("D3D11VulkanInterop: failed to wrap shared RGBA destination");
+        LOG_ERROR("D3D11ToVulkanPool: failed to wrap shared RGBA destination");
         pl_tex_destroy(impl_->gpu, &yTexture);
         pl_tex_destroy(impl_->gpu, &uvTexture);
         return false;
@@ -978,7 +1045,7 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame, vulkan::VulkanImag
 
     if (diagnosticFrame <= 3 || diagnosticFrame % 60 == 0) {
         LOG_INFO(
-            "D3D11VulkanInterop: frame#{} source: planes={} repr.sys={} "
+            "D3D11ToVulkanPool: frame#{} source: planes={} repr.sys={} "
             "levels={} alpha={} bits={}/{}/{} color=({}, {}) crop={}x{}; "
             "target: planes={} components={} repr.sys={} levels={} "
             "alpha={} color=({}, {})",
@@ -1004,7 +1071,7 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame, vulkan::VulkanImag
     pl_tex_destroy(impl_->gpu, &destination);
     renderLock.unlock();
     if (!rendered) {
-        LOG_ERROR("D3D11VulkanInterop: libplacebo D3D11 NV12->RGBA render failed");
+        LOG_ERROR("D3D11ToVulkanPool: libplacebo D3D11 NV12->RGBA render failed");
         return false;
     }
 
@@ -1012,7 +1079,7 @@ bool D3D11VulkanInterop::processFrame(const AVFrame* hwFrame, vulkan::VulkanImag
     return impl_->exportToVulkan(frame, out);
 }
 
-bool D3D11VulkanInterop::processRgbFrame(const AVFrame* hwFrame, vulkan::VulkanImageRef& out) {
+bool D3D11ToVulkanPool::processRgbFrame(const AVFrame* hwFrame, vulkan::VulkanImageRef& out) {
     if (!impl_ || !hwFrame || hwFrame->format != AV_PIX_FMT_D3D11 || !hwFrame->data[0] ||
         impl_->frames.empty()) {
         return false;
@@ -1044,14 +1111,14 @@ bool D3D11VulkanInterop::processRgbFrame(const AVFrame* hwFrame, vulkan::VulkanI
 
     if (++impl_->diagnosticFrames <= 3 || impl_->diagnosticFrames % 60 == 0) {
         LOG_INFO(
-            "D3D11VulkanInterop: frame#{} Profile canvas {}x{} rgba16f", impl_->diagnosticFrames,
-            impl_->width, impl_->height
+            "D3D11ToVulkanPool: frame#{} Profile canvas {}x{} rgba16f", impl_->diagnosticFrames, impl_->width,
+            impl_->height
         );
     }
     return impl_->exportToVulkan(frame, out);
 }
 
-void D3D11VulkanInterop::releaseFrame(
+void D3D11ToVulkanPool::releaseFrame(
     const vulkan::VulkanImageRef& borrowed,
     const vulkan::VulkanSyncPoint& done
 ) {

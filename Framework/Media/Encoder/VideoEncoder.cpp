@@ -1,6 +1,6 @@
 #include "VideoEncoder.hpp"
 
-#include <RenderEngine/Interop/EncoderSurface.hpp>
+#include "Backend/EncoderSurface.hpp"
 #include <Media/Frame/PooledFrame.hpp>
 
 #include "Backend/EncoderDevice.hpp"

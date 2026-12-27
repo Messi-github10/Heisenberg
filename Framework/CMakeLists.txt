@@ -2,8 +2,9 @@
 file(GLOB_RECURSE FRAMEWORK_SOURCES CONFIGURE_DEPENDS
     Common/*.cpp Composition/*.cpp Editor/*.cpp Export/*.cpp Models/*.cpp
     Media/*.cpp Preview/*.cpp Project/*.cpp
-    RenderEngine/Interop/TextureInput.cpp RenderEngine/Interop/CpuDownload.cpp RenderEngine/Interop/EncoderSurface.cpp
-    RenderEngine/Interop/CudaSurface.cpp RenderEngine/Interop/AmfSurface.cpp
+    RenderEngine/Interop/VulkanToCpuFactory.cpp
+    RenderEngine/Interop/TextureTransferRegistry.cpp
+    RenderEngine/Interop/VulkanToCudaFactory.cpp RenderEngine/Interop/VulkanToAmfFactory.cpp
     RenderEngine/Blend/*.cpp RenderEngine/Color/*.cpp)
 file(GLOB render_frontend CONFIGURE_DEPENDS RenderEngine/*.cpp)
 list(APPEND FRAMEWORK_SOURCES ${render_frontend})
@@ -66,8 +67,9 @@ endif()
 add_library(HeisenbergRenderBackend STATIC
     RenderEngine/Backend/LibPlacebo/PlaceboRenderer.cpp
     RenderEngine/Interop/FFmpegHardwareBridge.cpp
-    RenderEngine/Interop/SoftwareFrameUploader.cpp
-    RenderEngine/Interop/D3D11VulkanInterop.cpp
+    RenderEngine/Backend/LibPlacebo/PlaneUploader.cpp
+    RenderEngine/Interop/CpuToVulkanFactory.cpp
+    RenderEngine/Interop/D3D11ToVulkanFactory.cpp
 )
 target_include_directories(HeisenbergRenderBackend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(HeisenbergRenderBackend PRIVATE
@@ -82,10 +84,13 @@ endif()
 
 # Native render sources receive SDK include directories only on this target.
 set(native_render_sources ${FRAMEWORK_SOURCES})
-list(FILTER native_render_sources INCLUDE REGEX "/RenderEngine/")
-list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/RenderEngine/")
-add_library(HeisenbergRenderEngine OBJECT RenderEngine/Interop/PlaceboImage.cpp ${native_render_sources})
-target_sources(HeisenbergRenderEngine PRIVATE RenderEngine/Backend/LibPlacebo/PlaceboConverter.cpp)
+set(native_render_pattern "/(RenderEngine/|Media/Encoder/Backend/EncoderSurface[.]cpp$)")
+list(FILTER native_render_sources INCLUDE REGEX "${native_render_pattern}")
+list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "${native_render_pattern}")
+add_library(HeisenbergRenderEngine OBJECT ${native_render_sources})
+target_sources(HeisenbergRenderEngine PRIVATE
+    RenderEngine/Backend/LibPlacebo/PlaceboConverter.cpp
+    RenderEngine/Backend/LibPlacebo/PlaceboImage.cpp)
 target_include_directories(HeisenbergRenderEngine PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/Dependence/GpuInterop/include")
 target_link_libraries(HeisenbergRenderEngine PRIVATE

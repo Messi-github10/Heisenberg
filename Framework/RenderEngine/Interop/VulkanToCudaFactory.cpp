@@ -1,7 +1,9 @@
-#include "NativeSurface.hpp"
+#include "ITextureTransferFactory.hpp"
+#include "FFmpegHardwareBridge.hpp"
 
 #include <ffnvcodec/dynlink_cuda.h>
 extern "C" {
+#include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_cuda.h>
 }
 
@@ -73,7 +75,7 @@ struct Cuda {
     }
 };
 
-struct Mapping final : Slot {
+struct Mapping final : SharedTexture {
     std::shared_ptr<Cuda> cuda;
     // Keep the NT handle unique while this allocation is registered.
     std::unique_ptr<void, decltype(&CloseHandle)> exported{nullptr, CloseHandle};
@@ -91,7 +93,28 @@ struct Mapping final : Slot {
         }
     }
 
-    void share(uint64_t bytes) {
+    uint32_t pitch{};
+
+    size_t lumaBytes{};
+
+    void share(uint64_t adapter, uint64_t bytes) {
+        VkExternalMemoryBufferCreateInfo externalInfo{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+        externalInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+        VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bufferInfo.pNext = &externalInfo;
+        bufferInfo.size = bytes;
+        bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        check(vkCreateBuffer(device, &bufferInfo, nullptr, &output), "Create shared CUDA buffer");
+        VkMemoryRequirements req{};
+        vkGetBufferMemoryRequirements(device, output, &req);
+        VkExportMemoryAllocateInfo exportInfo{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+        exportInfo.handleTypes = externalInfo.handleTypes;
+        VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+        dedicated.buffer = output;
+        dedicated.pNext = &exportInfo;
+        memoryAllocation.allocate(owner->physicalDevice(), adapter, req, &dedicated);
+        check(vkBindBufferMemory(device, output, memoryAllocation.handle, 0), "Bind shared CUDA buffer");
+
         auto exportHandle = reinterpret_cast<PFN_vkGetMemoryWin32HandleKHR>(
             vkGetDeviceProcAddr(device, "vkGetMemoryWin32HandleKHR")
         );
@@ -99,7 +122,7 @@ struct Mapping final : Slot {
             throw std::runtime_error("Missing Win32 external memory extension");
         }
         VkMemoryGetWin32HandleInfoKHR info{VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
-        info.memory = bufferMemory.handle;
+        info.memory = memoryAllocation.handle;
         info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
         HANDLE handle{};
         check(exportHandle(device, &info, &handle), "Export NV12 NT handle");
@@ -118,7 +141,7 @@ struct Mapping final : Slot {
         CUDA_EXTERNAL_MEMORY_HANDLE_DESC desc{};
         desc.type = CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32;
         desc.handle.win32.handle = handle;
-        desc.size = bufferMemory.size;
+        desc.size = memoryAllocation.size;
         desc.flags = 1; // CUDA_EXTERNAL_MEMORY_DEDICATED
         cudaCheck(cuda->importMemory(&memory, &desc), "cuImportExternalMemory");
         CUDA_EXTERNAL_MEMORY_BUFFER_DESC range{};
@@ -126,40 +149,90 @@ struct Mapping final : Slot {
         cudaCheck(cuda->map(&ptr, memory, &range), "cuExternalMemoryGetMappedBuffer");
     }
 
-    void attach(AVFrame& frame, int pitch) override {
-        frame.data[0] = reinterpret_cast<uint8_t*>(ptr);
-        frame.data[1] = reinterpret_cast<uint8_t*>(ptr + uint64_t(pitch) * frame.height);
-        frame.linesize[0] = frame.linesize[1] = pitch;
+    void recordCopy(
+        VkCommandBuffer cmd,
+        const vulkan::VulkanImageRef& y,
+        const vulkan::VulkanImageRef& uv,
+        uint32_t width,
+        uint32_t height
+    ) override {
+        VkBufferMemoryBarrier ownership{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+        ownership.buffer = output;
+        ownership.size = VK_WHOLE_SIZE;
+        if (copied) {
+            ownership.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+            ownership.dstQueueFamilyIndex = owner->graphicsQueueFamily();
+            ownership.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            vkCmdPipelineBarrier(
+                cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1,
+                &ownership, 0, nullptr
+            );
+        }
+
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.bufferRowLength = pitch;
+        region.imageExtent = {width, height, 1};
+        vkCmdCopyImageToBuffer(cmd, y.image, y.layout, output, 1, &region);
+
+        region.bufferOffset = VkDeviceSize(pitch) * height;
+        region.bufferRowLength = pitch / 2;
+        region.imageExtent = {width / 2, height / 2, 1};
+        vkCmdCopyImageToBuffer(cmd, uv.image, uv.layout, output, 1, &region);
+
+        ownership.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        ownership.dstAccessMask = 0;
+        ownership.srcQueueFamilyIndex = owner->graphicsQueueFamily();
+        ownership.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+        vkCmdPipelineBarrier(
+            cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 1,
+            &ownership, 0, nullptr
+        );
+    }
+
+    NativeTextureView nativeView() override {
+        return {
+            reinterpret_cast<uint8_t*>(ptr), reinterpret_cast<uint8_t*>(ptr + lumaBytes),
+            static_cast<int>(pitch), lumaBytes * 3 / 2
+        };
     }
 };
 
-struct CudaBackend final : Backend {
+struct CudaExport final : ITextureExport, video_device::HardwareDeviceProvider {
     std::shared_ptr<Cuda> driver = std::make_shared<Cuda>();
     std::shared_ptr<VulkanContext> vk;
     uint64_t adapter{};
 
-    std::shared_ptr<Slot> create(uint32_t pitch, uint32_t height) override {
+    AVBufferRef* refDevice() const override {
+        return av_buffer_ref(driver->device);
+    }
+
+    std::shared_ptr<SharedTexture> createNv12(uint32_t width, uint32_t height) override {
         auto slot = std::make_shared<Mapping>();
         slot->cuda = driver;
-        const uint64_t bytes = uint64_t(pitch) * height * 3 / 2;
-        slot->allocate(vk, adapter, bytes, true);
-        slot->share(bytes);
+        const auto pitch = (width + 255u) & ~255u;
+        slot->lumaBytes = size_t(pitch) * height;
+        slot->pitch = pitch;
+        slot->allocate(vk);
+        slot->share(adapter, slot->lumaBytes * 3 / 2);
         return slot;
     }
 };
 } // namespace
 
-std::unique_ptr<Backend>
-openCuda(AVCodecContext& codec, std::shared_ptr<VulkanContext> vk, uint64_t adapter) {
-    auto backend = std::make_unique<CudaBackend>();
-    backend->adapter = adapter;
-    backend->vk = std::move(vk);
-    backend->driver->open(adapter);
-    codec.hw_device_ctx = av_buffer_ref(backend->driver->device);
-    if (!codec.hw_device_ctx) {
-        throw std::bad_alloc();
+struct VulkanToCudaFactory final
+    : TextureTransferFactory<TextureApi::Vulkan, TextureApi::Cuda, VulkanExportDesc> {
+    std::shared_ptr<ITextureTransfer> build(const VulkanExportDesc& options) const override {
+        auto transfer = std::make_shared<CudaExport>();
+        transfer->adapter = options.adapterLuid();
+        transfer->vk = options.vk;
+        transfer->driver->open(transfer->adapter);
+        return transfer;
     }
-    codec.pix_fmt = AV_PIX_FMT_CUDA;
-    return backend;
+};
+
+const ITextureTransferFactory& vulkanToCudaFactory() {
+    static const VulkanToCudaFactory factory;
+    return factory;
 }
 } // namespace heisenberg::renderer::interop

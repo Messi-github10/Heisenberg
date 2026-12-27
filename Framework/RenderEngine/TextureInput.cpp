@@ -1,6 +1,5 @@
 #include "TextureInput.hpp"
-#include "SoftwareFrameUploader.hpp"
-#include "D3D11VulkanInterop.hpp"
+#include "Interop/TextureTransferRegistry.hpp"
 
 #include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp>
@@ -81,8 +80,8 @@ struct TextureInput::Impl {
     resource::DeviceLease decodeLease;
     Microsoft::WRL::ComPtr<ID3D11Device> d3dDevice;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3dContext;
-    SoftwareFrameUploader software;
-    std::map<InteropKey, std::shared_ptr<D3D11VulkanInterop>> interops;
+    std::shared_ptr<interop::IPlaneUpload> software;
+    std::map<InteropKey, std::shared_ptr<interop::ITextureImport>> interops;
     std::set<InteropKey> activeInterops;
     std::map<std::pair<int, int>, size_t> extentUses;
 
@@ -94,19 +93,27 @@ struct TextureInput::Impl {
         ID3D11DeviceContext* dc
     )
         : gpu(gpu), placeboRenderer(renderer), context(context), d3dDevice(device), d3dContext(dc),
-          software(gpu) {}
+          software(
+              interop::TextureTransferRegistry::create<interop::IPlaneUpload>(
+                  interop::TextureApi::Cpu,
+                  interop::TextureApi::Vulkan,
+                  interop::UploadDesc{gpu}
+              )
+          ) {}
 
-    std::shared_ptr<D3D11VulkanInterop> interopFor(InteropKey key) {
+    std::shared_ptr<interop::ITextureImport> interopFor(InteropKey key) {
         const auto found = interops.find(key);
         if (found != interops.end()) {
             return found->second;
         }
 
-        auto next = std::make_shared<D3D11VulkanInterop>();
-        if (!next->init(
-                d3dDevice.Get(), d3dContext.Get(), context.device, context.physicalDevice, context.queue,
-                context.queueFamilyIndex, std::get<0>(key), std::get<1>(key)
-            )) {
+        auto next = interop::TextureTransferRegistry::create<interop::ITextureImport>(
+            interop::TextureApi::D3D11, interop::TextureApi::Vulkan,
+            interop::D3D11ImportDesc{
+                d3dDevice.Get(), d3dContext.Get(), context, std::get<0>(key), std::get<1>(key)
+            }
+        );
+        if (!next) {
             return {};
         }
         return interops.emplace(key, std::move(next)).first->second;
@@ -178,22 +185,17 @@ struct TextureInput::Impl {
             require(d3dDevice && d3dContext, "D3D11 source needs interop device");
             require(av->data[0] != nullptr, "D3D11 source needs a texture");
             const auto index = extentUses[{av->width, av->height}]++;
-            const InteropKey key{av->width, av->height, index / D3D11VulkanInterop::poolSize};
+            const InteropKey key{av->width, av->height, index / interop::ITextureImport::poolSize};
             activeInterops.insert(key);
             auto interop = interopFor(key);
-            D3D11_TEXTURE2D_DESC native{};
-            reinterpret_cast<ID3D11Texture2D*>(av->data[0])->GetDesc(&native);
-            VulkanImageRef imported;
-            dxgiFormat = int(native.Format);
-            gpuCopy = native.Format == DXGI_FORMAT_R16G16B16A16_FLOAT || native.Width != UINT(av->width) ||
-                      native.Height != UINT(av->height);
-            const bool importedOk = interop && (native.Format == DXGI_FORMAT_R16G16B16A16_FLOAT
-                                                    ? interop->processRgbFrame(av, imported)
-                                                    : interop->processFrame(av, imported));
-            if (!importedOk) {
+            interop::ITextureImport::ImportedFrame frame;
+            if (!interop || !interop->importFrame(av, frame)) {
                 interops.erase(key);
                 throw std::runtime_error("Same-device D3D11/Vulkan texture sharing failed");
             } else {
+                dxgiFormat = frame.dxgiFormat;
+                gpuCopy = frame.gpuCopy;
+                const auto& imported = frame.image;
                 rhi::TextureDescriptor sharedDesc{
                     {imported.extent.width, imported.extent.height, 1},
                     rhi::Format::RGBA16F,
@@ -229,7 +231,7 @@ struct TextureInput::Impl {
             auto unpacked = FrameAccess::create(
                 context, {desc.size.width, desc.size.height}, imageUsage, contract, position, timeBase
             );
-            auto uploaded = software.uploadAvFrame(av);
+            auto uploaded = software->uploadAvFrame(av);
             require(uploaded != nullptr, "Cannot upload source frame");
             unpack(*uploaded, unpacked);
             result.emplace(rhi::borrowImage(FrameAccess::image(unpacked), desc, [unpacked](auto) {}));

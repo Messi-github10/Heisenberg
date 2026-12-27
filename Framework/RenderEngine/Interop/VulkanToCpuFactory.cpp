@@ -3,7 +3,8 @@
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <Resources/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
 
-#include "CpuDownload.hpp"
+#include "ITextureTransferFactory.hpp"
+#include <Resources/Pool/ReadbackPool.hpp>
 
 #include <Resources/Runtime/Vulkan/ReadbackMemory.hpp>
 #include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
@@ -25,6 +26,20 @@ void check(VkResult result, const char* operation) {
     }
 }
 } // namespace
+
+class CpuDownload final : public interop::ITextureDownload {
+  public:
+    using Ticket = std::function<std::shared_ptr<const AVFrame>()>;
+
+    explicit CpuDownload(size_t limit) : slots_(limit) {}
+
+    CpuDownload(const CpuDownload&) = delete;
+    Ticket submit(const RenderedFrame&) override;
+
+  private:
+    struct Slot;
+    resource::gpu::ReadbackPool<Slot> slots_;
+};
 
 struct CpuDownload::Slot {
     vulkan::VulkanImageContext ctx;
@@ -162,3 +177,20 @@ CpuDownload::Ticket CpuDownload::submit(const RenderedFrame& input) {
     };
 }
 } // namespace heisenberg::renderer
+
+namespace heisenberg::renderer::interop {
+
+struct VulkanToCpuFactory final : TextureTransferFactory<TextureApi::Vulkan, TextureApi::Cpu, DownloadDesc> {
+    std::shared_ptr<ITextureTransfer> build(const DownloadDesc& options) const override {
+        if (!options.slots) {
+            throw std::invalid_argument("Readback requires at least one slot");
+        }
+        return std::make_shared<CpuDownload>(options.slots);
+    }
+};
+
+const ITextureTransferFactory& vulkanToCpuFactory() {
+    static const VulkanToCpuFactory factory;
+    return factory;
+}
+} // namespace heisenberg::renderer::interop

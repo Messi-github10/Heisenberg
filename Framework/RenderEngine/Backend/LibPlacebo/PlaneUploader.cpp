@@ -2,7 +2,7 @@
 // Created by NiceFold on 2026/7/14.
 //
 
-#include "SoftwareFrameUploader.hpp"
+#include "PlaneUploader.hpp"
 
 #include <RenderEngine/Color/ColorSpaceUtils.hpp>
 
@@ -171,13 +171,13 @@ static bool getFormatMeta(AVPixelFormat avfmt, FormatMeta& out) {
         return true;
     }
 
-    LOG_ERROR("SoftwareFrameUploader: unsupported pixel format {}", static_cast<int>(avfmt));
+    LOG_ERROR("PlaneUploader: unsupported pixel format {}", static_cast<int>(avfmt));
     return false;
 }
 
 } // anonymous namespace
 
-struct SoftwareFrameUploader::Impl {
+struct PlaneUploader::Impl {
     pl_gpu gpu = nullptr;
     bool shutdownDone = false;
 
@@ -188,16 +188,16 @@ struct SoftwareFrameUploader::Impl {
     int cachedUploadHeight = 0;
 };
 
-SoftwareFrameUploader::SoftwareFrameUploader(pl_gpu gpu) : impl_(std::make_unique<Impl>()) {
+PlaneUploader::PlaneUploader(pl_gpu gpu) : impl_(std::make_unique<Impl>()) {
     impl_->gpu = gpu;
-    LOG_INFO("SoftwareFrameUploader: initialized");
+    LOG_INFO("PlaneUploader: initialized");
 }
 
-SoftwareFrameUploader::~SoftwareFrameUploader() {
+PlaneUploader::~PlaneUploader() {
     shutdown();
 }
 
-void SoftwareFrameUploader::shutdown() {
+void PlaneUploader::shutdown() {
     if (!impl_ || impl_->shutdownDone) {
         return;
     }
@@ -205,10 +205,10 @@ void SoftwareFrameUploader::shutdown() {
     impl_->shutdownDone = true;
     releaseUploadTextures();
     impl_->gpu = nullptr;
-    LOG_INFO("SoftwareFrameUploader: shutdown complete");
+    LOG_INFO("PlaneUploader: shutdown complete");
 }
 
-void SoftwareFrameUploader::releaseUploadTextures() {
+void PlaneUploader::releaseUploadTextures() {
     for (auto& p : impl_->uploadPlanes) {
         if (p) {
             pl_tex_destroy(impl_->gpu, &p);
@@ -220,13 +220,13 @@ void SoftwareFrameUploader::releaseUploadTextures() {
     impl_->cachedUploadHeight = 0;
 }
 
-const pl_frame* SoftwareFrameUploader::uploadAvFrame(const AVFrame* avframe) {
+const pl_frame* PlaneUploader::uploadAvFrame(const AVFrame* avframe) {
     if (!impl_ || impl_->shutdownDone || !impl_->gpu || !avframe || !avframe->data[0]) {
         return nullptr;
     }
 
     if (pl_gpu_is_failed(impl_->gpu)) {
-        LOG_ERROR("SoftwareFrameUploader: GPU is in failed state, cannot upload");
+        LOG_ERROR("PlaneUploader: GPU is in failed state, cannot upload");
         return nullptr;
     }
 
@@ -257,7 +257,7 @@ const pl_frame* SoftwareFrameUploader::uploadAvFrame(const AVFrame* avframe) {
             const char* fmtName = getPlaneFormatName(pm.bytesPerComp, pm.components);
             if (!fmtName) {
                 LOG_ERROR(
-                    "SoftwareFrameUploader: unsupported plane format — {} comps, {} bpc", pm.components,
+                    "PlaneUploader: unsupported plane format — {} comps, {} bpc", pm.components,
                     pm.bytesPerComp
                 );
                 releaseUploadTextures();
@@ -269,7 +269,7 @@ const pl_frame* SoftwareFrameUploader::uploadAvFrame(const AVFrame* avframe) {
                 fmt = pl_find_named_fmt(impl_->gpu, "rgba16f");
             }
             if (!fmt) {
-                LOG_ERROR("SoftwareFrameUploader: GPU does not support format '{}'", fmtName);
+                LOG_ERROR("PlaneUploader: GPU does not support format '{}'", fmtName);
                 releaseUploadTextures();
                 return nullptr;
             }
@@ -283,14 +283,14 @@ const pl_frame* SoftwareFrameUploader::uploadAvFrame(const AVFrame* avframe) {
 
             impl_->uploadPlanes[i] = pl_tex_create(impl_->gpu, &tp);
             if (!impl_->uploadPlanes[i]) {
-                LOG_ERROR("SoftwareFrameUploader: pl_tex_create() failed for plane {}", i);
+                LOG_ERROR("PlaneUploader: pl_tex_create() failed for plane {}", i);
                 releaseUploadTextures();
                 return nullptr;
             }
             if (avfmt == AV_PIX_FMT_RGBAF16 && impl_->uploadPlanes[i]->params.format &&
                 impl_->uploadPlanes[i]->params.format->texel_size != 8) {
                 LOG_ERROR(
-                    "SoftwareFrameUploader: GPU rgba16f texel_size={} does not match RGBAF16",
+                    "PlaneUploader: GPU rgba16f texel_size={} does not match RGBAF16",
                     impl_->uploadPlanes[i]->params.format->texel_size
                 );
                 releaseUploadTextures();
@@ -321,7 +321,7 @@ const pl_frame* SoftwareFrameUploader::uploadAvFrame(const AVFrame* avframe) {
         ttp.ptr = avframe->data[i];
 
         if (!pl_tex_upload(impl_->gpu, &ttp)) {
-            LOG_ERROR("SoftwareFrameUploader: pl_tex_upload() failed for plane {}", i);
+            LOG_ERROR("PlaneUploader: pl_tex_upload() failed for plane {}", i);
             return nullptr;
         }
     }

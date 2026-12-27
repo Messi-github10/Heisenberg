@@ -52,8 +52,8 @@ private:
     void sink_it_(const spdlog::details::log_msg& message) override {
         if (message.level != spdlog::level::info) return;
         const std::string_view text(message.payload.data(),message.payload.size());
-        if (text.starts_with("D3D11VulkanInterop: initialized ")) ++counts_.initializations;
-        if (text == "D3D11VulkanInterop: Vulkan shared image import succeeded") ++counts_.imports;
+        if (text.starts_with("D3D11ToVulkanPool: initialized ")) ++counts_.initializations;
+        if (text == "D3D11ToVulkanPool: Vulkan shared image import succeeded") ++counts_.imports;
     }
     void flush_() override {}
     ResourceCounts counts_;
@@ -62,7 +62,7 @@ private:
 class CaptureInteropLogs {
 public:
     CaptureInteropLogs() {
-        logger_ = Logger::ModuleLogger("Framework/RenderEngine/Interop/D3D11VulkanInterop.cpp");
+        logger_ = Logger::ModuleLogger("Framework/RenderEngine/Interop/D3D11ToVulkanFactory.cpp");
         previousSinks_ = logger_->sinks();
         previousLevel_ = logger_->level();
         // Keep console/file logging overhead out of the baseline comparison.
@@ -353,9 +353,8 @@ TEST_F(MixedResolutionInteropTest, CancellationDrainsMixedExtentsAndShutdownAllo
     int cancellationChecks = 0;
     renderer->setCancellation([&] { return ++cancellationChecks >= 6; });
     EXPECT_FALSE(renderer->render(request,&error));
-    // ColorGpuPass drains a submitted pass before reporting this error;
-    // ColorPipeline preserves its message, including the capital C.
-    EXPECT_EQ(error,"Cancelled");
+    // RenderEngine observes cancellation while processing the layer inputs.
+    EXPECT_EQ(error,"Rendering cancelled");
     EXPECT_GE(cancellationChecks,6);
     renderer->setCancellation({});
     snapshot(sources);

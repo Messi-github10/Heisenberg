@@ -5,6 +5,7 @@
 #pragma once
 
 #include <memory>
+#include <RenderEngine/Interop/ITextureTransfer.hpp>
 
 #include <Common/NonCopy.hpp>
 
@@ -18,17 +19,17 @@ struct AVFrame;
 namespace heisenberg {
 namespace renderer {
 
-class SoftwareFrameUploader : public NonCopy {
+class PlaneUploader final : public NonCopy, public interop::IPlaneUpload {
   public:
-    explicit SoftwareFrameUploader(pl_gpu gpu);
-    ~SoftwareFrameUploader();
+    explicit PlaneUploader(pl_gpu gpu);
+    ~PlaneUploader() override;
 
-    SoftwareFrameUploader(SoftwareFrameUploader&&) = delete;
-    SoftwareFrameUploader& operator=(SoftwareFrameUploader&&) = delete;
+    PlaneUploader(PlaneUploader&&) = delete;
+    PlaneUploader& operator=(PlaneUploader&&) = delete;
 
     /// 将 FFmpeg AVFrame 上传为 GPU pl_frame。
     /// @return 内部 pl_frame 指针，下次 uploadAvFrame 调用后可能失效
-    const pl_frame* uploadAvFrame(const AVFrame* avframe);
+    const pl_frame* uploadAvFrame(const AVFrame* avframe) override;
 
     /// 释放所有 GPU 资源
     void shutdown();
