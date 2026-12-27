@@ -1,10 +1,11 @@
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboSession.hpp>
 #include "VideoNormalizer.hpp"
 
-#include <Platform/D3D11/D3D11Context.hpp>
+#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
 #include <ResourceSystem/ResourceSystem.hpp>
-#include <Platform/Software/SoftwareContext.hpp>
+#include <RenderEngine/ImageInput/SoftwareFrameUploader.hpp>
 #include <RenderEngine/Color/ColorSpaceUtils.hpp>
-#include <RenderEngine/PlaceboRenderer.hpp>
+#include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
 #include <Utiles/Logger/Logger.hpp>
 #include <d3d11.h>
 #include <algorithm>
@@ -390,8 +391,7 @@ pl_rect2df letterbox(const AVFrame& source, const TimelineSettings& settings) {
 struct VideoNormalizer::Impl {
     resource::DeviceLease lease;
     TimelineSettings profile;
-    pl_log log = nullptr;
-    pl_d3d11 d3d = nullptr;
+    resource::PlaceboVideoSession session;
     pl_gpu gpu = nullptr;
     pl_tex canvas = nullptr;
     ID3D11Device* device = nullptr;
@@ -399,7 +399,7 @@ struct VideoNormalizer::Impl {
     ID3D11Texture2D* canvasTexture = nullptr;
     ID3D11Texture2D* stagingTexture = nullptr;
     ID3D11RenderTargetView* canvasRtv = nullptr;
-    std::unique_ptr<renderer::SoftwareContext> software;
+    std::unique_ptr<renderer::SoftwareFrameUploader> software;
     std::unique_ptr<renderer::PlaceboRenderer> render;
     pl_tex packedUpload = nullptr;
     pl_frame packedFrame{};
@@ -458,8 +458,7 @@ struct VideoNormalizer::Impl {
             software.reset();
         }
         render.reset();
-        if (d3d) pl_d3d11_destroy(&d3d);
-        if (log) pl_log_destroy(&log);
+        session.reset();
         gpu = nullptr;
         device = nullptr;
         context = nullptr;
@@ -516,22 +515,12 @@ bool VideoNormalizer::initialize(const TimelineSettings& profile, std::string* e
         return false;
     }
 
-    impl_->log = Logger::CreateLibplaceboLog();
-    if (!impl_->log) {
-        setError(error, "Failed to create libplacebo log");
-        return false;
-    }
-
-    pl_d3d11_params d3dParams = pl_d3d11_default_params;
-    d3dParams.device = impl_->device;
-    d3dParams.allow_software = false;
-    impl_->d3d = pl_d3d11_create(impl_->log, &d3dParams);
-    if (!impl_->d3d || !impl_->d3d->gpu) {
+    if (!impl_->session.acquire(impl_->device, false)) {
         setError(error, "Failed to create libplacebo D3D11 GPU");
         shutdown();
         return false;
     }
-    impl_->gpu = impl_->d3d->gpu;
+    impl_->gpu = impl_->session.gpu();
 
     if (!impl_->createTexture(&impl_->canvasTexture,
                               D3D11_USAGE_DEFAULT,
@@ -566,7 +555,7 @@ bool VideoNormalizer::initialize(const TimelineSettings& profile, std::string* e
     }
 
     try {
-        impl_->software = std::make_unique<renderer::SoftwareContext>(impl_->gpu);
+        impl_->software = std::make_unique<renderer::SoftwareFrameUploader>(impl_->gpu);
         impl_->render = std::make_unique<renderer::PlaceboRenderer>(impl_->gpu);
     } catch (const std::exception& exception) {
         setError(error, exception.what());

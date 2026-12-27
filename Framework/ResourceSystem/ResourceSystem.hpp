@@ -4,17 +4,16 @@
 #include "Monitor/ResourceMonitor.hpp"
 #include <set>
 #include "ResourceConfig.hpp"
+#include "Pool/ResourcePool.hpp"
 
-namespace heisenberg::renderer {
-class VulkanContext;
-}
 namespace heisenberg::resource {
 class ResourceSystem {
     ResourceConfig config_;
     ResourceBudget budget_;
+    gpu::PoolRegistry pools_;
     CpuBufferPool cpu_;
     ResourceMonitor monitor_;
-    std::shared_ptr<renderer::VulkanContext> vulkan_;
+    std::unique_ptr<IDeviceProvider> provider_;
     DeviceManager manager_;
     DeviceLease activeVulkan_;
     DeviceKey lastInput_;
@@ -25,10 +24,11 @@ class ResourceSystem {
     std::atomic<bool> closed_{}, pressured_{};
 
   public:
-    explicit ResourceSystem(ResourceConfig = {});
+    explicit ResourceSystem(ResourceConfig = {}, std::unique_ptr<IDeviceProvider> = {});
     ~ResourceSystem();
     ResourceSystem(const ResourceSystem&) = delete;
     const ResourceConfig& config() const { return config_; }
+    gpu::ResourcePoolLease borrowPool(gpu::IResourceBackend& backend) { return pools_.borrow(backend); }
     Devices start(bool validation = false);
     Devices devices() const { return manager_.devices(); }
     Result<std::vector<DevicePlan>> select(const DeviceRequest&);

@@ -24,7 +24,7 @@ void ResourceMonitor::notify(Event e) {
             }
         }
 }
-void ResourceMonitor::refresh(ResourceBudget& ledger) {
+void ResourceMonitor::refresh(ResourceBudget& ledger, const IDeviceProvider* provider) {
     std::unique_lock lock(mutex_);
     if (busy_) {
         again_ = true;
@@ -38,7 +38,7 @@ void ResourceMonitor::refresh(ResourceBudget& ledger) {
         sample.sequence = last_.sequence + 1;
         lock.unlock();
         sample.sampled = Clock::now();
-        sample.memory = readMemory(ledger);
+        if (provider) sample.memory = provider->memory(ledger);
         for (auto& o : sample.memory)
             ledger.sample(o.domain, sample.sequence, o.boundary, o.budget, o.usage);
         // Missing observations must not leave a stale DXGI floor forever.

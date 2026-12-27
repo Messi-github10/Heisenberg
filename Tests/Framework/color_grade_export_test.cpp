@@ -1,3 +1,4 @@
+#include <RenderEngine/Backend/RenderBackendAccess.hpp>
 #include <Composition/CompositionBuilder.hpp>
 #include <Composition/CompositionExecutor.hpp>
 #include <Composition/Grade/ColorGrade.hpp>
@@ -6,8 +7,8 @@
 #include <Export/ExportEngine.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <Project/VideoProject.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -197,9 +198,9 @@ TEST_F(ColorGradeExportTest, H264FullGradeMatchesPreviewAndIndependentCpuReferen
     VulkanResources resources{vk.vkInstance(), vk.physicalDevice(), vk.device(),
         vk.graphicsQueueFamily(), vk.graphicsQueue(), vk.getInstanceProcAddr()};
     resources.enabledFeatures = vk.enabledDeviceFeatures(); resources.enabledExtensions = vk.enabledDeviceExtensions();
-    GpuContext gpu(resources);
+    PlaceboGpuContext gpu(resources);
     RenderEngine renderer;
-    ASSERT_TRUE(renderer.initialize(gpu.plGpu(), gpu.plVulkan(), nullptr, nullptr, &error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(renderer, gpu.plGpu(), gpu.plVulkan(), nullptr, nullptr, &error)) << error;
     CompositionExecutor executor;
     ASSERT_TRUE(executor.open(plan, {false, CompositionErrorPolicy::Strict}));
     color::ColorPipeline color;
@@ -208,7 +209,7 @@ TEST_F(ColorGradeExportTest, H264FullGradeMatchesPreviewAndIndependentCpuReferen
     for (auto& track : ungraded.tracks)
         for (auto& clip : track.clips) clip.visualSnapshot.effects = JsonValue::array();
     RenderEngine baselineRenderer;
-    ASSERT_TRUE(baselineRenderer.initialize(gpu.plGpu(), gpu.plVulkan(), nullptr, nullptr, &error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(baselineRenderer, gpu.plGpu(), gpu.plVulkan(), nullptr, nullptr, &error)) << error;
     for (int frame = 0; frame < 6; ++frame) {
         const auto decoded = executor.videoFrame(frame);
         ASSERT_TRUE(decoded) << decoded.error;

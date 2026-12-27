@@ -1,5 +1,5 @@
 #pragma once
-#include "DriverEnums.hpp"
+#include <ResourceSystem/Interface/DriverEnums.hpp>
 #include <compare>
 
 namespace heisenberg::RenderHardwareInterface {

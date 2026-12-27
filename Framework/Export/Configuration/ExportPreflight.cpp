@@ -101,7 +101,7 @@ void capabilities(ResolvedExportTarget& r, PreflightReport& report) {
         !s.adapterLuid && avcodec_find_encoder_by_name(software))
         r.candidates.push_back({software});
     if (r.candidates.empty()) fail("backend", "No permitted encoder supports the requested rate control and codec");
-    r.transfer = "Vulkan readback + CPU BT.709 limited 4:2:0";
+    r.transfer = "GPU readback + CPU BT.709 limited 4:2:0";
 }
 } // namespace
 

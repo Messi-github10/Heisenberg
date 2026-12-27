@@ -1,3 +1,5 @@
+#include <RenderEngine/Backend/RenderBackendAccess.hpp>
+#include <RenderEngine/Interop/FrameAccess.hpp>
 #include <Composition/CompositionPlan.hpp>
 #include <Composition/Grade/ColorGrade.hpp>
 #include <Composition/Grade/GradeCompiler.hpp>
@@ -5,8 +7,8 @@
 #include <Composition/Grade/LutLibrary.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -291,7 +293,7 @@ Pixel gradeOracle(color::ColorPipeline& pipeline, const JsonValue& effect,
 
 class CompleteGradeDagTest : public testing::Test {
 protected:
-    std::unique_ptr<GpuContext> gpu;
+    std::unique_ptr<PlaceboGpuContext> gpu;
     std::unique_ptr<RenderEngine> renderer;
     fs::path directory;
     uint64_t validationBaseline = 0;
@@ -314,14 +316,14 @@ protected:
             resources.graphicsQueue = shared.graphicsQueue(); resources.getProcAddr = shared.getInstanceProcAddr();
             resources.enabledFeatures = shared.enabledDeviceFeatures();
             resources.enabledExtensions = shared.enabledDeviceExtensions();
-            gpu = std::make_unique<GpuContext>(resources);
+            gpu = std::make_unique<PlaceboGpuContext>(resources);
         } catch (const std::exception& exception) {
             GTEST_SKIP() << "No validation-enabled windowless Vulkan GPU: " << exception.what();
         }
         ASSERT_NE(gpu->plVulkan(), nullptr);
         renderer = std::make_unique<RenderEngine>();
         std::string error;
-        ASSERT_TRUE(renderer->initialize(gpu->plVulkan()->gpu, gpu->plVulkan(), nullptr, nullptr, &error)) << error;
+        ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(*renderer, gpu->plVulkan()->gpu, gpu->plVulkan(), nullptr, nullptr, &error)) << error;
         static std::atomic<unsigned> sequence{0};
         std::random_device random;
         for (int attempt = 0; attempt < 32; ++attempt) {
@@ -371,7 +373,7 @@ protected:
         EXPECT_TRUE(rendered) << error;
         if (!rendered) return {};
         EXPECT_FALSE(rendered.encoded());
-        EXPECT_EQ(rendered.image().contract, kWorkingImageContract);
+        EXPECT_EQ(heisenberg::renderer::FrameAccess::image(rendered).contract, kWorkingImageContract);
         auto result = renderer->download(rendered, DownloadFormat::RgbaFloat, &error);
         EXPECT_NE(result, nullptr) << error;
         if (result) EXPECT_EQ(result->format, AV_PIX_FMT_RGBAF32);

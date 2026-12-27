@@ -4,11 +4,11 @@
 #include "VulkanTexture.hpp"
 #include "../../DriverApi/DescriptorSet.hpp"
 
-#include <RenderEngine/GpuResourceManagement/ResourceLifetime/ResourceManager.hpp>
+#include <RenderEngine/RenderHardwareInterface/Driver/Lifetime/DriverResourceRegistry.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 
-using VulkanResources = GpuResourceManagement::ResourceManager;
+using VulkanResources = DriverResourceRegistry;
 struct VulkanDescriptors {
     explicit VulkanDescriptors(VkDevice d) : device(d) {}
     ~VulkanDescriptors();

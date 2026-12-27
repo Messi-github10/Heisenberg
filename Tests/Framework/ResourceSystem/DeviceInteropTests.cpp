@@ -1,3 +1,4 @@
+#include <ResourceSystem/Runtime/GpuRuntime.hpp>
 #include <Preview/IPreviewer.hpp>
 #include <Composition/CompositionBuilder.hpp>
 #include <Export/ExportSession.hpp>
@@ -15,7 +16,7 @@ using namespace heisenberg::renderer;
 class ResourceInterop : public testing::TestWithParam<bool> {};
 TEST_P(ResourceInterop, DecodeAndCompareWithSoftware) {
     const bool cross = GetParam();
-    auto devices = enumerateAdapters();
+    auto devices = heisenberg::renderer::createGpuDeviceProvider()->enumerate(false);
     ResourceConfig config;
     for (auto& gpu : devices) {
         if (gpu.software || !gpu.matched) continue;
@@ -32,7 +33,7 @@ TEST_P(ResourceInterop, DecodeAndCompareWithSoftware) {
         config.decode = config.render;
         config.host = false;
     }
-    ResourceSystem resources(config);
+    ResourceSystem resources(config, heisenberg::renderer::createGpuDeviceProvider());
     ApplicationResources binding(resources);
     resources.sample();
     auto verify = [&](bool tenBit) {
@@ -116,14 +117,14 @@ TEST_P(ResourceExport, PreviewAndExportShareOneGenerationAndDrain) {
     ResourceConfig policy;
     if (GetParam() == Scenario::Denied) policy.encodeSlots = 0;
     if (cross) {
-        for (auto& d : enumerateAdapters()) {
+        for (auto& d : heisenberg::renderer::createGpuDeviceProvider()->enumerate(false)) {
             if (!d.matched || d.software) continue;
             if (!d.discrete) policy.decode = {Policy::Require, d.id};
             if (d.discrete && d.vendor == 0x10de) policy.render = {Policy::Require, d.id};
         }
         if (!policy.decode.id || !policy.render.id) GTEST_SKIP() << "Requires integrated GPU and NVIDIA GPU";
     }
-    ResourceSystem resources(policy);
+    ResourceSystem resources(policy, heisenberg::renderer::createGpuDeviceProvider());
     ApplicationResources binding(resources);
     resources.sample();
     auto list = resources.start();
@@ -246,7 +247,7 @@ INSTANTIATE_TEST_SUITE_P(Policy, ResourceExport,
 #include <windows.h>
 namespace {
 TEST(ResourceRecovery, ReattachesPausedPreviewAndIgnoresLateLoss) {
-    ResourceSystem resources;
+    ResourceSystem resources({}, heisenberg::renderer::createGpuDeviceProvider());
     ApplicationResources binding(resources);
     auto devices = resources.start();
     if (std::ranges::none_of(devices.items, [](auto& d) { return d.vulkan && !d.software; }))

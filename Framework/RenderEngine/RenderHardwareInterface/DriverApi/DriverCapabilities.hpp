@@ -1,7 +1,7 @@
 #pragma once
-#include "DriverTypes.hpp"
+#include <ResourceSystem/Interface/DriverTypes.hpp>
 #include <string>
-#include <ResourceSystem/Vulkan/MemoryAllocator/AllocationStats.hpp>
+#include <ResourceSystem/Monitor/AllocationStats.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 
@@ -12,7 +12,7 @@ struct DriverCapabilities {
     uint32_t max2D = 0, max3D = 0;
     Groups maxGroups;
     std::vector<FormatSupport> formats;
-    GpuResourceManagement::StatsReader readStats;
+    resource::gpu::StatsReader readStats;
     uint64_t uniformAlignment = 1, storageAlignment = 1;
     Groups maxLocalSize{};
     uint32_t maxInvocations = 1, maxPushConstantBytes = 0;

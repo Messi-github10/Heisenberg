@@ -1,18 +1,12 @@
 #pragma once
 
 #include "RenderRequest.hpp"
+#include <ResourceSystem/ResourceTypes.hpp>
 #include "RenderedFrame.hpp"
 #include <functional>
 #include <memory>
 #include <string>
 
-extern "C" {
-#include <libplacebo/gpu.h>
-#include <libplacebo/vulkan.h>
-}
-
-struct ID3D11Device;
-struct ID3D11DeviceContext;
 namespace heisenberg {
 struct CompositionPlan;
 namespace effects {
@@ -34,14 +28,9 @@ public:
     RenderEngine(const RenderEngine&) = delete;
     RenderEngine& operator=(const RenderEngine&) = delete;
     // Initialize, render and shut down on the same worker. The default path
-    // owns a per-engine GPU context on the shared platform device.
+    // owns a per-engine GPU context on the shared render device.
     bool initialize(std::string* error = nullptr);
-    // Injected contexts use the shared platform device and graphics queue.
-    // The caller owns them and must keep them alive through shutdown.
-    bool initialize(pl_gpu gpu, pl_vulkan vulkan,
-                    ID3D11Device* device = nullptr,
-                    ID3D11DeviceContext* context = nullptr,
-                    std::string* error = nullptr);
+    resource::DeviceKey deviceKey() const;
     void shutdown();
     // Surface lifetime is independent of the offscreen renderer.
     bool attachSurface(void* nativeSurface, int width, int height, std::string* error = nullptr);
@@ -78,6 +67,7 @@ public:
     bool setNodeParameter(uint64_t nodeId, const std::string& name, float value);
 
 private:
+    friend struct RenderBackendAccess;
     RenderedFrame renderFrame(const RenderRequest&, const ColorOutputRequest*, std::string*);
     struct Impl;
     std::unique_ptr<Impl> impl_;

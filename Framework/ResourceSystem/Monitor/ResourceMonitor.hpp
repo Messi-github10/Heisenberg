@@ -1,7 +1,6 @@
 #pragma once
-#include "../DXGI/DXGIAdapterEnumerator.hpp"
+#include "../Device/IDeviceProvider.hpp"
 #include <functional>
-#include "../Vulkan/MemoryAllocator/AllocationStats.hpp"
 #include <mutex>
 namespace heisenberg::resource {
 struct Event {
@@ -19,7 +18,7 @@ struct Snapshot {
     std::vector<Observation> memory;
     DeviceKey vulkan, lastInput;
     Transfer lastTransfer{};
-    std::optional<GpuResourceManagement::AllocationStats> heaps;
+    std::optional<resource::gpu::AllocationStats> heaps;
     std::map<Domain, Account> accounts;
     uint64_t idleCpu{}, workingSet{}, privateBytes{}, availableRam{};
 };
@@ -34,7 +33,7 @@ class ResourceMonitor {
   public:
     Subscription subscribe(Listener);
     void notify(Event);
-    void refresh(ResourceBudget&);
+    void refresh(ResourceBudget&, const IDeviceProvider* = nullptr);
     Snapshot snapshot();
 };
 } // namespace heisenberg::resource

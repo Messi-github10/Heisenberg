@@ -1,6 +1,6 @@
 #pragma once
 #include "ResourceBindings.hpp"
-#include <RenderEngine/RenderHardwareInterface/DriverApi/BufferDescriptor.hpp>
+#include <ResourceSystem/Interface/BufferDescriptor.hpp>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/PixelBufferDescriptor.hpp>
 
 namespace heisenberg::RenderCommandSystem {

@@ -1,0 +1,15 @@
+#pragma once
+#include <RenderEngine/RenderedFrame.hpp>
+#include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImage.hpp>
+
+namespace heisenberg::renderer {
+// Native image access stays inside the renderer and backend integration tests.
+struct FrameAccess {
+    static RenderedFrame create(const vulkan::VulkanImageContext&, VkExtent2D, VkImageUsageFlags,
+                                effects::GraphImageContract, int64_t position, AVRational);
+    static vulkan::VulkanImageRef image(const RenderedFrame&);
+    static vulkan::VulkanSyncPoint completionSignal(const RenderedFrame&);
+    static vulkan::VulkanImageContext readbackContext(const RenderedFrame&);
+    static void release(const RenderedFrame&, vulkan::VulkanSyncPoint);
+};
+}

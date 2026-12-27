@@ -1,7 +1,7 @@
 #include <ResourceSystem/ResourceSystem.hpp>
-#include <ResourceSystem/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
-#include <ResourceSystem/Vulkan/VulkanContext.hpp>
-#include <ResourceSystem/D3D11/D3D11Context.hpp>
+#include <ResourceSystem/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
 #include <gtest/gtest.h>
 using namespace heisenberg::resource;
 using namespace heisenberg::renderer;

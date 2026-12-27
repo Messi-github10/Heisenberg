@@ -1,4 +1,5 @@
 add_library(HeisenbergRenderGraphCore STATIC
+    TransientAllocator/TransientAllocator.cpp
     GraphBuilder/GraphBuilder.cpp
     DependencyGraph/DependencyGraph.cpp
     GraphCompiler/GraphCompiler.cpp
@@ -23,7 +24,7 @@ add_library(HeisenbergRenderGraph STATIC
     GraphExecutor/GraphExecutor.cpp
 )
 target_link_libraries(HeisenbergRenderGraph PUBLIC
-    HeisenbergRenderGraphCore HeisenbergGpuResourceManagement HeisenbergParallelRendering
+    HeisenbergRenderGraphCore HeisenbergGpuResources HeisenbergGpuRuntime HeisenbergParallelRendering
 )
 if(MSVC)
     target_compile_options(HeisenbergRenderGraph PRIVATE /bigobj)

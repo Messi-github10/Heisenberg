@@ -1,5 +1,5 @@
 #pragma once
-#include "DriverTypes.hpp"
+#include <ResourceSystem/Interface/DriverTypes.hpp>
 #include <utility>
 
 namespace heisenberg::RenderHardwareInterface {

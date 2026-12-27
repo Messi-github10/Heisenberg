@@ -3,7 +3,7 @@ target_link_libraries(ResourcePlayback PRIVATE HeisenbergFramework)
 heisenberg_deploy_runtime(ResourcePlayback)
 
 add_executable(ResourceBenchmark EXCLUDE_FROM_ALL ResourceSystem.cpp)
-target_link_libraries(ResourceBenchmark PRIVATE HeisenbergResourceSystem)
+target_link_libraries(ResourceBenchmark PRIVATE HeisenbergGpuRuntime)
 heisenberg_deploy_runtime(ResourceBenchmark)
 
 add_executable(ExportBenchmark EXCLUDE_FROM_ALL Export/ExportBenchmark.cpp)
@@ -11,7 +11,8 @@ target_link_libraries(ExportBenchmark PRIVATE HeisenbergFramework)
 heisenberg_deploy_runtime(ExportBenchmark)
 
 add_executable(DecodeBenchmark EXCLUDE_FROM_ALL DecodeBenchmark.cpp)
-target_link_libraries(DecodeBenchmark PRIVATE HeisenbergFramework d3d12)
+target_link_libraries(DecodeBenchmark PRIVATE HeisenbergFramework d3d12 d3d11 dxgi)
+target_compile_definitions(DecodeBenchmark PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 heisenberg_deploy_runtime(DecodeBenchmark)
 
 # Point at an out-of-tree MLT build. No MLT dependency enters the application.

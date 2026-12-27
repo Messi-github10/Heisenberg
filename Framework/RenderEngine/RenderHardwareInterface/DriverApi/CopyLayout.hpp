@@ -1,6 +1,6 @@
 #pragma once
 #include "PixelBufferDescriptor.hpp"
-#include "TextureDescriptor.hpp"
+#include <ResourceSystem/Interface/TextureDescriptor.hpp>
 #include <algorithm>
 #include <stdexcept>
 

@@ -4,7 +4,7 @@
 #include <MultiMedia/MediaSource/SeekPolicy.hpp>
 #include <MultiMedia/MediaSource/DecoderSessionPool.hpp>
 #include <MultiMedia/MediaSource/DecoderSession.hpp>
-#include <Platform/D3D11/D3D11Context.hpp>
+#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
 #include <MultiMedia/MediaSource/HardwareDecodeBudget.hpp>
 #include <Models/ProjectCodec.hpp>
 #include <Composition/CompositionBuilder.hpp>

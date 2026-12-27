@@ -2,12 +2,12 @@
 #include "../FrameGraph.hpp"
 #include "../ImageOperatorSystem/Operators/Blend/LayerComposite.hpp"
 #include "../RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp"
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <cmath>
 #include <mutex>
 
 namespace heisenberg::renderer {
-using namespace heisenberg::platform;
+using namespace heisenberg::vulkan;
 using effects::AlphaMode;
 
 struct VulkanBlendPass::Impl {

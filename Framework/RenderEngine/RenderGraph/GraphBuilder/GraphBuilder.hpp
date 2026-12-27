@@ -6,9 +6,9 @@ namespace heisenberg::RenderGraph {
 class GraphBuilder {
 public:
     PassBuilder addPass(PassDescriptor, Record = {});
-    GraphResourceHandle create(std::string name, gpu::ResourceSpec, ImageContract = {}, bool allowAlias = true);
-    GraphResourceHandle import(std::string name, gpu::ResourceSpec, ImageContract = {}, bool initialized = true);
-    GraphResourceHandle persistent(std::string name, gpu::ResourceSpec, ImageContract = {}, bool initialized = true);
+    GraphResourceHandle create(std::string name, ResourceSpec, ImageContract = {}, bool allowAlias = true);
+    GraphResourceHandle import(std::string name, ResourceSpec, ImageContract = {}, bool initialized = true);
+    GraphResourceHandle persistent(std::string name, ResourceSpec, ImageContract = {}, bool initialized = true);
     void output(GraphResourceHandle);
     // Bind the only written version directly to caller-owned storage.
     GraphResourceHandle externalOutput(GraphResourceHandle);

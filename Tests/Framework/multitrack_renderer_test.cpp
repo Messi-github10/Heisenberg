@@ -1,10 +1,12 @@
+#include <RenderEngine/Backend/RenderBackendAccess.hpp>
+#include <RenderEngine/Interop/FrameAccess.hpp>
 #include <Composition/CompositionPlan.hpp>
 #include <Composition/Grade/GradeCompiler.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <RenderEngine/FrameGraph.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>
@@ -66,7 +68,7 @@ JsonValue exposure(double value, bool animated = false) {
 }
 class MultitrackRendererTest : public ::testing::Test {
 protected:
-    std::unique_ptr<GpuContext> gpu;
+    std::unique_ptr<PlaceboGpuContext> gpu;
     std::unique_ptr<RenderEngine> renderer;
     uint64_t validationBaseline = 0;
     bool initialized = false;
@@ -80,10 +82,10 @@ protected:
             resources.device = vk.device(); resources.graphicsQF = vk.graphicsQueueFamily();
             resources.graphicsQueue = vk.graphicsQueue(); resources.getProcAddr = vk.getInstanceProcAddr();
             resources.enabledFeatures = vk.enabledDeviceFeatures(); resources.enabledExtensions = vk.enabledDeviceExtensions();
-            gpu = std::make_unique<GpuContext>(resources);
+            gpu = std::make_unique<PlaceboGpuContext>(resources);
         } catch (const std::exception& e) { GTEST_SKIP() << "No windowless Vulkan GPU: " << e.what(); }
         renderer = std::make_unique<RenderEngine>(); std::string error;
-        ASSERT_TRUE(renderer->initialize(gpu->plGpu(),gpu->plVulkan(),nullptr,nullptr,&error)) << error;
+        ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(*renderer, gpu->plGpu(),gpu->plVulkan(),nullptr,nullptr,&error)) << error;
     }
     void TearDown() override {
         renderer.reset(); gpu.reset();
@@ -93,7 +95,7 @@ protected:
         std::string error; auto result = renderer->render(plan,frame,layers,&error);
         EXPECT_TRUE(result) << error;
         if (!result) return {};
-        EXPECT_EQ(result.image().contract,effects::kWorkingImageContract);
+        EXPECT_EQ(heisenberg::renderer::FrameAccess::image(result).contract,effects::kWorkingImageContract);
         auto pixels = renderer->download(result,DownloadFormat::RgbaFloat,&error);
         EXPECT_TRUE(pixels) << error; return pixels;
     }
@@ -143,7 +145,7 @@ TEST_F(MultitrackRendererTest, ProjectExtensionsResizeReportAndReleaseAuxiliaryF
     ASSERT_TRUE(renderer->setNodeVisible(resize,false));
     auto full = renderer->render(request,&error);
     ASSERT_TRUE(full) << error;
-    EXPECT_EQ(full.image().extent.width,32u);
+    EXPECT_EQ(heisenberg::renderer::FrameAccess::image(full).extent.width,32u);
     EXPECT_FALSE(runtime.histogramBins(bins,counts));
     ASSERT_TRUE(renderer->setLutImage(lookup,{}));
     EXPECT_FALSE(renderer->render(request,&error));

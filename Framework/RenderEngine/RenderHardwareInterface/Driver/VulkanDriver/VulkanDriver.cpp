@@ -2,8 +2,8 @@
 #include <ResourceSystem/ResourceSystem.hpp>
 #include "../../DriverApi/CopyLayout.hpp"
 #include "../../Dispatcher/CommandStreamDispatcher.hpp"
-#include <Platform/Vulkan/VulkanContext.hpp>
-#include <Platform/Vulkan/VulkanQueueSync.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <algorithm>
 
 namespace heisenberg::RenderHardwareInterface {

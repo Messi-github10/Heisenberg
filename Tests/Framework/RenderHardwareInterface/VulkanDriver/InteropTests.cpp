@@ -1,13 +1,14 @@
-#include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp>
+#include <RenderEngine/Interop/D3D11VulkanInterop.hpp>
+#include <RenderEngine/Interop/PlaceboImage.hpp>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/DriverApi.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/D3D11/D3D11Context.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
 #include <d3d11.h>
 #include <wrl/client.h>
 extern "C" {
 #include <libavutil/frame.h>
 }
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 
 namespace heisenberg::RenderHardwareInterface {
@@ -33,9 +34,12 @@ TEST(RenderHardwareInterfaceInterop, D3D11FrameCanBeReacquiredAfterReturn) {
     frame.format = AV_PIX_FMT_D3D11;
     frame.data[0] = reinterpret_cast<uint8_t*>(texture.Get());
     for (int i = 0; i < 6; ++i) {
-        platform::VulkanImageRef image;
+        vulkan::VulkanImageRef image;
         ASSERT_TRUE(provider->processRgbFrame(&frame, image));
-        auto t = api.importImage(borrowD3D11(provider, image));
+        TextureDescriptor sharedDesc{{32, 32, 1}, Format::RGBA16F, Usage::Sampled | Usage::Storage};
+        auto t = api.importImage(borrowImage(image, sharedDesc, [provider, image](auto done) {
+            provider->releaseFrame(image, done);
+        }));
         auto view = api.createView({t});
         api.destroy(view);
         api.destroy(t);
@@ -51,7 +55,7 @@ TEST(RenderHardwareInterfaceInterop, PlaceboLoanReturnsOnCompletionAndCancellati
     manager.start(ThreadConfig{2});
     DriverApi api(manager, 9, {std::getenv("RENDER_HARDWARE_INTERFACE_VALIDATE") != nullptr});
     auto& ctx = renderer::VulkanContext::instance();
-    renderer::GpuContext platform({ctx.vkInstance(), ctx.physicalDevice(), ctx.device(),
+    renderer::PlaceboGpuContext platform({ctx.vkInstance(), ctx.physicalDevice(), ctx.device(),
                                    ctx.graphicsQueueFamily(), ctx.graphicsQueue(), ctx.getInstanceProcAddr()});
     auto gpu = platform.plGpu();
     pl_tex_params params{};

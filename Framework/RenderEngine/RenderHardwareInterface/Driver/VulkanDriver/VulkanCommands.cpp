@@ -1,5 +1,5 @@
 #include "VulkanCommands.hpp"
-#include <Platform/Vulkan/VulkanQueueSync.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 

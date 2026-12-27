@@ -2,7 +2,7 @@
 #include <RenderEngine/RenderGraph/GraphCompiler/GraphPlanCache.hpp>
 #include <RenderEngine/RenderGraph/GraphExecutor/PassContext.hpp>
 #include <RenderEngine/RenderHardwareInterface/Handle/HandleAllocator.hpp>
-#include <RenderEngine/RenderHardwareInterface/DriverApi/TextureDescriptor.hpp>
+#include <ResourceSystem/Interface/TextureDescriptor.hpp>
 #include <RenderEngine/RenderCommandSystem/CommandList/CommandList.hpp>
 #include <gtest/gtest.h>
 #include <limits>

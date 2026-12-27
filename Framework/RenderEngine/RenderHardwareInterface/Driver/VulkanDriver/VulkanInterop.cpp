@@ -1,10 +1,9 @@
 #include "VulkanInterop.hpp"
 #include <utility>
-#include <Platform/Vulkan/VulkanContext.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 
-VulkanImageLease::VulkanImageLease(const platform::VulkanImageRef& ref)
+VulkanImageLease::VulkanImageLease(const vulkan::VulkanImageRef& ref)
     : image(ref), returnLayout(ref.layout), tracking({std::hash<VkSemaphore>{}(ref.ready.semaphore),
                             std::hash<VkImage>{}(ref.image), ref.generation}, ref.ready.value) {}
 
@@ -12,53 +11,15 @@ VulkanImageLease::~VulkanImageLease() {
     try { release(); } catch (...) {}
 }
 
-void VulkanImageLease::release(platform::VulkanSyncPoint completed) {
+void VulkanImageLease::release(vulkan::VulkanSyncPoint completed) {
     if (!tracking.release(tracking.id(), completed.value)) return;
     // Cancellation before submission returns the provider's original ready point.
     if (auto callback = std::exchange(giveBack, {}))
         callback(completed.valid() ? completed : image.ready);
 }
 
-ExternalImage borrowPlacebo(pl_gpu gpu, pl_tex tex, Format format, Usage usage, uint64_t generation) {
-    auto vk = pl_vulkan_get(gpu);
-    auto nativeContext = renderer::VulkanContext::shared();
-    auto& context = *nativeContext;
-    require(vk && vk->device == VkDevice(context.device()) && tex &&
-            tex->params.h > 0 && !tex->params.d, "Expected shared-device libplacebo 2D texture");
-    platform::VulkanImageRef ref;
-    ref.image = pl_vulkan_unwrap(gpu, tex, &ref.vkFormat, &ref.usage);
-    ref.extent = {uint32_t(tex->params.w), uint32_t(tex->params.h)};
-    ref.layout = VK_IMAGE_LAYOUT_GENERAL;
-    ref.queueFamilyIndex = context.graphicsQueueFamily();
-    ref.generation = generation;
-    auto signal = std::make_shared<VulkanSync>(vk->device);
-    ref.ready = {signal->timeline, 1};
-    auto held = std::make_shared<bool>(false);
-    auto external = borrowImage(ref, {{ref.extent.width, ref.extent.height, 1}, format, usage},
-        [gpu, tex, signal, held, family = ref.queueFamilyIndex](auto) {
-            if (!*held) return;
-            // Cancellation can precede queue submission. Wait for the hold even
-            // on this path before returning the image without a pending wait.
-            signal->wait(1);
-            pl_vulkan_release_params release{};
-            release.tex = tex;
-            release.layout = VK_IMAGE_LAYOUT_GENERAL;
-            release.qf = family;
-            pl_vulkan_release_ex(gpu, &release);
-        });
-    pl_vulkan_hold_params hold{};
-    hold.tex = tex;
-    hold.layout = ref.layout;
-    hold.qf = ref.queueFamilyIndex;
-    hold.semaphore = {signal->timeline, 1};
-    *held = pl_vulkan_hold_ex(gpu, &hold);
-    require(*held, "libplacebo image hold failed");
-    pl_gpu_flush(gpu);
-    return external;
-}
-
-ExternalImage borrowSynchronous(platform::VulkanImageRef ref, TextureDescriptor desc, bool destination,
-                               std::function<void(platform::VulkanSyncPoint)> completed) {
+ExternalImage borrowSynchronous(vulkan::VulkanImageRef ref, TextureDescriptor desc, bool destination,
+                               std::function<void(vulkan::VulkanSyncPoint)> completed) {
     require(ref.valid() && (destination ? has(desc.usage, Usage::Storage)
                                        : ref.layout != VK_IMAGE_LAYOUT_UNDEFINED),
             "Invalid synchronous external image");
@@ -68,7 +29,7 @@ ExternalImage borrowSynchronous(platform::VulkanImageRef ref, TextureDescriptor 
     return {desc, std::move(lease), ref.generation};
 }
 
-ExternalImage borrowDestination(platform::VulkanImageRef ref, TextureDescriptor desc) {
+ExternalImage borrowDestination(vulkan::VulkanImageRef ref, TextureDescriptor desc) {
     require(ref.valid() && ref.layout == VK_IMAGE_LAYOUT_UNDEFINED &&
             has(desc.usage, Usage::Storage), "Expected fresh external output");
     auto lease = std::make_shared<VulkanImageLease>(ref);
@@ -76,8 +37,8 @@ ExternalImage borrowDestination(platform::VulkanImageRef ref, TextureDescriptor 
     return {desc, std::move(lease), ref.generation};
 }
 
-ExternalImage borrowImage(platform::VulkanImageRef ref, TextureDescriptor desc,
-                          std::function<void(platform::VulkanSyncPoint)> giveBack) {
+ExternalImage borrowImage(vulkan::VulkanImageRef ref, TextureDescriptor desc,
+                          std::function<void(vulkan::VulkanSyncPoint)> giveBack) {
     require(ref.valid() && ref.ready.valid() && ref.layout != VK_IMAGE_LAYOUT_UNDEFINED && giveBack,
             "Invalid external image handoff");
     auto lease = std::make_shared<VulkanImageLease>(ref);

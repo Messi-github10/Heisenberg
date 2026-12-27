@@ -1,5 +1,5 @@
 #pragma once
-#include "TextureDescriptor.hpp"
+#include <ResourceSystem/Interface/TextureDescriptor.hpp>
 #include <memory>
 #include <functional>
 #include <exception>

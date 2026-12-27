@@ -1,6 +1,6 @@
 #pragma once
 #include "../FramePipeline/FrameStatistics.hpp"
-#include <RenderEngine/RenderHardwareInterface/DriverApi/Synchronization.hpp>
+#include <ResourceSystem/Interface/Synchronization.hpp>
 
 namespace heisenberg::MultithreadedRendering {
 

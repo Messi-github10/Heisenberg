@@ -1,11 +1,11 @@
 #pragma once
 #include "CommandStorage.hpp"
-#include <RenderEngine/GpuResourceManagement/ResourceLifetime/ResourcePointer.hpp>
+#include <ResourceSystem/Lifetime/ResourcePointer.hpp>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/ResourceInfo.hpp>
 
 namespace heisenberg::RenderCommandSystem {
 
-using ResourceReference = GpuResourceManagement::ResourcePointer<const hw::ResourceInfo>;
+using ResourceReference = resource::gpu::ResourcePointer<const hw::ResourceInfo>;
 
 class CommandList {
 public:

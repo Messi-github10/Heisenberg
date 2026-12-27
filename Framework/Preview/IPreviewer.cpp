@@ -6,7 +6,7 @@
 #include <atomic>
 #include <mutex>
 #include "RenderEngine/MultithreadedRendering/RenderThread/RenderThread.hpp"
-#include "Platform/Vulkan/VulkanContext.hpp"
+#include <ResourceSystem/Runtime/GpuRuntime.hpp>
 #include <Utiles/Logger/Logger.hpp>
 #include <chrono>
 #include <cstdint>
@@ -42,7 +42,7 @@ public:
             [this, weak = std::weak_ptr(events_)](const resource::Event& event) {
                 using Type = resource::Event::Type;
                 if (event.type != Type::Memory &&
-                    (event.key.api != resource::Api::Vulkan ||
+                    (!renderer::isRenderDevice(event.key) ||
                      (event.type != Type::Lost && event.type != Type::Recovered))) return;
                 auto gate = weak.lock();
                 if (!gate) return;
@@ -537,7 +537,7 @@ private:
         if (stats.lastSummary != Clock::time_point{} &&
             now - stats.lastSummary < std::chrono::seconds(1)) return;
 
-        const auto extent = lastRendered_.image().extent; // Metadata only; no GPU readback.
+        const auto extent = lastRendered_.extent(); // Metadata only; no GPU readback.
         const auto source = packet.source ? packet.source
             : packet.layers.empty() ? std::shared_ptr<VideoFrame>{} : packet.layers.front().frame;
         LOG_INFO("[PlaybackDiag] render summary generation={} clipId='{}' mediaRef='{}' sourceMode={} "
@@ -664,7 +664,7 @@ private:
             return false;
         }
         if (!renderEngine_ || !renderEngine_->hasSurface()) {
-            if (error) *error = "Vulkan previewer is not initialized";
+            if (error) *error = "GPU previewer is not initialized";
             return false;
         }
 
@@ -699,7 +699,7 @@ private:
             videoHeight_ = height;
             events_->waitingForDevice = true;
         }
-        notifyListener([](Listener& l) { l.onRenderFailed("Vulkan device unavailable"); });
+        notifyListener([](Listener& l) { l.onRenderFailed("Render device unavailable"); });
     }
 
     void attachWindowOnRenderThread(void* nativeSurface, int width, int height) {
@@ -715,7 +715,7 @@ private:
                 return;
             }
             renderEngine_ = std::move(engine);
-            renderKey_ = resource::applicationResources().snapshot().vulkan;
+            renderKey_ = renderEngine_->deviceKey();
             try {
                 renderEngine_->prepareColorWheels([this, key = renderKey_](Task task) {
                     render_.post([this, key, task = std::move(task)] {
@@ -778,7 +778,7 @@ private:
 } // namespace
 
 void IPreviewer::initLoader() {
-    renderer::VulkanContext::shared()->initLoader();
+    renderer::prepareGraphicsLoader();
 }
 
 std::unique_ptr<IPreviewer> IPreviewer::create() {

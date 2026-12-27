@@ -1,12 +1,14 @@
+#include <RenderEngine/Backend/RenderBackendAccess.hpp>
+#include <RenderEngine/Interop/FrameAccess.hpp>
 #include <Composition/CompositionPlan.hpp>
 #include <Composition/Grade/GradeCompiler.hpp>
 #include <Models/BlendMode.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <RenderEngine/Blend/VulkanBlendPass.hpp>
-#include <Platform/Vulkan/VulkanImageResource.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImageResource.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -124,7 +126,7 @@ CompositionPlan plan(int w=16,int h=12) {
 
 class BlendRendererTest : public testing::Test {
 protected:
-    std::unique_ptr<GpuContext> gpu;
+    std::unique_ptr<PlaceboGpuContext> gpu;
     std::unique_ptr<RenderEngine> renderer;
     std::string error;
     bool initialized=false;
@@ -138,10 +140,10 @@ protected:
             r.instance=vk.vkInstance(); r.physDevice=vk.physicalDevice(); r.device=vk.device();
             r.graphicsQF=vk.graphicsQueueFamily(); r.graphicsQueue=vk.graphicsQueue(); r.getProcAddr=vk.getInstanceProcAddr();
             r.enabledFeatures=vk.enabledDeviceFeatures(); r.enabledExtensions=vk.enabledDeviceExtensions();
-            gpu=std::make_unique<GpuContext>(r);
+            gpu=std::make_unique<PlaceboGpuContext>(r);
         } catch (const std::exception& e) { GTEST_SKIP() << e.what(); }
         renderer=std::make_unique<RenderEngine>();
-        ASSERT_TRUE(renderer->initialize(gpu->plGpu(),gpu->plVulkan(),nullptr,nullptr,&error)) << error;
+        ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(*renderer, gpu->plGpu(),gpu->plVulkan(),nullptr,nullptr,&error)) << error;
     }
     void TearDown() override {
         renderer.reset(); gpu.reset();
@@ -275,7 +277,7 @@ TEST_F(BlendRendererTest, ModeChangesResizeAndShutdownNeverOverwritePublishedFra
     auto after=download(held); ASSERT_TRUE(after);
     for (int y=0;y<12;++y) for (int x=0;x<16;++x) EXPECT_EQ(pixel(*after,x,y),pixel(*original,x,y));
     renderer->shutdown();
-    ASSERT_TRUE(renderer->initialize(gpu->plGpu(),gpu->plVulkan(),nullptr,nullptr,&error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(*renderer, gpu->plGpu(),gpu->plVulkan(),nullptr,nullptr,&error)) << error;
     auto survived=download(held); ASSERT_TRUE(survived) << error;
     expect(pixel(*survived,8,6),compositeReference("multiply",b,s,.75));
 }
@@ -287,34 +289,34 @@ TEST_F(BlendRendererTest, OneNativePipelineHandlesEveryModeAndCancellationWithou
     auto input=render(p,upper,lower); ASSERT_TRUE(input) << error;
     auto source=render(p,lower,upper); ASSERT_TRUE(source) << error;
     auto& vk=VulkanContext::instance();
-    platform::VulkanImageContext context{};
+    vulkan::VulkanImageContext context{};
     context.instance=vk.vkInstance(); context.physicalDevice=vk.physicalDevice(); context.device=vk.device();
     context.queue=vk.graphicsQueue(); context.queueFamilyIndex=vk.graphicsQueueFamily();
-    platform::VulkanImageResource output(context);
+    vulkan::VulkanImageResource output(context);
     ASSERT_TRUE(output.ensure({16,12},VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_STORAGE_BIT|
         VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,effects::kWorkingImageContract));
     VulkanBlendPass pass(context);
     for (const auto& descriptor : blendModes()) {
         VulkanBlendParameters parameters; parameters.mode=descriptor.mode; parameters.opacity=.65f;
-        const auto ready=pass.execute(input.image(),source.image(),output.ref(),parameters);
+        const auto ready=pass.execute(heisenberg::renderer::FrameAccess::image(input),heisenberg::renderer::FrameAccess::image(source),output.ref(),parameters);
         ASSERT_TRUE(ready.valid()); output.setLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
     const auto stats=pass.cacheStats();
     EXPECT_EQ(stats.shaderCompilations,1u); EXPECT_EQ(stats.pipelineCreations,1u);
     EXPECT_EQ(stats.dispatches,blendModes().size());
-    EXPECT_THROW(pass.execute(input.image(),source.image(),input.image()),std::invalid_argument);
+    EXPECT_THROW(pass.execute(heisenberg::renderer::FrameAccess::image(input),heisenberg::renderer::FrameAccess::image(source),heisenberg::renderer::FrameAccess::image(input)),std::invalid_argument);
     VulkanBlendParameters invalid; invalid.mode=static_cast<BlendMode>(999);
-    EXPECT_THROW(pass.execute(input.image(),source.image(),output.ref(),invalid),std::invalid_argument);
+    EXPECT_THROW(pass.execute(heisenberg::renderer::FrameAccess::image(input),heisenberg::renderer::FrameAccess::image(source),output.ref(),invalid),std::invalid_argument);
     pass.setCancellation([] {return true;});
-    EXPECT_THROW(pass.execute(input.image(),source.image(),output.ref()),std::runtime_error);
+    EXPECT_THROW(pass.execute(heisenberg::renderer::FrameAccess::image(input),heisenberg::renderer::FrameAccess::image(source),output.ref()),std::runtime_error);
     EXPECT_EQ(pass.cacheStats().dispatches,stats.dispatches);
     int checks=0;
     pass.setCancellation([&] {return ++checks >= 3;});
-    EXPECT_THROW(pass.execute(input.image(),source.image(),output.ref()),std::runtime_error);
+    EXPECT_THROW(pass.execute(heisenberg::renderer::FrameAccess::image(input),heisenberg::renderer::FrameAccess::image(source),output.ref()),std::runtime_error);
     EXPECT_GE(checks,3);
     EXPECT_EQ(pass.cacheStats().dispatches,stats.dispatches+1);
     pass.setCancellation({});
-    EXPECT_TRUE(pass.execute(input.image(),source.image(),output.ref()).valid());
+    EXPECT_TRUE(pass.execute(heisenberg::renderer::FrameAccess::image(input),heisenberg::renderer::FrameAccess::image(source),output.ref()).valid());
     EXPECT_EQ(pass.cacheStats().shaderCompilations,1u);
 }
 

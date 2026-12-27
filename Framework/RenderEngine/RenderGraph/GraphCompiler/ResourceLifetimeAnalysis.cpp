@@ -37,8 +37,8 @@ AllocationPlan ResourceLifetimeAnalysis::analyze(const DependencyGraph& graph, s
         root.touch(l.first);
         root.touch(l.last);
     }
-    std::vector<gpu::TransientResource> transient;
-    std::vector<gpu::PassDependency> chain;
+    std::vector<TransientResource> transient;
+    std::vector<PassDependency> chain;
     for (uint32_t i = 0; i < order.size(); ++i) chain.push_back({i,i+1});
     std::map<std::tuple<uint32_t,uint32_t,uint32_t,uint32_t,hw::Format,hw::Usage>,uint32_t> classes;
     for (NodeId n = 0; n < roots.size(); ++n) {
@@ -60,7 +60,7 @@ AllocationPlan ResourceLifetimeAnalysis::analyze(const DependencyGraph& graph, s
         addBytes(result.unaliasedBytes,bytes);
         transient.push_back({n,d.spec,life.first,life.last,bytes,alignment,UINT32_MAX,d.allowAlias,reuseClass});
     }
-    result.aliases = gpu::TransientAllocator::plan(transient,chain);
+    result.aliases = TransientAllocator::plan(transient,chain);
     for (auto& group : result.aliases.groups) {
         auto spec = graph.desc(group.occupants.front()).spec;
         for (auto n : group.occupants) {

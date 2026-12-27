@@ -1,10 +1,11 @@
+#include <RenderEngine/Backend/RenderBackendAccess.hpp>
 #include <Composition/CompositionBuilder.hpp>
 #include <Composition/CompositionExecutor.hpp>
 #include <Export/ExportEngine.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <Project/VideoProject.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -284,9 +285,9 @@ TEST(MultitrackExportTest, TwoVideoThreeAudioTracksPersistCompositeMixAndExportT
     VulkanResources resources{vk.vkInstance(), vk.physicalDevice(), vk.device(),
         vk.graphicsQueueFamily(), vk.graphicsQueue(), vk.getInstanceProcAddr()};
     resources.enabledFeatures = vk.enabledDeviceFeatures(); resources.enabledExtensions = vk.enabledDeviceExtensions();
-    GpuContext gpu(resources);
+    PlaceboGpuContext gpu(resources);
     RenderEngine renderer;
-    ASSERT_TRUE(renderer.initialize(gpu.plGpu(), gpu.plVulkan(), nullptr, nullptr, &error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(renderer, gpu.plGpu(), gpu.plVulkan(), nullptr, nullptr, &error)) << error;
     auto composite = workingFrame(renderer, plan, 2, error); ASSERT_TRUE(composite) << error;
     auto grayOnly = plan; grayOnly.tracks[1].hidden = true; grayOnly.tracks[0].clips[0].visualSnapshot.opacity = 1;
     auto gray = workingFrame(renderer, grayOnly, 2, error); ASSERT_TRUE(gray) << error;

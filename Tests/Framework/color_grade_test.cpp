@@ -1,9 +1,9 @@
 #include <volk.h>
 #include <Composition/Grade/ColorGrade.hpp>
 #include <Composition/Grade/GradeGpuPrograms.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
-#include <Platform/Vulkan/VulkanQueueSync.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>
@@ -15,7 +15,7 @@ namespace {
 using namespace heisenberg;
 using namespace heisenberg::grade;
 using namespace heisenberg::effects;
-using namespace heisenberg::platform;
+using namespace heisenberg::vulkan;
 namespace color=heisenberg::renderer::color;
 using Domain=ColorGradeProgramDomain;
 using Pixel=std::array<float,4>;

@@ -1,24 +1,19 @@
 #include <MultiMedia/Video/Decoder/D3D11Decoder.hpp>
 
 #include <Common/Codec.hpp>
-#include "../D3D11Device.hpp"
+#include <RenderEngine/Interop/FFmpegHardwareBridge.hpp>
 #include <ResourceSystem/ResourceSystem.hpp>
 #include <MultiMedia/MediaSource/HardwareDecodeBudget.hpp>
-#include <dxgi1_4.h>
 #include <MultiMedia/MediaSource/DecodeBudget.hpp>
 #include <Common/Packet.hpp>
 #include <Common/Stream.hpp>
-#include <Platform/D3D11/D3D11Context.hpp>
 #include <Utiles/Logger/Logger.hpp>
 
-#include <windows.h>
-#include <d3d11.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
-#include <libavutil/hwcontext_d3d11va.h>
 }
 
 #include <cstring>
@@ -82,8 +77,7 @@ AVPixelFormat selectD3D11Format(AVCodecContext* ctx, const AVPixelFormat* format
         const int budgetSlices = static_cast<int>(std::min<uint64_t>((3ull << 30) / std::max<uint64_t>(sliceBytes, 1), 1024));
         frames->initial_pool_size = std::min(std::max(frames->initial_pool_size, 48),
             std::max(frames->initial_pool_size, std::max(budgetSlices, 1)));
-        auto* d3d = reinterpret_cast<AVD3D11VAFramesContext*>(frames->hwctx);
-        d3d->BindFlags |= D3D11_BIND_DECODER | D3D11_BIND_SHADER_RESOURCE;
+        video_device::configureDecodePool(*frames);
         if (!media_source::HardwareDecodeBudget::reserve(*frames, setup.limit, setup.adapter)) {
             av_buffer_unref(&ref);
             setup.error = AVERROR(ENOBUFS);
@@ -145,8 +139,7 @@ static const AVCodec* hardwareCodec(const Stream& stream) {
     auto id = toAVCodecID(stream.codec.codecId);
     if (id == AV_CODEC_ID_NONE || stream.codec.video.bitDepth > 10 ||
         stream.codec.width() <= 0 || stream.codec.height() <= 0 ||
-        stream.codec.width() > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
-        stream.codec.height() > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) return nullptr;
+        !video_device::supportsDimensions(stream.codec.width(), stream.codec.height())) return nullptr;
     void* cursor = nullptr;
     while (const AVCodec* codec = av_codec_iterate(&cursor))
         if (codec->id == id && av_codec_is_decoder(codec) && supportsD3D11VA(codec)) return codec;
@@ -161,15 +154,11 @@ int D3D11Decoder::open(const Stream& stream) {
     impl_->close();
     impl_->codec = hardwareCodec(stream);
     if (!impl_->codec) return AVERROR(ENOSYS);
-    auto native = impl_->lease.context<renderer::D3D11Context>();
-    if (!native) return -2;
-    auto pinned = native->acquireDevice();
-    auto* device = pinned.get();
-    if (!device) return -2;
+    if (!impl_->lease) return -2;
 
     decltype(impl_->instance) reservation;
     if (!reservation.grow(1)) return AVERROR(ENOBUFS);
-    AVBufferRef* deviceRef = wrapD3D11Device(impl_->lease,true);
+    AVBufferRef* deviceRef = video_device::wrap(impl_->lease,true);
     if (!deviceRef) return -6;
     impl_->hwDeviceCtx = deviceRef;
 
@@ -192,24 +181,7 @@ int D3D11Decoder::open(const Stream& stream) {
         impl_->ctx->extradata_size = stream.codec.extradataSize();
     }
 
-    uint64_t limit = 1024ull * 1024 * 1024;
-    IDXGIDevice* dxgi = nullptr;
-    if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi)))) {
-        IDXGIAdapter* adapter = nullptr;
-        if (SUCCEEDED(dxgi->GetAdapter(&adapter))) {
-            IDXGIAdapter3* adapter3 = nullptr;
-            if (SUCCEEDED(adapter->QueryInterface(IID_PPV_ARGS(&adapter3)))) {
-                DXGI_QUERY_VIDEO_MEMORY_INFO usage{};
-                if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &usage)))
-                    limit = std::min<uint64_t>(usage.Budget / 2,
-                        media_source::HardwareDecodeBudget::usage().reservedBytes +
-                        (usage.CurrentUsage < usage.Budget ? usage.Budget - usage.CurrentUsage : 0));
-                adapter3->Release();
-            }
-            adapter->Release();
-        }
-        dxgi->Release();
-    }
+    const auto limit = video_device::decodeLimit(impl_->lease, media_source::HardwareDecodeBudget::usage().reservedBytes);
     impl_->setup.adapter = impl_->lease.key().id;
     impl_->setup.limit = limit;
     impl_->ctx->opaque = &impl_->setup;
@@ -268,22 +240,7 @@ std::shared_ptr<AVFrame> D3D11Decoder::receiveFrame() {
         av_frame_free(&raw);
         return nullptr;
     }
-    auto* texture = reinterpret_cast<ID3D11Texture2D*>(raw->data[0]);
-    D3D11_TEXTURE2D_DESC desc{};
-    ID3D11Device* owner = nullptr;
-    if (raw->format == AV_PIX_FMT_D3D11 && texture && raw->hw_frames_ctx) {
-        texture->GetDesc(&desc);
-        texture->GetDevice(&owner);
-    }
-    auto native = impl_->lease.context<renderer::D3D11Context>();
-    auto* device = native ? native->device() : nullptr;
-    const bool valid = owner && owner == device && SUCCEEDED(owner->GetDeviceRemovedReason())
-        && reinterpret_cast<uintptr_t>(raw->data[1]) < desc.ArraySize
-        && raw->width > 0 && raw->height > 0 && raw->width <= desc.Width && raw->height <= desc.Height
-        && desc.Format == (reinterpret_cast<AVHWFramesContext*>(raw->hw_frames_ctx->data)->sw_format
-                            == AV_PIX_FMT_P010 ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12);
-    if (owner) owner->Release();
-    if (!valid) {
+    if (!video_device::validateFrame(impl_->lease, *raw)) {
         av_frame_free(&raw);
         impl_->record(AVERROR_EXTERNAL);
         return {};

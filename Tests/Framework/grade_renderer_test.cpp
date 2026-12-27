@@ -1,8 +1,9 @@
+#include <RenderEngine/Backend/RenderBackendAccess.hpp>
 #include <Composition/CompositionPlan.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>
@@ -19,7 +20,7 @@ using namespace heisenberg::renderer;
 namespace color = heisenberg::renderer::color;
 
 struct WindowlessGpu {
-    std::unique_ptr<GpuContext> imported;
+    std::unique_ptr<PlaceboGpuContext> imported;
     pl_vulkan vk = nullptr;
     std::string error;
     WindowlessGpu() {
@@ -37,7 +38,7 @@ struct WindowlessGpu {
             resources.getProcAddr = context.getInstanceProcAddr();
             resources.enabledFeatures = context.enabledDeviceFeatures();
             resources.enabledExtensions = context.enabledDeviceExtensions();
-            imported = std::make_unique<GpuContext>(resources);
+            imported = std::make_unique<PlaceboGpuContext>(resources);
             vk = imported->plVulkan();
         } catch (const std::exception& exception) { error = exception.what(); }
     }
@@ -109,7 +110,7 @@ TEST(GradeRendererTest, RealExposureGraphAnimationCachedParametersAndNeutralFast
     if (!gpu.vk) GTEST_SKIP() << "No Vulkan GPU for windowless Grade integration: " << gpu.error;
     RenderEngine renderer;
     std::string error;
-    ASSERT_TRUE(renderer.initialize(gpu.vk->gpu,gpu.vk,nullptr,nullptr,&error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(renderer, gpu.vk->gpu,gpu.vk,nullptr,nullptr,&error)) << error;
     auto source = sourceFrame({0.18f,0.4f,-0.05f,1.0f});
     ASSERT_TRUE(source);
     auto neutral = planWith();
@@ -133,7 +134,7 @@ TEST(GradeRendererTest, ACEScctStagesMatchColorProcessorReferenceAndPreserveAlph
     if (!gpu.vk) GTEST_SKIP() << "No Vulkan GPU for windowless Grade integration: " << gpu.error;
     RenderEngine renderer;
     std::string error;
-    ASSERT_TRUE(renderer.initialize(gpu.vk->gpu,gpu.vk,nullptr,nullptr,&error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(renderer, gpu.vk->gpu,gpu.vk,nullptr,nullptr,&error)) << error;
     auto source = sourceFrame({0.18f,0.4f,0.05f,1.0f});
     auto neutral = planWith();
     auto baseline = renderDownload(renderer,neutral,source,0,error);
@@ -159,7 +160,7 @@ TEST(GradeRendererTest, TwoPassGaussianSpreadsBothAxesAndPreservesLinearConstant
     if (!gpu.vk) GTEST_SKIP() << "No Vulkan GPU for windowless Grade integration: " << gpu.error;
     RenderEngine renderer;
     std::string error;
-    ASSERT_TRUE(renderer.initialize(gpu.vk->gpu,gpu.vk,nullptr,nullptr,&error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(renderer, gpu.vk->gpu,gpu.vk,nullptr,nullptr,&error)) << error;
     auto plan = planWith(R"([{"type":"video.blur","params":{"radius":{"value":2},"sigma":{"value":1}}}])");
     auto impulse = sourceFrame({1.0f,0.5f,0.25f,1.0f},true);
     auto output = renderDownload(renderer,plan,impulse,0,error);
@@ -188,7 +189,7 @@ TEST(GradeRendererTest, StrictUnknownEffectFailsRatherThanRenderingUnprocessedIm
     if (!gpu.vk) GTEST_SKIP() << "No Vulkan GPU for windowless Grade integration: " << gpu.error;
     RenderEngine renderer;
     std::string error;
-    ASSERT_TRUE(renderer.initialize(gpu.vk->gpu,gpu.vk,nullptr,nullptr,&error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(renderer, gpu.vk->gpu,gpu.vk,nullptr,nullptr,&error)) << error;
     auto source = sourceFrame({0.18f,0.4f,0.05f,1.0f});
     auto plan = planWith(R"([{"id":"unsupported","type":"future.grade","enabled":true}])");
     RenderRequest request;

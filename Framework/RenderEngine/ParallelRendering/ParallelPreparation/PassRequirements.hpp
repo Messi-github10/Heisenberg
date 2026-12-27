@@ -1,6 +1,6 @@
 #pragma once
 #include <RenderEngine/RenderHardwareInterface/DriverApi/Program.hpp>
-#include <RenderEngine/RenderHardwareInterface/DriverApi/Synchronization.hpp>
+#include <ResourceSystem/Interface/Synchronization.hpp>
 #include <optional>
 
 namespace heisenberg::ParallelRendering {

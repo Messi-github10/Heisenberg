@@ -20,13 +20,7 @@ uint64_t Account::headroom() const {
 }
 static void update(Account& a) {
     a.peak = std::max(a.peak, a.tracked);
-    double ratio = a.limit() ? double(add(a.floor(), a.pending)) / a.limit() : 1;
-    if (ratio >= .95)
-        a.pressure = Pressure::Critical;
-    else if (ratio <= .70)
-        a.pressure = Pressure::Normal;
-    else if (ratio >= .80 || a.pressure != Pressure::Normal)
-        a.pressure = Pressure::Elevated;
+    a.pressure = gpu::BudgetPolicy{}.evaluate(a.pressure, add(a.floor(), a.pending), a.limit(), 0, 0).pressure;
 }
 struct Ledger {
     std::mutex mutex;

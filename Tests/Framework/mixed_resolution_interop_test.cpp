@@ -1,7 +1,9 @@
+#include <RenderEngine/Backend/RenderBackendAccess.hpp>
+#include <RenderEngine/Interop/FrameAccess.hpp>
 #include <RenderEngine/RenderEngine.hpp>
-#include <Platform/D3D11/D3D11Context.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <Utiles/Logger/Logger.hpp>
 #include <gtest/gtest.h>
 #include <spdlog/sinks/base_sink.h>
@@ -60,7 +62,7 @@ private:
 class CaptureInteropLogs {
 public:
     CaptureInteropLogs() {
-        logger_ = Logger::ModuleLogger("Framework/Platform/D3D11/D3D11VulkanInterop.cpp");
+        logger_ = Logger::ModuleLogger("Framework/RenderEngine/Interop/D3D11VulkanInterop.cpp");
         previousSinks_ = logger_->sinks();
         previousLevel_ = logger_->level();
         // Keep console/file logging overhead out of the baseline comparison.
@@ -182,7 +184,7 @@ Pixel compositePixel(const std::vector<Source>& sources) {
 
 class MixedResolutionInteropTest : public testing::Test {
 protected:
-    std::unique_ptr<GpuContext> gpu;
+    std::unique_ptr<PlaceboGpuContext> gpu;
     std::unique_ptr<RenderEngine> renderer;
     ID3D11Device* device = nullptr;
     uint64_t validationBaseline = 0;
@@ -204,10 +206,10 @@ protected:
             resources.graphicsQueue = vk.graphicsQueue(); resources.getProcAddr = vk.getInstanceProcAddr();
             resources.enabledFeatures = vk.enabledDeviceFeatures();
             resources.enabledExtensions = vk.enabledDeviceExtensions();
-            gpu = std::make_unique<GpuContext>(resources);
+            gpu = std::make_unique<PlaceboGpuContext>(resources);
         } catch (const std::exception& e) { GTEST_SKIP() << "No windowless interop GPU: " << e.what(); }
         renderer = std::make_unique<RenderEngine>();
-        ASSERT_TRUE(renderer->initialize(gpu->plGpu(),gpu->plVulkan(),device,
+        ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(*renderer, gpu->plGpu(),gpu->plVulkan(),device,
                                         D3D11Context::instance().context(),&error)) << error;
     }
     void TearDown() override {
@@ -251,7 +253,7 @@ protected:
         // A small readback oracle, never a readback of every timed HD frame.
         auto request = requestFor(sources,32,18); request.targetFrame = position++;
         auto working = renderer->render(request,&error); ASSERT_TRUE(working) << error;
-        EXPECT_EQ(working.image().contract,effects::kWorkingImageContract);
+        EXPECT_EQ(heisenberg::renderer::FrameAccess::image(working).contract,effects::kWorkingImageContract);
         ColorOutputRequest selection; selection.colorSpace = kInputSpace;
         auto output = renderer->output(working,selection,&error); ASSERT_TRUE(output) << error;
         auto pixels = renderer->download(output,DownloadFormat::RgbaFloat,&error);
@@ -339,7 +341,7 @@ TEST_F(MixedResolutionInteropTest, CancellationDrainsMixedExtentsAndShutdownAllo
     ASSERT_TRUE(run(request,kPoolSlots));
     logs.expect("cancellation prewarm",2,2*kPoolSlots);
     auto lease = renderer->render(request,&error); ASSERT_TRUE(lease) << error;
-    const auto image = lease.image();
+    const auto image = heisenberg::renderer::FrameAccess::image(lease);
     const auto beforeCancel = logs.counts();
     renderer->setCancellation([] { return true; });
     EXPECT_FALSE(renderer->render(request,&error));
@@ -360,11 +362,11 @@ TEST_F(MixedResolutionInteropTest, CancellationDrainsMixedExtentsAndShutdownAllo
     logs.expect("cancelled work drained and recovered",2,2*kPoolSlots);
     const auto beforeShutdown = logs.counts();
     renderer->shutdown();
-    EXPECT_EQ(lease.image().image,image.image);
-    EXPECT_TRUE(lease.image().ready.valid());
+    EXPECT_EQ(heisenberg::renderer::FrameAccess::image(lease).image,image.image);
+    EXPECT_TRUE(heisenberg::renderer::FrameAccess::image(lease).ready.valid());
     lease = {}; // Last lease is released while the external GPU still lives.
     logs.expect("shutdown creates no resources",beforeShutdown.initializations,beforeShutdown.imports);
-    ASSERT_TRUE(renderer->initialize(gpu->plGpu(),gpu->plVulkan(),device,
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(*renderer, gpu->plGpu(),gpu->plVulkan(),device,
                                     D3D11Context::instance().context(),&error)) << error;
     ASSERT_TRUE(run(request,kPoolSlots));
     logs.expect("new renderer session gets fresh bounded pools",beforeShutdown.initializations+2,

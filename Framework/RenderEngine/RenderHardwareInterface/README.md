@@ -1,7 +1,7 @@
 # RenderHardwareInterface
 
 公共入口为 `<RenderEngine/RenderHardwareInterface/DriverApi/DriverApi.hpp>`，命名空间为 `heisenberg::RenderHardwareInterface`。
-单独使用时链接 `HeisenbergRenderHardwareInterface`。该目标把 Taskflow 所在的线程系统传给调用方，原生设备、volk 和 VMA 的编译设置留在 `HeisenbergVulkanDriver` 内。
+单独使用时链接 `HeisenbergRenderHardwareInterface`。该目标把 Taskflow 所在的线程系统传给调用方，原生设备、volk 和 VMA 的编译设置留在 `HeisenbergGpuRuntime` 和 `HeisenbergVulkanDriver` 内。
 
 ## 创建与关闭
 
@@ -36,7 +36,7 @@ threads.shutdown();
 
 计算程序使用 SPIR-V、单个描述符集、每个绑定一个资源。调用方提供与着色器匹配的绑定声明。特化常量按 32 位原始值传递。布局由程序固定，管线缓存按程序句柄和已排序的特化参数检索。纹理支持单平面 2D 和 3D 彩色格式，像素拷贝支持行跨度、平面行数、偏移和 mip 范围。
 
-驱动复用 Platform 的图形队列，要求该队列支持计算。每批用时间线信号量确认完成，完成后再复用命令池、释放临时描述符、处理回读和资源回收。首版在 GPU 端按批次串行，使用保守的全局屏障和通用图像布局。
+驱动复用 ResourceSystem 运行时创建的图形队列，要求该队列支持计算。每批用时间线信号量确认完成，完成后再复用命令池、释放临时描述符、处理回读和资源回收。首版在 GPU 端按批次串行，使用保守的全局屏障和通用图像布局。
 
 外部图像通过平台适配器取得一次性 `ExternalImage`。导入、使用、销毁视图和销毁借入纹理必须在同一批次内完成。原提供方继续持有显存，直至取消或完成前禁止复用该图像。D3D11 适配器当前按单个活动槽位交接，归还前不要在同一适配器上处理下一帧。libplacebo 的 GPU 和纹理必须存活到完成或取消。后端等待就绪点并恢复借入布局，GPU 完成后才归还。
 

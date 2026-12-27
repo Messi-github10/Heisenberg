@@ -1,8 +1,8 @@
 #include <volk.h>
 #include <RenderEngine/Presentation/VideoPresenter.hpp>
-#include <RenderEngine/PlaceboRenderer.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 #include <array>
 #include <cmath>
@@ -20,7 +20,7 @@ float encodeSrgb(float linear) {
 
 class VideoPresenterPixelTest : public testing::Test {
 protected:
-    std::unique_ptr<GpuContext> imported;
+    std::unique_ptr<PlaceboGpuContext> imported;
     std::unique_ptr<PlaceboRenderer> blitter;
     pl_gpu gpu = nullptr;
     std::vector<pl_tex> textures;
@@ -40,7 +40,7 @@ protected:
         resources.getProcAddr = shared.getInstanceProcAddr();
         resources.enabledFeatures = shared.enabledDeviceFeatures();
         resources.enabledExtensions = shared.enabledDeviceExtensions();
-        imported = std::make_unique<GpuContext>(resources);
+        imported = std::make_unique<PlaceboGpuContext>(resources);
         gpu = imported->plGpu();
         blitter = std::make_unique<PlaceboRenderer>(gpu);
     }

@@ -1,7 +1,8 @@
 # Keep the application source list independent of retired renderer directories.
 file(GLOB_RECURSE FRAMEWORK_SOURCES CONFIGURE_DEPENDS
     Common/*.cpp Composition/*.cpp Editor/*.cpp Export/*.cpp Models/*.cpp
-    MultiMedia/*.cpp Platform/*.cpp Preview/*.cpp Project/*.cpp
+    MultiMedia/*.cpp Preview/*.cpp Project/*.cpp
+    RenderEngine/Readback/*.cpp
     RenderEngine/Blend/*.cpp RenderEngine/Color/*.cpp RenderEngine/Presentation/*.cpp)
 file(GLOB render_frontend CONFIGURE_DEPENDS RenderEngine/*.cpp)
 list(APPEND FRAMEWORK_SOURCES ${render_frontend})
@@ -9,6 +10,7 @@ list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Test/")
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Composition/EffectGraph/")
 add_subdirectory(ThreadSystem)
 add_subdirectory(ResourceSystem)
+add_subdirectory(ResourceSystem/Runtime)
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/(Models/(TimelineSettings|ClipAppearance|BlendMode|Interpolation))\\.cpp$")
 add_library(HeisenbergClipAppearance STATIC Models/ClipAppearance.cpp Models/BlendMode.cpp Models/Interpolation.cpp)
 target_include_directories(HeisenbergClipAppearance PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -20,7 +22,7 @@ if(MSVC)
     target_compile_options(HeisenbergClipAppearance PRIVATE /utf-8)
     target_compile_options(HeisenbergTimelineSettings PUBLIC /utf-8)
 endif()
-add_subdirectory(RenderEngine/GpuResourceManagement)
+
 add_subdirectory(RenderEngine/RenderHardwareInterface)
 add_subdirectory(RenderEngine/RenderCommandSystem)
 add_subdirectory(RenderEngine/ParallelRendering)
@@ -59,6 +61,40 @@ if(MSVC)
     target_compile_options(HeisenbergRenderFrontend PRIVATE /utf-8 /bigobj)
 endif()
 
+add_library(HeisenbergRenderBackend STATIC
+    RenderEngine/Backend/LibPlacebo/PlaceboRenderer.cpp
+    RenderEngine/Interop/FFmpegHardwareBridge.cpp
+    RenderEngine/ImageInput/SoftwareFrameUploader.cpp
+    RenderEngine/Interop/D3D11VulkanInterop.cpp
+)
+target_include_directories(HeisenbergRenderBackend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HeisenbergRenderBackend PRIVATE
+    HeisenbergResourceSystem HeisenbergGpuRuntime HeisenbergUtiles
+    libplacebo ffmpeg volk d3d11 dxgi)
+target_compile_definitions(HeisenbergRenderBackend PRIVATE
+    VK_NO_PROTOTYPES VK_USE_PLATFORM_WIN32_KHR VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1
+    NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(HeisenbergRenderBackend PRIVATE /utf-8)
+endif()
+
+# Native render sources receive SDK include directories only on this target.
+set(native_render_sources ${FRAMEWORK_SOURCES})
+list(FILTER native_render_sources INCLUDE REGEX "/RenderEngine/")
+list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/RenderEngine/")
+add_library(HeisenbergRenderEngine OBJECT RenderEngine/Interop/PlaceboImage.cpp ${native_render_sources})
+target_link_libraries(HeisenbergRenderEngine PRIVATE
+    HeisenbergRenderBackend HeisenbergGpuRuntime HeisenbergUtiles HeisenbergVulkanDriver
+    HeisenbergMultithreadedRendering HeisenbergRenderCommandSystem HeisenbergImageOperatorSystem
+    HeisenbergEffectGraph HeisenbergGpuResources HeisenbergImageOperatorPrograms
+    Performance ffmpeg libplacebo volk d3d11 dxgi nlohmann_json OpenColorIO::OpenColorIO)
+target_compile_definitions(HeisenbergRenderEngine PRIVATE
+    VK_NO_PROTOTYPES VK_USE_PLATFORM_WIN32_KHR VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1
+    NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(HeisenbergRenderEngine PRIVATE /utf-8 /bigobj)
+endif()
+
 add_library(HeisenbergFramework STATIC
     ${FRAMEWORK_SOURCES}
 )
@@ -75,7 +111,7 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
     file(SHA256 "${clip_header}" clip_hash)
     file(SHA256 "${selection_header}" selection_hash)
     string(SHA256 clip_layout "${clip_hash}${selection_hash}")
-    foreach(target HeisenbergClipAppearance HeisenbergRenderFrontend HeisenbergFramework)
+    foreach(target HeisenbergClipAppearance HeisenbergRenderFrontend HeisenbergRenderEngine HeisenbergFramework)
         target_compile_definitions(${target} PUBLIC HEISENBERG_CLIP_LAYOUT="${clip_layout}")
     endforeach()
 endif()
@@ -92,25 +128,18 @@ target_link_libraries(HeisenbergFramework PUBLIC
     HeisenbergImageOperatorSystem
     HeisenbergEffectGraph
     HeisenbergRenderHardwareInterface
-    HeisenbergGpuResourceManagement
+    HeisenbergGpuResources
     HeisenbergThreadSystem
     ffmpeg
     HeisenbergUtiles
-    libplacebo
     miniaudio
     nlohmann_json
-    vulkan
-    volk
-    d3d11
-    dxgi
     OpenColorIO::OpenColorIO
-    PRIVATE Performance HeisenbergRenderFrontend HeisenbergVulkanDriver HeisenbergImageOperatorPrograms
+    PRIVATE HeisenbergRenderEngine HeisenbergGpuRuntime
+    Performance HeisenbergRenderFrontend HeisenbergRenderBackend HeisenbergVulkanDriver HeisenbergImageOperatorPrograms
 )
 
-target_compile_definitions(HeisenbergFramework PUBLIC
-    VK_NO_PROTOTYPES
-    VK_USE_PLATFORM_WIN32_KHR
-    VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1
+target_compile_definitions(HeisenbergFramework PRIVATE
     NOMINMAX
     WIN32_LEAN_AND_MEAN
 )

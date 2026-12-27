@@ -1,11 +1,13 @@
+#include <RenderEngine/Backend/RenderBackendAccess.hpp>
+#include <RenderEngine/Interop/FrameAccess.hpp>
 #include <Composition/CompositionPlan.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <RenderEngine/Presentation/VideoPresenter.hpp>
-#include <RenderEngine/PlaceboRenderer.hpp>
+#include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/D3D11/D3D11Context.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 #include <Utiles/Logger/Logger.hpp>
 #include <spdlog/sinks/base_sink.h>
@@ -23,7 +25,7 @@ namespace {
 using namespace heisenberg;
 using namespace heisenberg::renderer;
 struct GpuFixture {
-    std::unique_ptr<GpuContext> gpu;
+    std::unique_ptr<PlaceboGpuContext> gpu;
     std::string error;
     GpuFixture() {
         try {
@@ -36,7 +38,7 @@ struct GpuFixture {
             resources.graphicsQueue = context.graphicsQueue(); resources.getProcAddr = context.getInstanceProcAddr();
             resources.enabledFeatures = context.enabledDeviceFeatures();
             resources.enabledExtensions = context.enabledDeviceExtensions();
-            gpu = std::make_unique<GpuContext>(resources);
+            gpu = std::make_unique<PlaceboGpuContext>(resources);
         } catch (const std::exception& e) { error = e.what(); }
     }
     ~GpuFixture() {
@@ -96,9 +98,9 @@ void checkInterop(bool tenBit) {
     std::shared_ptr<ID3D11Texture2D> texture(rawTexture,[](auto* p){p->Release();});
     auto hardware=frame(AV_PIX_FMT_D3D11); hardware->data[0]=reinterpret_cast<uint8_t*>(texture.get());
     RenderEngine renderer; std::string error;
-    ASSERT_TRUE(renderer.initialize(fixture.gpu->plGpu(),fixture.gpu->plVulkan(),device,D3D11Context::instance().context(),&error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(renderer, fixture.gpu->plGpu(),fixture.gpu->plVulkan(),device,D3D11Context::instance().context(),&error)) << error;
     auto a=renderer.render(request(software),&error); ASSERT_TRUE(a) << error;
-    EXPECT_EQ(a.image().contract,effects::kWorkingImageContract);
+    EXPECT_EQ(heisenberg::renderer::FrameAccess::image(a).contract,effects::kWorkingImageContract);
     auto b=renderer.render(request(hardware),&error); ASSERT_TRUE(b) << error;
     auto ad=renderer.download(a,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(ad) << error;
     auto bd=renderer.download(b,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(bd) << error;
@@ -171,7 +173,7 @@ public:
     }
     bool blit(const RenderedFrame& frame, const char* format, std::string& error) {
         if (surface_.fbo) pl_tex_destroy(gpu_,&surface_.fbo);
-        const auto image = frame.image();
+        const auto image = heisenberg::renderer::FrameAccess::image(frame);
         pl_tex_params params{};
         params.w = int(image.extent.width); params.h = int(image.extent.height);
         params.format = pl_find_named_fmt(gpu_,format);
@@ -243,7 +245,7 @@ void checkSdrAppearance(bool tenBit, bool hardware, bool videoPreview = false) {
     auto* device = D3D11Context::instance().device();
     if (hardware && !device) GTEST_SKIP() << "No D3D11 hardware device";
     RenderEngine renderer; std::string error;
-    ASSERT_TRUE(renderer.initialize(fixture.gpu->plGpu(),fixture.gpu->plVulkan(),device,D3D11Context::instance().context(),&error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(renderer, fixture.gpu->plGpu(),fixture.gpu->plVulkan(),device,D3D11Context::instance().context(),&error)) << error;
     for (const auto range : {AVCOL_RANGE_MPEG,AVCOL_RANGE_JPEG,AVCOL_RANGE_UNSPECIFIED}) {
         const bool full = range == AVCOL_RANGE_JPEG;
         for (const int chroma : {0,1,2}) {
@@ -343,7 +345,7 @@ void checkSdrAppearance(bool tenBit, bool hardware, bool videoPreview = false) {
                     const auto after=renderer.download(working,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(after) << error;
                     compare(*before,*after,0.0f);
                     EXPECT_FALSE(working.encoded());
-                    EXPECT_EQ(working.image().contract,effects::kWorkingImageContract);
+                    EXPECT_EQ(heisenberg::renderer::FrameAccess::image(working).contract,effects::kWorkingImageContract);
                     EXPECT_EQ(working.outputSelectionMetadata().intent,ColorOutputIntent::Colorimetric);
                     continue;
                 }
@@ -399,7 +401,7 @@ TEST(SdrVideoPreviewTest, P010D3DUnpackedCodesSurviveOutputAndActualFinalBlit) {
 TEST(SdrVideoPreviewTest, InputInterpretationAndOutputWhitelistDoNotLeakAcrossWorkingLeases) {
     GpuFixture fixture; ASSERT_TRUE(fixture.gpu) << fixture.error;
     RenderEngine renderer; std::string error;
-    ASSERT_TRUE(renderer.initialize(fixture.gpu->plGpu(),fixture.gpu->plVulkan(),nullptr,nullptr,&error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(renderer, fixture.gpu->plGpu(),fixture.gpu->plVulkan(),nullptr,nullptr,&error)) << error;
     auto source=frame(AV_PIX_FMT_RGBAF32);
     source->color_range=AVCOL_RANGE_JPEG; source->colorspace=AVCOL_SPC_RGB;
     ASSERT_GE(av_frame_get_buffer(source.get(),32),0);
@@ -475,7 +477,7 @@ TEST(SdrVideoPreviewTest, InputInterpretationAndOutputWhitelistDoNotLeakAcrossWo
     EXPECT_EQ(legacyOutput.outputSelectionMetadata().intent,ColorOutputIntent::Colorimetric);
     const auto ordinaryAfter=renderer.download(ordinary,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(ordinaryAfter) << error;
     compare(*ordinaryWorking,*ordinaryAfter,0.0f);
-    EXPECT_EQ(ordinary.image().contract,effects::kWorkingImageContract);
+    EXPECT_EQ(heisenberg::renderer::FrameAccess::image(ordinary).contract,effects::kWorkingImageContract);
     EXPECT_FALSE(ordinary.encoded());
     EXPECT_TRUE(ordinary.outputSelectionMetadata().display.empty());
     EXPECT_EQ(ordinary.outputSelectionMetadata().intent,ColorOutputIntent::Colorimetric);
@@ -484,7 +486,7 @@ TEST(SdrVideoPreviewTest, InputInterpretationAndOutputWhitelistDoNotLeakAcrossWo
 TEST(SdrAppearanceTest, PathInfoDeduplicatesActualMetadataPolicySourceAndOutputNotFrames) {
     GpuFixture fixture; ASSERT_TRUE(fixture.gpu) << fixture.error;
     RenderEngine renderer; std::string error;
-    ASSERT_TRUE(renderer.initialize(fixture.gpu->plGpu(),fixture.gpu->plVulkan(),nullptr,nullptr,&error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(renderer, fixture.gpu->plGpu(),fixture.gpu->plVulkan(),nullptr,nullptr,&error)) << error;
     auto source=frame(AV_PIX_FMT_NV12); source->color_range=AVCOL_RANGE_UNSPECIFIED;
     source->color_primaries=AVCOL_PRI_UNSPECIFIED; source->color_trc=AVCOL_TRC_UNSPECIFIED;
     ASSERT_GE(av_frame_get_buffer(source.get(),32),0);
@@ -597,7 +599,7 @@ TEST(RenderEngineInteropTest, OwnedContextSupportsOffscreenRenderingAndRestart) 
     ASSERT_TRUE(frame) << error;
     EXPECT_FALSE(engine.present(frame));
     engine.shutdown();
-    EXPECT_TRUE(frame.image().ready.valid());
+    EXPECT_TRUE(heisenberg::renderer::FrameAccess::image(frame).ready.valid());
 
     ASSERT_TRUE(engine.initialize(&error)) << error;
     auto pixels = engine.download(frame, DownloadFormat::RgbaFloat, &error);
@@ -610,12 +612,12 @@ TEST(RenderEngineInteropTest, OwnedContextSupportsOffscreenRenderingAndRestart) 
 TEST(RenderEngineInteropTest, OwnedLeasesSurviveNextRenderAndRendererShutdown) {
     GpuFixture fixture; if (!fixture.gpu) GTEST_SKIP() << fixture.error;
     RenderEngine renderer; std::string error;
-    ASSERT_TRUE(renderer.initialize(fixture.gpu->plGpu(),fixture.gpu->plVulkan(),nullptr,nullptr,&error)) << error;
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(renderer, fixture.gpu->plGpu(),fixture.gpu->plVulkan(),nullptr,nullptr,&error)) << error;
     RenderRequest blank; blank.blank=true; blank.settings=TimelineSettings::fromTimelineSettings(32,24,24);
     blank.targetFrame=17; auto first=renderer.render(blank,&error); ASSERT_TRUE(first) << error;
-    const auto firstImage=first.image(); auto lease=first;
+    const auto firstImage=heisenberg::renderer::FrameAccess::image(first); auto lease=first;
     blank.targetFrame=18; auto second=renderer.render(blank,&error); ASSERT_TRUE(second) << error;
-    EXPECT_NE(first.image().image,second.image().image);
+    EXPECT_NE(heisenberg::renderer::FrameAccess::image(first).image,heisenberg::renderer::FrameAccess::image(second).image);
     auto readback=renderer.download(lease,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(readback) << error;
     EXPECT_EQ(readback->pts,17);
     EXPECT_FLOAT_EQ(reinterpret_cast<float*>(readback->data[0])[3],1.0f);
@@ -623,8 +625,8 @@ TEST(RenderEngineInteropTest, OwnedLeasesSurviveNextRenderAndRendererShutdown) {
     EXPECT_FALSE(renderer.render(blank,&error)); EXPECT_NE(error.find("cancelled"),std::string::npos);
     renderer.setCancellation({});
     renderer.shutdown();
-    EXPECT_EQ(lease.image().image,firstImage.image);
-    EXPECT_TRUE(lease.image().ready.valid());
+    EXPECT_EQ(heisenberg::renderer::FrameAccess::image(lease).image,firstImage.image);
+    EXPECT_TRUE(heisenberg::renderer::FrameAccess::image(lease).ready.valid());
     first={}; lease={}; second={};
 }
 
@@ -633,7 +635,7 @@ TEST(RenderEngineInteropTest, IndependentWorkersImportAndSubmitOneSharedQueue) {
         GpuFixture fixture;
         if (!fixture.gpu) return fixture.error;
         RenderEngine renderer; std::string error;
-        if (!renderer.initialize(fixture.gpu->plGpu(),fixture.gpu->plVulkan(),nullptr,nullptr,&error)) return error;
+        if (!heisenberg::renderer::RenderBackendAccess::initialize(renderer, fixture.gpu->plGpu(),fixture.gpu->plVulkan(),nullptr,nullptr,&error)) return error;
         RenderRequest request; request.blank=true; request.settings=TimelineSettings::fromTimelineSettings(32,24,24);
         for (int i=0;i<4;++i) {
             auto frame=renderer.render(request,&error); if (!frame) return error;

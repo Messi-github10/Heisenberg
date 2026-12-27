@@ -1,8 +1,8 @@
 #include <volk.h>
 #include <RenderEngine/Color/ColorPipeline.hpp>
-#include <Platform/Vulkan/VulkanQueueSync.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
-#include <Platform/Vulkan/VulkanImage.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImage.hpp>
 #include <gtest/gtest.h>
 #include <array>
 #include <algorithm>
@@ -22,7 +22,7 @@
 
 using namespace heisenberg::renderer::color;
 using namespace heisenberg::effects;
-using namespace heisenberg::platform;
+using namespace heisenberg::vulkan;
 namespace {
 void vkCheck(VkResult result) {
     if (result != VK_SUCCESS) throw std::runtime_error("Vulkan test operation failed " + std::to_string(int(result)));

@@ -8,13 +8,13 @@ PassBuilder GraphBuilder::addPass(PassDescriptor d, Record record) {
     return {*this,id};
 }
 
-GraphResourceHandle GraphBuilder::create(std::string name, gpu::ResourceSpec d, ImageContract c, bool alias) {
+GraphResourceHandle GraphBuilder::create(std::string name, ResourceSpec d, ImageContract c, bool alias) {
     return graph_.create({std::move(name),d,Source::Transient,std::move(c),false,alias});
 }
-GraphResourceHandle GraphBuilder::import(std::string name, gpu::ResourceSpec d, ImageContract c, bool initialized) {
+GraphResourceHandle GraphBuilder::import(std::string name, ResourceSpec d, ImageContract c, bool initialized) {
     return graph_.create({std::move(name),d,Source::Imported,std::move(c),initialized,false});
 }
-GraphResourceHandle GraphBuilder::persistent(std::string name, gpu::ResourceSpec d, ImageContract c, bool initialized) {
+GraphResourceHandle GraphBuilder::persistent(std::string name, ResourceSpec d, ImageContract c, bool initialized) {
     return graph_.create({std::move(name),d,Source::Persistent,std::move(c),initialized,false});
 }
 

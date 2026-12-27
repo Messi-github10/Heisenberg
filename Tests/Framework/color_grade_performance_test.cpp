@@ -1,11 +1,12 @@
+#include <RenderEngine/Backend/RenderBackendAccess.hpp>
 #include <Composition/CompositionPlan.hpp>
 #include <Composition/Grade/LutLibrary.hpp>
 #include <Models/ProjectFile.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
-#include <Platform/Vulkan/VulkanQueueSync.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>
@@ -65,7 +66,7 @@ TEST_P(ColorGradePerformanceTest, FullPipelineColdAndFiveWarmFramesReportApiWall
     VulkanResources resources{vk.vkInstance(), vk.physicalDevice(), vk.device(),
         vk.graphicsQueueFamily(), vk.graphicsQueue(), vk.getInstanceProcAddr()};
     resources.enabledFeatures = vk.enabledDeviceFeatures(); resources.enabledExtensions = vk.enabledDeviceExtensions();
-    GpuContext gpu(resources);
+    PlaceboGpuContext gpu(resources);
     const auto validationBaseline = vk.validationErrorCount();
     auto source = fixedSource(size[0], size[1]);
     ASSERT_TRUE(source);
@@ -113,7 +114,7 @@ TEST_P(ColorGradePerformanceTest, FullPipelineColdAndFiveWarmFramesReportApiWall
     std::vector<double> cold, warm;
     for (int trial = 0; trial < 3; ++trial) {
         RenderEngine renderer;
-        ASSERT_TRUE(renderer.initialize(gpu.plGpu(), gpu.plVulkan(), nullptr, nullptr, &error)) << error;
+        ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(renderer, gpu.plGpu(), gpu.plVulkan(), nullptr, nullptr, &error)) << error;
         const auto measure = [&](int64_t frame, std::vector<double>& samples) {
             const auto begin = Clock::now();
             auto result = renderer.render(plan, frame, source, &error);

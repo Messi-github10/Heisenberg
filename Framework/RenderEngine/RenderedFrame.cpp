@@ -1,8 +1,8 @@
-#include "RenderedFrame.hpp"
+#include "Interop/FrameAccess.hpp"
 #include <ResourceSystem/ResourceSystem.hpp>
-#include <ResourceSystem/Vulkan/VulkanContext.hpp>
-#include <Platform/Vulkan/VulkanImageResource.hpp>
-#include <Platform/Vulkan/VulkanQueueSync.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImageResource.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <algorithm>
 #include <mutex>
 #include <stdexcept>
@@ -10,7 +10,7 @@
 
 namespace heisenberg::renderer {
 using namespace effects;
-using namespace heisenberg::platform;
+using namespace heisenberg::vulkan;
 
 namespace {
 void require(bool ok, const char* message) {
@@ -63,26 +63,30 @@ struct RenderedFrame::Storage {
 
 };
 
-RenderedFrame::RenderedFrame(const VulkanImageContext& context, VkExtent2D extent,
+RenderedFrame FrameAccess::create(const VulkanImageContext& context, VkExtent2D extent,
                              VkImageUsageFlags usage, GraphImageContract contract,
                              int64_t position, AVRational timeBase)
-    : storage_(std::make_shared<Storage>(context)) {
-    require(storage_->resource.ensure(extent, usage, contract), "Cannot allocate renderer RGBA16F image");
-    storage_->position = position;
-    storage_->metadata.timeBase = timeBase;
+{
+    RenderedFrame frame;
+    auto& storage = frame.storage_;
+    storage = std::make_shared<RenderedFrame::Storage>(context);
+    require(storage->resource.ensure(extent, usage, contract), "Cannot allocate renderer RGBA16F image");
+    storage->position = position;
+    storage->metadata.timeBase = timeBase;
+    return frame;
 }
 
-VulkanSyncPoint RenderedFrame::completionSignal() const {
-    return {storage_->completion, 1};
+VulkanSyncPoint FrameAccess::completionSignal(const RenderedFrame& frame) {
+    return {frame.storage_->completion, 1};
 }
 
 void RenderedFrame::publish() {
     storage_->resource.setLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    storage_->ready = completionSignal();
+    storage_->ready = FrameAccess::completionSignal(*this);
 }
 
 void RenderedFrame::complete() {
-    const auto point = completionSignal();
+    const auto point = FrameAccess::completionSignal(*this);
     VkSemaphoreSignalInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
     signal.semaphore = point.semaphore;
     signal.value = point.value;
@@ -97,11 +101,17 @@ RenderedFrame::operator bool() const {
     return storage_ && storage_->resource.ref().valid();
 }
 
-VulkanImageRef RenderedFrame::image() const {
+VulkanImageRef FrameAccess::image(const RenderedFrame& frame) {
+    const auto& storage_ = frame.storage_;
     return storage_ ? storage_->resource.ref(storage_->ready) : VulkanImageRef{};
 }
 
-VulkanImageContext RenderedFrame::readbackContext() const { return storage_->context; }
+VulkanImageContext FrameAccess::readbackContext(const RenderedFrame& frame) { return frame.storage_->context; }
+
+RenderedFrame::Extent RenderedFrame::extent() const {
+    const auto size = FrameAccess::image(*this).extent;
+    return {size.width, size.height};
+}
 
 int64_t RenderedFrame::position() const {
     return storage_ ? storage_->position : 0;
@@ -116,7 +126,8 @@ const ColorOutputRequest& RenderedFrame::outputSelectionMetadata() const {
     return storage_ ? storage_->metadata.outputSelection : empty;
 }
 
-void RenderedFrame::release(VulkanSyncPoint done) const {
+void FrameAccess::release(const RenderedFrame& frame, VulkanSyncPoint done) {
+    const auto& storage_ = frame.storage_;
     if (!storage_ || !done.valid()) return;
     std::lock_guard lock(storage_->mutex);
     auto& consumers = storage_->consumers;

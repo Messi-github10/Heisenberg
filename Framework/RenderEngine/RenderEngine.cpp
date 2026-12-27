@@ -1,21 +1,23 @@
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboSession.hpp>
+#include <RenderEngine/Interop/FrameAccess.hpp>
 #include <MultiMedia/Video/PooledFrame.hpp>
-#include <ResourceSystem/Vulkan/VulkanContext.hpp>
-#include <ResourceSystem/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
 #include <Utiles/Performance/IPerformance.hpp>
 #include "RenderEngine.hpp"
+#include "Backend/RenderBackendAccess.hpp"
 #include <ResourceSystem/ResourceSystem.hpp>
-#include <Platform/Vulkan/ReadbackMemory.hpp>
+#include <RenderEngine/Readback/ReadbackMemory.hpp>
 #include "Color/ColorConfiguration.hpp"
 #include "Color/ColorSpaceUtils.hpp"
 #include <Composition/EffectGraph/EffectGraph.hpp>
-#include <Platform/Vulkan/VulkanImageResource.hpp>
-#include "PlaceboRenderer.hpp"
+#include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImageResource.hpp>
+#include "Backend/LibPlacebo/PlaceboRenderer.hpp"
 #include "Presentation/SwapChain.hpp"
 #include "Presentation/VideoPresenter.hpp"
-#include <Platform/GpuContext.hpp>
-#include <Platform/D3D11/D3D11Context.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
 #include <wrl/client.h>
-#include <Platform/Vulkan/VulkanContext.hpp>
 #include "FrameGraph.hpp"
 #include <Composition/EffectGraph/EffectManifest.hpp>
 #include "MultithreadedRendering/RenderSnapshot/RenderSnapshotBuilder.hpp"
@@ -27,9 +29,9 @@
 #include <Composition/Grade/GradeGpuPrograms.hpp>
 #include <Models/ClipAppearance.hpp>
 #include <Models/LayerGeometry.hpp>
-#include <Platform/Software/SoftwareContext.hpp>
-#include <Platform/D3D11/D3D11VulkanInterop.hpp>
-#include <Platform/Vulkan/VulkanQueueSync.hpp>
+#include <RenderEngine/ImageInput/SoftwareFrameUploader.hpp>
+#include <RenderEngine/Interop/D3D11VulkanInterop.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <Utiles/Logger/Logger.hpp>
 #include <volk.h>
 
@@ -53,7 +55,7 @@ extern "C" {
 namespace heisenberg::renderer {
 namespace {
 using namespace effects;
-using namespace heisenberg::platform;
+using namespace heisenberg::vulkan;
 constexpr VkImageUsageFlags imageUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
     | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
@@ -101,14 +103,14 @@ struct RenderEngine::Impl {
 
     // Declared first so all dependent resources die before the imported context.
     resource::DeviceLease renderLease,decodeLease;
-    std::unique_ptr<GpuContext> ownedContext;
+    std::shared_ptr<PlaceboGpuContext> contextLease;
     pl_gpu gpu = nullptr;
     pl_vulkan vulkan = nullptr;
     VulkanImageContext context;
     Microsoft::WRL::ComPtr<ID3D11Device> d3dDevice;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3dContext;
 
-    std::unique_ptr<SoftwareContext> software;
+    std::unique_ptr<SoftwareFrameUploader> software;
     std::unique_ptr<PlaceboRenderer> placeboRenderer;
     std::unique_ptr<VideoPresenter> presenter;
     std::unique_ptr<color::ColorConfiguration> colorPipeline;
@@ -210,7 +212,7 @@ struct RenderEngine::Impl {
     }
 
     RenderedFrame allocate(VkExtent2D extent, GraphImageContract contract, int64_t position, AVRational timeBase) {
-        return RenderedFrame(context, extent, imageUsage, contract, position, timeBase);
+        return FrameAccess::create(context, extent, imageUsage, contract, position, timeBase);
     }
 
     void commands(const std::function<void(VkCommandBuffer)>& record) {
@@ -244,7 +246,7 @@ struct RenderEngine::Impl {
     }
 
     void unpack(const pl_frame& input, RenderedFrame& output) {
-        const auto image = output.image();
+        const auto image = FrameAccess::image(output);
         auto texture = wrap(gpu, image);
         auto target = rgb(texture,image.extent.width,image.extent.height);
         auto source = input;
@@ -258,7 +260,7 @@ struct RenderEngine::Impl {
 
         // Hand off directly to the graph. Its import waits on this timeline.
         // The frame also owns the signal when recording is cancelled early.
-        const auto ready = output.completionSignal();
+        const auto ready = FrameAccess::completionSignal(output);
         pl_vulkan_hold_params hold{};
         hold.tex = texture;
         hold.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -283,21 +285,17 @@ RenderEngine::RenderEngine() : impl_(std::make_unique<Impl>()) {}
 
 RenderEngine::~RenderEngine() = default;
 
+resource::DeviceKey RenderEngine::deviceKey() const { return impl_->renderLease.key(); }
+
 bool RenderEngine::initialize(std::string* error) {
     try {
         auto lease = resource::applicationResources().videoDevice(resource::Api::Vulkan);
-        auto native = lease.value.context<VulkanContext>();
-        if (!native) throw std::runtime_error("Vulkan acquisition failed: " + lease.detail);
-        auto& vk = *native;
-        VulkanResources resources{vk.vkInstance(), vk.physicalDevice(), vk.device(),
-                                  vk.graphicsQueueFamily(), vk.graphicsQueue(), vk.getInstanceProcAddr()};
-        resources.enabledFeatures = vk.enabledDeviceFeatures();
-        resources.enabledExtensions = vk.enabledDeviceExtensions();
-        auto context = std::make_unique<GpuContext>(resources);
-        if (!initialize(context->plGpu(), context->plVulkan(), nullptr, nullptr, error))
+        if (!lease) throw std::runtime_error("Vulkan acquisition failed: " + lease.detail);
+        auto context = resource::borrowPlaceboGpu(lease.value);
+        if (!RenderBackendAccess::initialize(*this, context->plGpu(), context->plVulkan(), nullptr, nullptr, error))
             return false;
         impl_->renderLease = std::move(lease.value);
-        impl_->ownedContext = std::move(context);
+        impl_->contextLease = std::move(context);
         return true;
     } catch (const std::exception& e) {
         if (error) *error = e.what();
@@ -305,7 +303,8 @@ bool RenderEngine::initialize(std::string* error) {
     }
 }
 
-bool RenderEngine::initialize(pl_gpu gpu, pl_vulkan vk, ID3D11Device* device, ID3D11DeviceContext* context, std::string* error) {
+bool RenderBackendAccess::initialize(RenderEngine& engine, pl_gpu gpu, pl_vulkan vk, ID3D11Device* device, ID3D11DeviceContext* context, std::string* error) {
+    auto& impl_ = engine.impl_;
     if (impl_->gpu) {
         if (error) *error = "RenderEngine is already initialized";
         return false;
@@ -315,18 +314,18 @@ bool RenderEngine::initialize(pl_gpu gpu, pl_vulkan vk, ID3D11Device* device, ID
         auto nativeContext = VulkanContext::shared();
         auto& shared = *nativeContext;
         require(vk->device == VkDevice(shared.device()) && vk->queue_graphics.index == shared.graphicsQueueFamily(),
-                "RenderEngine needs the platform device and graphics queue for image sharing");
+                "RenderEngine needs the shared device and graphics queue for image sharing");
         impl_->gpu = gpu; impl_->vulkan = vk; impl_->owner = std::this_thread::get_id();
         impl_->context.instance = vk->instance; impl_->context.device = vk->device; impl_->context.physicalDevice = vk->phys_device; impl_->context.queueFamilyIndex = vk->queue_graphics.index;
         vkGetDeviceQueue(vk->device,vk->queue_graphics.index,0,&impl_->context.queue); impl_->d3dDevice = device; impl_->d3dContext = context;
-        impl_->software = std::make_unique<SoftwareContext>(gpu);
+        impl_->software = std::make_unique<SoftwareFrameUploader>(gpu);
         impl_->placeboRenderer = std::make_unique<PlaceboRenderer>(gpu);
         impl_->colorPipeline = std::make_unique<color::ColorConfiguration>();
         impl_->session = std::make_unique<RenderSession>();
         return true;
     } catch (const std::exception& e) {
         if (error) *error = e.what();
-        shutdown();
+        engine.shutdown();
         return false;
     }
 }
@@ -596,7 +595,13 @@ RenderedFrame RenderEngine::renderFrame(const RenderRequest& submitted, const Co
                 if (!importedOk) {
                     impl_->interops.erase(key);
                     hostTransfer = true;
-                } else working = graph.input(rhi::borrowD3D11(interop,imported), encoded);
+                } else {
+                    rhi::TextureDescriptor sharedDesc{{imported.extent.width, imported.extent.height, 1},
+                        rhi::Format::RGBA16F, rhi::Usage::Sampled | rhi::Usage::Storage};
+                    working = graph.input(rhi::borrowImage(imported, sharedDesc, [interop, imported](auto done) {
+                        interop->releaseFrame(imported, done);
+                    }), encoded);
+                }
             }
             if (hostTransfer) {
                 auto& resources = resource::applicationResources();
@@ -623,7 +628,7 @@ RenderedFrame RenderEngine::renderFrame(const RenderRequest& submitted, const Co
                 auto uploaded = impl_->software->uploadAvFrame(av);
                 require(uploaded != nullptr, "Cannot upload source frame");
                 impl_->unpack(*uploaded,unpacked);
-                working = graph.input(rhi::borrowImage(unpacked.image(),desc,[](auto) {}), encoded);
+                working = graph.input(rhi::borrowImage(FrameAccess::image(unpacked),desc,[](auto) {}), encoded);
             }
             if (impl_->renderLease) {
                 const bool hardware = hostTransfer || av->format==AV_PIX_FMT_D3D11;
@@ -710,7 +715,7 @@ RenderedFrame RenderEngine::renderFrame(const RenderRequest& submitted, const Co
                                double(request.targetFrame)*timeBase.num/timeBase.den};
         std::map<VkImage,Image> imported;
         for (const auto& [key,frame] : impl_->auxiliary) {
-            const auto ref = frame.image();
+            const auto ref = FrameAccess::image(frame);
             auto [it, fresh] = imported.try_emplace(ref.image);
             if (fresh) {
                 rhi::TextureDescriptor desc{{ref.extent.width,ref.extent.height,1},ref.contract.format,
@@ -732,7 +737,7 @@ RenderedFrame RenderEngine::renderFrame(const RenderRequest& submitted, const Co
         }
         const auto extent = graph.spec(result).texture.size;
         auto composite = impl_->allocate({extent.width,extent.height},contract,request.targetFrame,timeBase);
-        graph.renderTo(result,rhi::borrowDestination(composite.image(),graph.outputSpec(result).texture),impl_->cancelled);
+        graph.renderTo(result,rhi::borrowDestination(FrameAccess::image(composite),graph.outputSpec(result).texture),impl_->cancelled);
         composite.complete();
         std::erase_if(impl_->interops,[&](const auto& entry) { return !activeInterops.contains(entry.first); });
         impl_->checkCancellation();
@@ -749,17 +754,17 @@ RenderedFrame RenderEngine::renderFrame(const RenderRequest& submitted, const Co
 
 RenderedFrame RenderEngine::output(const RenderedFrame& input, const ColorOutputRequest& request, std::string* error) {
     try {
-        impl_->check(); impl_->checkCancellation(); require(input && !input.encoded() && input.image().contract == kWorkingImageContract, "Output requires ACEScg image");
+        impl_->check(); impl_->checkCancellation(); require(input && !input.encoded() && FrameAccess::image(input).contract == kWorkingImageContract, "Output requires ACEScg image");
         auto contract = kWorkingImageContract; contract.primaries = effects::ColorPrimaries::unknown; contract.transfer = effects::ColorTransfer::unknown;
-        auto frame = impl_->allocate(input.image().extent,contract,input.position(),input.metadata().timeBase);
+        auto frame = impl_->allocate(FrameAccess::image(input).extent,contract,input.position(),input.metadata().timeBase);
         ColorOutputRequest resolved;
         FrameGraph graph(*impl_->session);
-        auto extent = input.image().extent;
-        auto source = graph.input(rhi::borrowImage(input.image(),
+        auto extent = FrameAccess::image(input).extent;
+        auto source = graph.input(rhi::borrowImage(FrameAccess::image(input),
             {{extent.width,extent.height,1},rhi::Format::RGBA16F,rhi::Usage::Sampled},[](auto) {}),
             {color::kWorkingSpace,rg::AlphaMode::Straight});
         auto result = impl_->appendOutput(graph,source,request,input.metadata().finishedRec709,resolved);
-        graph.renderTo(result,rhi::borrowDestination(frame.image(),graph.spec(result).texture),impl_->cancelled);
+        graph.renderTo(result,rhi::borrowDestination(FrameAccess::image(frame),graph.spec(result).texture),impl_->cancelled);
         frame.complete();
         impl_->checkCancellation();
         frame.metadata().encoded = true;
@@ -778,10 +783,10 @@ std::shared_ptr<AVFrame> RenderEngine::download(
         impl_->check();
         impl_->checkCancellation();
         require(static_cast<bool>(input), "Download needs owned frame");
-        impl_->waitGpu(input.image().ready);
+        impl_->waitGpu(FrameAccess::image(input).ready);
         impl_->checkCancellation();
 
-        const auto image = input.image();
+        const auto image = FrameAccess::image(input);
         const VkDeviceSize bytes =
             static_cast<VkDeviceSize>(image.extent.width) * image.extent.height * 8;
 
@@ -895,7 +900,7 @@ bool RenderEngine::setExternalInput(uint64_t id, uint32_t index, RenderedFrame f
         return true;
     }
     auto& d = *node->extension;
-    auto ref = frame.image();
+    auto ref = FrameAccess::image(frame);
     if (frame.encoded() || ref.contract != kWorkingImageContract ||
         (d.width && d.width != ref.extent.width) || (d.height && d.height != ref.extent.height)) return false;
     impl_->auxiliary[{id,index}] = std::move(frame);

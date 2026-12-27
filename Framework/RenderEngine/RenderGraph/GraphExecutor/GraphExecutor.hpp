@@ -14,10 +14,10 @@ struct GraphRequest {
     std::vector<hw::Readback> readbacks;
 };
 
-// Render thread owns the pool and cache. Only the returned work runs on workers.
+// Render thread borrows the driver pool and owns the plan cache. Only the returned work runs on workers.
 class GraphExecutor {
 public:
-    explicit GraphExecutor(hw::DriverApi& api) : api_(api), pool_(api) {}
+    explicit GraphExecutor(hw::DriverApi& api);
     std::shared_ptr<GraphResources> bind(GraphRequest&);
     // Execute a graph whose imported images must be returned in the same
     // recording. Only the external provider owns the resulting pixels.
@@ -28,7 +28,7 @@ public:
 private:
     std::shared_ptr<GraphResources> bindImpl(GraphRequest&, bool singleBatch);
     hw::DriverApi& api_;
-    gpu::ResourcePool pool_;
+    gpu::ResourcePoolLease pool_;
     GraphPlanCache cache_;
 };
 

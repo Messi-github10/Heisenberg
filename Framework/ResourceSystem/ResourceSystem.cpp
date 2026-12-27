@@ -1,32 +1,14 @@
 #include <Utiles/Performance/IPerformance.hpp>
 #include "ResourceSystem.hpp"
-#include "Vulkan/VulkanContext.hpp"
-#include "Vulkan/MemoryAllocator/MemoryAllocator.hpp"
-#include "D3D11/D3D11Context.hpp"
+#include <condition_variable>
 #include <algorithm>
 #include <stdexcept>
 
 namespace heisenberg::resource {
-using namespace renderer;
-namespace {
-Native create(const DeviceInfo& info, DeviceKey key, const ResourceBudget& budget) {
-    if (key.api == Api::D3D11) {
-        auto context = std::make_shared<D3D11Context>(info.id, key.generation);
-        context->createDevice();
-        auto identity = context->identity();
-        if (!identity.valid || identity.adapter != info.id)
-            throw std::runtime_error("D3D11 adapter validation failed");
-        return context;
-    }
-    auto context = VulkanContext::shared();
-    context->createDevice(info.uuid);
-    context->allocator(&budget, info.id);
-    return context;
-}
-} // namespace
-ResourceSystem::ResourceSystem(ResourceConfig config)
+ResourceSystem::ResourceSystem(ResourceConfig config, std::unique_ptr<IDeviceProvider> provider)
     : config_(config), cpu_(budget_, config.cacheLimit),
-      manager_([this](auto& d, auto k) { return create(d, k, budget_); }) {
+      provider_(std::move(provider)),
+      manager_([this](auto& d, auto k) { return provider_ ? provider_->create(d, k, budget_) : Native{}; }) {
     budget_.configure({}, config.cpuLimit);
     budget_.configure({Kind::EncodeSlots}, config.encodeSlots);
     budget_.configure({Kind::RenderSlots}, config.renderSlots);
@@ -34,28 +16,25 @@ ResourceSystem::ResourceSystem(ResourceConfig config)
 ResourceSystem::~ResourceSystem() {
     shutdown();
 }
-namespace {
-std::atomic<ResourceSystem*> host{};
-}
-ApplicationResources::ApplicationResources(ResourceSystem& system) {
-    ResourceSystem* empty = nullptr;
-    if (!host.compare_exchange_strong(empty, &system))
-        throw std::logic_error("Application resources already bound");
-}
-ApplicationResources::~ApplicationResources() {
-    host.store(nullptr);
-}
-ResourceSystem& applicationResources() {
-    if (auto* owner = host.load()) return *owner;
-    static ResourceSystem resources;
-    return resources;
+void ResourceSystem::monitor(std::stop_token stop) {
+    auto tick = [this](bool changed) {
+        if (closed_) return false;
+        if (changed && devices().version) start();
+        sample();
+        return !closed_;
+    };
+    if (provider_) return provider_->monitor(stop, config_.interval, tick);
+    std::mutex mutex;
+    std::condition_variable_any wake;
+    std::unique_lock lock(mutex);
+    while (!stop.stop_requested() && tick(false))
+        wake.wait_for(lock, stop, std::max(config_.interval, std::chrono::milliseconds(1)), [] { return false; });
 }
 Devices ResourceSystem::start(bool validation) {
     std::unique_lock lock(enumeration_);
     DeviceKey removed;
     if (!closed_) {
-        vulkan_ = VulkanContext::shared();
-        auto items = enumerateAdapters(validation);
+        auto items = provider_ ? provider_->enumerate(validation) : std::vector<DeviceInfo>{};
         for (auto& d : items) {
             budget_.configure({Kind::DecodeSlots, d.id}, config_.decodeSlots);
             budget_.configure({Kind::Local, d.id}, config_.gpuLimit);
@@ -67,7 +46,7 @@ Devices ResourceSystem::start(bool validation) {
         if (previous.generation && !activeVulkan_) {
             // The old lease no longer grants access. Freeze the native queues
             // through our generation owner before notifying presentation.
-            vulkan_->retire();
+            provider_->retire();
             activeVulkan_ = {};
             removed = previous;
             lost_.insert({previous.id, previous.api});
@@ -102,9 +81,8 @@ Result<DeviceLease> ResourceSystem::acquire(DeviceId id, Api api, const Request&
         if (request.stop.stop_requested()) return {{}, Error::Cancelled};
         if (api == Api::Vulkan) {
             std::lock_guard lock(enumeration_);
-            if (vulkan_ && vulkan_.use_count() > 1)
+            if (provider_ && !provider_->resetIfIdle())
                 return {{}, Error::DeviceLost, "Previous Vulkan generation still in use"};
-            vulkan_.reset();
         }
         try {
             start();
@@ -113,10 +91,9 @@ Result<DeviceLease> ResourceSystem::acquire(DeviceId id, Api api, const Request&
         }
     }
     auto result = manager_.acquire(id, api, request);
-    if (result && api == Api::D3D11) {
-        auto ctx = result.value.context<D3D11Context>();
-        if (!ctx || !ctx->identity().valid) {
-            reportFailure(result.value.key(), ctx ? ctx->removedReason() : 0, "GetDeviceRemovedReason");
+    if (result && provider_) {
+        if (auto error = provider_->failure(result.value)) {
+            reportFailure(result.value.key(), *error, "Device status");
             return {{}, Error::DeviceLost};
         }
     }
@@ -172,7 +149,7 @@ Result<DeviceLease> ResourceSystem::videoDevice(Api api, bool validation) {
 void ResourceSystem::sample() {
     if (closed_) return;
     PERF_SCOPE("Resource.Memory");
-    monitor_.refresh(budget_);
+    monitor_.refresh(budget_, provider_.get());
     auto accounts = budget_.snapshot();
     auto state = monitor_.snapshot();
     const bool lowRam = state.availableRam && state.availableRam < config_.cacheLimit;
@@ -208,12 +185,9 @@ Snapshot ResourceSystem::snapshot() {
         result.lastInput = lastInput_;
         result.lastTransfer = lastTransfer_;
     }
-    if (auto ctx = lease.context<VulkanContext>()) {
-        try {
-            result.heaps = ctx->allocator().statsReader()(false);
-            result.vulkan = lease.key();
-        } catch (const std::logic_error&) { /* retired during capture */
-        }
+    if (lease && provider_) {
+        result.heaps = provider_->statistics(lease);
+        if (result.heaps) result.vulkan = lease.key();
     }
     return result;
 }
@@ -229,12 +203,10 @@ bool ResourceSystem::reportVulkanLoss(int64_t code, std::string stage) {
 bool ResourceSystem::reportFailure(DeviceKey k, int64_t code, std::string stage) {
     {
         std::lock_guard lock(failures_);
-        auto context = k.api == Api::Vulkan && activeVulkan_.key() == k
-                           ? activeVulkan_.context<VulkanContext>()
-                           : nullptr;
+        const bool active = activeVulkan_ && activeVulkan_.key() == k;
         if (!manager_.invalidate(k)) return false;
-        if (context) {
-            context->retire();
+        if (active) {
+            provider_->retire();
             activeVulkan_ = {};
         }
         lost_.insert({k.id, k.api});
@@ -253,7 +225,7 @@ std::map<DeviceKey, size_t> ResourceSystem::shutdown(Deadline deadline) {
     }
     auto report = manager_.shutdown(deadline);
     std::lock_guard lock(enumeration_);
-    vulkan_.reset();
+    if (provider_) provider_->shutdown();
     return report;
 }
 } // namespace heisenberg::resource

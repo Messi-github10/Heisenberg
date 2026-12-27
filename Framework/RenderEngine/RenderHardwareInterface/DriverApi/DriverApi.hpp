@@ -1,19 +1,23 @@
 #pragma once
 #include "../Driver/DriverFactory.hpp"
+#include <ResourceSystem/Interface/IResourceBackend.hpp>
 #include <ThreadSystem/ThreadManager/ThreadManager.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 
 // Single producer. The application owner starts the driver, then hands the
 // API to the render thread. Stop recording before ThreadManager shutdown.
-class DriverApi {
+class DriverApi : public resource::gpu::IResourceBackend {
 public:
     DriverApi(ThreadManager& manager, uint64_t instance, DriverConfig config = {});
     // Split startup for an externally managed driver entry. Wait before recording.
     explicit DriverApi(DriverConfig config);
     ThreadEntry entry();
     void waitReady();
-    ~DriverApi();
+    ~DriverApi() override;
+    resource::gpu::UploadedTexture uploadTexture(TextureDescriptor, std::string,
+                                                std::shared_ptr<const Bytes>) override;
+    uint64_t bufferAlignment(Usage) const override;
     DriverApi(const DriverApi&) = delete;
     DriverApi& operator=(const DriverApi&) = delete;
 

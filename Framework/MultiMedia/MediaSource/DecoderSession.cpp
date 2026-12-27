@@ -222,7 +222,7 @@ void DecoderSession::openVideo(const Context& context) {
     const auto& selected = stream(info_.videoStream);
     video_.hardware = config_.hardware && info_.fallback.empty();
     if (video_.hardware) {
-        const auto id = decoder::D3D11Decoder::supports(selected) ? device_() : renderer::D3D11Context::Identity{};
+        const auto id = decoder::D3D11Decoder::supports(selected) ? device_() : VideoDeviceIdentity{};
         info_.deviceGeneration = id.generation;
         info_.adapter = id.adapter;
         const int code = id.valid && (!config_.deviceGeneration || config_.deviceGeneration == id.generation)

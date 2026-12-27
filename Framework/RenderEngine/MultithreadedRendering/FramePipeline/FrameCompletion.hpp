@@ -1,6 +1,6 @@
 #pragma once
 #include "../DriverThread/FrameSubmission.hpp"
-#include <RenderEngine/GpuResourceManagement/ResourceLifetime/ResourcePointer.hpp>
+#include <ResourceSystem/Lifetime/ResourcePointer.hpp>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/ResourceInfo.hpp>
 #include <Common/VideoFrame.hpp>
 #include <functional>
@@ -14,7 +14,7 @@ enum class FrameStatus { Succeeded, Expired, Cancelled, Failed };
 struct FrameOutput {
     std::shared_ptr<const VideoFrame> image;
     hw::Texture texture;
-    GpuResourceManagement::ResourcePointer<const hw::ResourceInfo> hold;
+    resource::gpu::ResourcePointer<const hw::ResourceInfo> hold;
     std::vector<heisenberg::RenderGraph::GraphOutput> graphOutputs;
 };
 

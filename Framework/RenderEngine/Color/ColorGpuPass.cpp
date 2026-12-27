@@ -1,18 +1,18 @@
 #include "ColorPipeline.hpp"
 #include "../FrameGraph.hpp"
 #include "../RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp"
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <mutex>
 
 namespace heisenberg::renderer::color {
 
 struct ColorGpuPass::Impl {
-    platform::VulkanImageContext context;
+    vulkan::VulkanImageContext context;
     std::mutex mutex;
     std::function<bool()> cancellation;
     RenderSession session{kProgramCacheCapacity};
 
-    explicit Impl(platform::VulkanImageContext c) : context(c) {
+    explicit Impl(vulkan::VulkanImageContext c) : context(c) {
         auto nativeContext = VulkanContext::shared();
         auto& shared = *nativeContext;
         if (c.device != VkDevice(shared.device()) || c.queue != VkQueue(shared.graphicsQueue()) ||
@@ -24,7 +24,7 @@ struct ColorGpuPass::Impl {
     }
 };
 
-ColorGpuPass::ColorGpuPass(platform::VulkanImageContext c) : impl_(std::make_unique<Impl>(c)) {}
+ColorGpuPass::ColorGpuPass(vulkan::VulkanImageContext c) : impl_(std::make_unique<Impl>(c)) {}
 ColorGpuPass::~ColorGpuPass() = default;
 void ColorGpuPass::setCancellation(std::function<bool()> cancellation) {
     std::lock_guard lock(impl_->mutex);
@@ -37,8 +37,8 @@ ColorGpuCacheStats ColorGpuPass::cacheStats() const {
             stats.evictions, impl_->session.programCount()};
 }
 
-platform::VulkanSyncPoint ColorGpuPass::execute(const GpuProgram& program,
-    const platform::VulkanImageRef& input, const platform::VulkanImageRef& output) {
+vulkan::VulkanSyncPoint ColorGpuPass::execute(const GpuProgram& program,
+    const vulkan::VulkanImageRef& input, const vulkan::VulkanImageRef& output) {
     std::lock_guard lock(impl_->mutex);
     const auto& context = impl_->context;
     impl_->checkCancellation();
@@ -62,7 +62,7 @@ platform::VulkanSyncPoint ColorGpuPass::execute(const GpuProgram& program,
                                         format(input.vkFormat),rhi::Usage::Sampled};
     auto image = graph.input(rhi::borrowSynchronous(input,source,false),{});
     auto result = graph.color(image,program,{},format(output.vkFormat),rhi::Usage::Storage);
-    auto done = std::make_shared<platform::VulkanSyncPoint>();
+    auto done = std::make_shared<vulkan::VulkanSyncPoint>();
     auto target = graph.spec(result).texture;
     impl_->checkCancellation();
     graph.renderTo(result,rhi::borrowSynchronous(output,target,true,
@@ -71,15 +71,15 @@ platform::VulkanSyncPoint ColorGpuPass::execute(const GpuProgram& program,
 }
 
 ColorPipeline::ColorPipeline() = default;
-ColorPipeline::ColorPipeline(platform::VulkanImageContext context, const std::string& id)
+ColorPipeline::ColorPipeline(vulkan::VulkanImageContext context, const std::string& id)
     : ColorConfiguration(id), gpu_(std::make_unique<ColorGpuPass>(context)) {}
 ColorPipeline::~ColorPipeline() = default;
 void ColorPipeline::setCancellation(std::function<bool()> cancellation) {
     if (gpu_) gpu_->setCancellation(std::move(cancellation));
 }
 
-platform::VulkanSyncPoint ColorPipeline::executeSpace(const platform::VulkanImageRef& input,
-    const platform::VulkanImageRef& output, const std::string& source,
+vulkan::VulkanSyncPoint ColorPipeline::executeSpace(const vulkan::VulkanImageRef& input,
+    const vulkan::VulkanImageRef& output, const std::string& source,
     const std::string& destination, std::string* error) {
     try {
         if (!gpu_) throw std::runtime_error("ColorPipeline has no Vulkan context; CPU is not a GPU fallback");
@@ -88,8 +88,8 @@ platform::VulkanSyncPoint ColorPipeline::executeSpace(const platform::VulkanImag
         return ready;
     } catch (const std::exception& ex) { if (error) *error = ex.what(); return {}; }
 }
-platform::VulkanSyncPoint ColorPipeline::executeDisplay(const platform::VulkanImageRef& input,
-    const platform::VulkanImageRef& output, const std::string& source,
+vulkan::VulkanSyncPoint ColorPipeline::executeDisplay(const vulkan::VulkanImageRef& input,
+    const vulkan::VulkanImageRef& output, const std::string& source,
     const std::string& display, const std::string& view, std::string* error) {
     try {
         if (!gpu_) throw std::runtime_error("ColorPipeline has no Vulkan context; CPU is not a GPU fallback");

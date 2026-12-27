@@ -1,6 +1,7 @@
+#include <RenderEngine/Interop/FrameAccess.hpp>
 #include "VideoPresenter.hpp"
 #include "SwapChain.hpp"
-#include <RenderEngine/PlaceboRenderer.hpp>
+#include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
 #include <Utiles/Logger/Logger.hpp>
 #include <utility>
 
@@ -151,7 +152,7 @@ bool VideoPresenter::presentFrame(const RenderedFrame& frame, PlaceboRenderer& b
     pl_color_space sourceColor{};
     if (!outputColorSpace(frame.outputSelectionMetadata(), sourceColor))
         return fail(nullptr, "unsupported/unknown RenderedFrame output encoding");
-    const auto image = frame.image();
+    const auto image = FrameAccess::image(frame);
     pl_vulkan_wrap_params wp{}; wp.image = image.image; wp.width = image.extent.width; wp.height = image.extent.height; wp.format = image.vkFormat; wp.usage = image.usage;
     auto sourceTexture = pl_vulkan_wrap(impl_->gpu,&wp); if (!sourceTexture) return false;
     pl_vulkan_release_params release{}; release.tex = sourceTexture; release.layout = image.layout; release.qf = image.queueFamilyIndex;

@@ -1,6 +1,6 @@
 #pragma once
-#include "BufferDescriptor.hpp"
-#include "TextureDescriptor.hpp"
+#include <ResourceSystem/Interface/BufferDescriptor.hpp>
+#include <ResourceSystem/Interface/TextureDescriptor.hpp>
 #include "SamplerDescriptor.hpp"
 #include "Program.hpp"
 #include <variant>

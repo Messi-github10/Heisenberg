@@ -1,4 +1,5 @@
 #pragma once
+#include "BudgetPolicy.hpp"
 #include "../ResourceTypes.hpp"
 #include <map>
 
@@ -11,7 +12,7 @@ struct Domain {
     auto operator<=>(const Domain&) const = default;
 };
 using Batch = std::map<Domain, uint64_t>;
-enum class Pressure { Normal, Elevated, Critical };
+using Pressure = gpu::Pressure;
 struct Account {
     uint64_t cap = UINT64_MAX, margin{}, pending{}, tracked{}, peak{}, growth{}, sequence{};
     std::optional<uint64_t> budget, usage;

@@ -13,7 +13,28 @@
 - 不提供参数时自动选卡。解码参数约束硬解，播放菜单仍能关闭硬解。编码器沿用导出目标指定的后端和适配器。
 - `--no-host-transfer` 禁止硬解到渲染之间的主存中转。明确指定的异卡组合没有可用路径时返回 `NoTransferPath`。软件帧上传与硬件帧回读分别显示。硬解底层纹理大于可见区时，先在同一块 GPU 上复制可见区域，避免填充区改变采样坐标。
 - 同时允许多个 D3D11 适配器和一个活动 Vulkan 逻辑设备。只在有效 LUID 唯一匹配、节点掩码为 1 时合并。Vulkan-only 设备使用 UUID 派生的运行期 ID。选择结果是候选，业务层仍须验证首帧、呈现及编码结果。
-- `DeviceLease` 及其导出的类型化上下文都持有原代。已失效的引用不能重新提交。Vulkan 的原生客户端仍有全局分发调用，因此旧代的客户端和分配必须全部归还，才能取得下一代。旧平台头保留为兼容入口。新调用方应通过资源服务取得设备。
+- `DeviceLease` 及其导出的类型化上下文都持有原代。已失效的引用不能重新提交。Vulkan 的原生客户端仍有全局分发调用，因此旧代的客户端和分配必须全部归还，才能取得下一代。调用方通过资源服务取得设备。
+
+## 模块职责
+
+| 目录 | 职责 |
+| --- | --- |
+| `ResourceSystem/Device` | 设备选择、租约、代次与失效协调。通过 `IDeviceProvider` 调用设备实现 |
+| `ResourceSystem/Budget`、`Software`、`Monitor` | 内存与并发额度、CPU 缓冲池、统计汇总和压力通知 |
+| `ResourceSystem/Runtime` | 设备提供者、DXGI 枚举与预算通知、D3D11 和 Vulkan 设备、队列同步、VMA 与 libplacebo 会话 |
+| `ResourceSystem/Pool`、`Memory`、`Streaming` | 按驱动隔离的纹理和缓冲区池、回读槽位、环形缓冲区与驻留缓存 |
+| `ResourceSystem/Lifetime`、`Interface` | 外部图像租约、延迟回收、句柄与完成凭证、录制接口 |
+| `RenderEngine/RenderHardwareInterface/Driver` | 驱动对象登记、在途引用、上传命令与提交完成通知 |
+| `RenderEngine/RenderGraph/TransientAllocator` | 根据 Pass 依赖规划临时资源复用和别名 |
+| `RenderEngine/Backend/LibPlacebo` | 借用会话渲染器执行图像处理 |
+| `RenderEngine/Interop`、`ImageInput` | FFmpeg 硬件设备绑定、纹理校验、跨 API 同步和软件帧上传 |
+| `RenderEngine/Readback` | 录制回读指令，等待完成并映射结果 |
+
+资源池和提交生命周期见 [GPU 资源管理](GpuResources.md)。
+
+桌面程序用 `ResourceSystem(config, renderer::createGpuDeviceProvider())` 注入设备实现。独立调用 `applicationResources()` 的客户端链接 `HeisenbergGpuRuntime`，使用带 GPU 提供者的进程默认实例。直接构造不带提供者的 `ResourceSystem` 只管理 CPU 和预算，设备列表为空。
+
+`HeisenbergResourceSystem` 不链接图形 SDK。渲染、预览和导出调用 `RenderEngine::initialize()`，渲染结果通过 `RenderedFrame::extent()` 查询尺寸。原生上下文注入和图像访问仅供渲染实现与后端集成测试使用。
 
 ## 内存与释放
 

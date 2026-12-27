@@ -21,7 +21,7 @@ target_include_directories(MainApp PRIVATE
 
 target_link_libraries(MainApp PRIVATE
     HeisenbergFramework HeisenbergUtiles
-    spdlog ffmpeg libplacebo vulkan volk
+    spdlog ffmpeg
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Concurrent
 )
 

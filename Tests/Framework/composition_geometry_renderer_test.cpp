@@ -1,10 +1,12 @@
+#include <RenderEngine/Backend/RenderBackendAccess.hpp>
+#include <RenderEngine/Interop/FrameAccess.hpp>
 #include <Composition/CompositionPlan.hpp>
 #include <Composition/Grade/GradeCompiler.hpp>
 #include <Models/ClipAppearance.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
-#include <Platform/GpuContext.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>
@@ -193,7 +195,7 @@ CompositionPlan animationPlan(const Clip& clip) {
 
 class CompositionGeometryRendererTest : public testing::Test {
 protected:
-    std::unique_ptr<GpuContext> gpu;
+    std::unique_ptr<PlaceboGpuContext> gpu;
     std::unique_ptr<RenderEngine> renderer;
     std::string error;
     uint64_t validationBaseline = 0;
@@ -209,10 +211,10 @@ protected:
             resources.graphicsQueue = context.graphicsQueue(); resources.getProcAddr = context.getInstanceProcAddr();
             resources.enabledFeatures = context.enabledDeviceFeatures();
             resources.enabledExtensions = context.enabledDeviceExtensions();
-            gpu = std::make_unique<GpuContext>(resources);
+            gpu = std::make_unique<PlaceboGpuContext>(resources);
         } catch (const std::exception& e) { GTEST_SKIP() << "No Vulkan GPU: " << e.what(); }
         renderer = std::make_unique<RenderEngine>();
-        ASSERT_TRUE(renderer->initialize(gpu->plGpu(),gpu->plVulkan(),nullptr,nullptr,&error)) << error;
+        ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(*renderer, gpu->plGpu(),gpu->plVulkan(),nullptr,nullptr,&error)) << error;
     }
     void TearDown() override {
         renderer.reset(); gpu.reset();
@@ -222,7 +224,7 @@ protected:
         auto plan = makePlan(w,h,clip);
         auto result = renderer->render(plan,0,source.frame,&error);
         if (!result) { ADD_FAILURE() << error; return {}; }
-        EXPECT_EQ(result.image().contract,effects::kWorkingImageContract);
+        EXPECT_EQ(heisenberg::renderer::FrameAccess::image(result).contract,effects::kWorkingImageContract);
         EXPECT_FALSE(result.encoded());
         return renderer->download(result,DownloadFormat::RgbaFloat,&error);
     }
@@ -493,7 +495,7 @@ TEST_F(CompositionGeometryRendererTest, AnimatedPublishedWorkingAndOutputLeasesS
     auto plan = animationPlan(animatedAppearance("smooth"));
     auto working = renderer->render(plan,13,source.frame,&error); ASSERT_TRUE(working) << error;
     auto published = working; working = {};
-    const auto imageIdentity = published.image().image;
+    const auto imageIdentity = heisenberg::renderer::FrameAccess::image(published).image;
     auto before = renderer->download(published,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(before);
     auto encoded = renderer->output(published,{},&error); ASSERT_TRUE(encoded) << error;
     EXPECT_TRUE(encoded.encoded());
@@ -507,8 +509,8 @@ TEST_F(CompositionGeometryRendererTest, AnimatedPublishedWorkingAndOutputLeasesS
     ASSERT_TRUE(renderer->render(plan,13,source.frame,&error)) << error;
     auto after = renderer->download(published,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(after);
     auto encodedAfter = renderer->download(encoded,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(encodedAfter);
-    EXPECT_EQ(published.image().image,imageIdentity);
-    EXPECT_TRUE(published.image().ready.valid());
+    EXPECT_EQ(heisenberg::renderer::FrameAccess::image(published).image,imageIdentity);
+    EXPECT_TRUE(heisenberg::renderer::FrameAccess::image(published).ready.valid());
     const auto expectedClip = appearanceReference(animatedAppearance("smooth"),6,"smooth");
     for (int y=0;y<80;++y) for (int x=0;x<96;++x) {
         EXPECT_EQ(pixel(*before,x,y),pixel(*after,x,y));
@@ -536,7 +538,7 @@ TEST_F(CompositionGeometryRendererTest, ImmutableAppearanceCacheSwitchesSnapshot
     request.targetFrame = 13;
     auto published = renderer->render(request,&error); ASSERT_TRUE(published) << error;
     auto before = renderer->download(published,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(before);
-    const auto identity = published.image().image;
+    const auto identity = heisenberg::renderer::FrameAccess::image(published).image;
     for (const int local : {0,4,10,18,6}) {
         request.targetFrame = 7+local;
         auto frame = renderer->render(request,&error); ASSERT_TRUE(frame) << error;
@@ -590,7 +592,7 @@ TEST_F(CompositionGeometryRendererTest, ImmutableAppearanceCacheSwitchesSnapshot
     auto repaired = renderer->render(request,&error); ASSERT_TRUE(repaired) << error;
     ASSERT_NO_FATAL_FAILURE(checkPixels(repaired,appearanceReference(smooth,6,"smooth")));
     auto after = renderer->download(published,DownloadFormat::RgbaFloat,&error); ASSERT_TRUE(after);
-    EXPECT_EQ(published.image().image,identity); EXPECT_TRUE(published.image().ready.valid());
+    EXPECT_EQ(heisenberg::renderer::FrameAccess::image(published).image,identity); EXPECT_TRUE(heisenberg::renderer::FrameAccess::image(published).ready.valid());
     for (int y=0;y<80;++y) for (int x=0;x<96;++x)
         EXPECT_EQ(pixel(*before,x,y),pixel(*after,x,y));
 }

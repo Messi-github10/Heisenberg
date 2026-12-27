@@ -1,8 +1,12 @@
+#include <ResourceSystem/ResourceSystem.hpp>
 #include "GraphExecutor.hpp"
 #include <algorithm>
 #include <RenderEngine/RenderCommandSystem/CommandExecutor/CommandExecutor.hpp>
 
 namespace heisenberg::RenderGraph {
+GraphExecutor::GraphExecutor(hw::DriverApi& api)
+    : api_(api), pool_(resource::applicationResources().borrowPool(api)) {}
+
 
 std::shared_ptr<GraphResources> GraphExecutor::bind(GraphRequest& request) {
     return bindImpl(request, false);
@@ -40,10 +44,10 @@ std::shared_ptr<GraphResources> GraphExecutor::bindImpl(GraphRequest& request, b
             }
             resources->pipelines_.push_back(std::move(pin));
         }
-        resources->bind(api_,pool_,singleBatch);
+        resources->bind(api_,pool_.get(),singleBatch);
         return resources;
     } catch (...) {
-        resources->giveBack(api_,pool_,{});
+        resources->giveBack(api_,pool_.get(),{});
         throw;
     }
 }
@@ -89,11 +93,11 @@ hw::Completion GraphExecutor::executeExternal(
         point = api_.submit();
     } catch (...) {
         api_.cancel();
-        if (resources) resources->giveBack(api_, pool_, {});
+        if (resources) resources->giveBack(api_, pool_.get(), {});
         throw;
     }
     resources->setup_ = point;
-    resources->giveBack(api_, pool_, point);
+    resources->giveBack(api_, pool_.get(), point);
     return point;
 }
 
@@ -119,10 +123,10 @@ std::vector<GraphOutput> GraphExecutor::finish(GraphResources& resources, const 
     try {
         if (point.done.valid()) result = resources.outputs(point);
     } catch (...) {
-        resources.giveBack(api_,pool_,point);
+        resources.giveBack(api_,pool_.get(),point);
         throw;
     }
-    resources.giveBack(api_,pool_,point);
+    resources.giveBack(api_,pool_.get(),point);
     return result;
 }
 

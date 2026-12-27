@@ -2,7 +2,7 @@
 #include <Composition/CompositionExecutor.hpp>
 #include <chrono>
 #include <cstring>
-#include <Platform/D3D11/D3D11Context.hpp>
+#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
 #include <ResourceSystem/ResourceSystem.hpp>
 #include <MultiMedia/MediaSource/HardwareDecodeBudget.hpp>
 #include <thread>

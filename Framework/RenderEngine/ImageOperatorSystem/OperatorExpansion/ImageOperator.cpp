@@ -1,5 +1,5 @@
 #include "ImageOperator.hpp"
-#include <RenderEngine/GpuResourceManagement/ResourcePool/TexturePool.hpp>
+#include <ResourceSystem/Pool/TexturePool.hpp>
 #include <algorithm>
 #include <stdexcept>
 

@@ -1,6 +1,6 @@
 #pragma once
 #include <volk.h>
-#include "../../DriverApi/Synchronization.hpp"
+#include <ResourceSystem/Interface/Synchronization.hpp>
 #include <stdexcept>
 #include <string>
 

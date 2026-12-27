@@ -11,24 +11,16 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
     string(SHA256 resource_layout "${resource_layout}")
 endif()
 
-add_library(HeisenbergResourceBudget STATIC Budget/ResourceBudget.cpp)
+add_library(HeisenbergResourceBudget STATIC Budget/ResourceBudget.cpp Budget/BudgetPolicy.cpp Budget/MemoryBudget.cpp)
+add_subdirectory(Pool)
 target_link_libraries(HeisenbergResourceBudget PRIVATE Performance)
-add_library(HeisenbergResourceVulkan STATIC
-    Vulkan/VulkanContext.cpp
-    Vulkan/MemoryAllocator/AllocationStats.cpp
-    Vulkan/MemoryAllocator/MemoryAllocator.cpp
-    Vulkan/MemoryAllocator/VmaImplementation.cpp)
-target_link_libraries(HeisenbergResourceVulkan PRIVATE HeisenbergResourceBudget volk VulkanMemoryAllocator HeisenbergUtiles)
 add_library(HeisenbergResourceSystem STATIC
     ResourceSystem.cpp Device/DeviceManager.cpp Device/DeviceSelector.cpp
-    DXGI/DXGIAdapterEnumerator.cpp D3D11/D3D11Context.cpp
     Software/CpuBufferPool.cpp Monitor/ResourceMonitor.cpp)
-target_link_libraries(HeisenbergResourceSystem PRIVATE Performance HeisenbergResourceBudget HeisenbergResourceVulkan
-    HeisenbergUtiles d3d11 dxgi volk)
-foreach(t HeisenbergResourceSystem HeisenbergResourceVulkan HeisenbergResourceBudget)
+target_link_libraries(HeisenbergResourceSystem PUBLIC HeisenbergGpuResources PRIVATE Performance HeisenbergResourceBudget HeisenbergUtiles)
+foreach(t HeisenbergResourceSystem HeisenbergResourceBudget)
     target_include_directories(${t} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
-    target_compile_definitions(${t} PRIVATE VK_USE_PLATFORM_WIN32_KHR
-        VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1 NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_definitions(${t} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     if(resource_layout)
         target_compile_definitions(${t} PUBLIC HEISENBERG_RESOURCE_LAYOUT="${resource_layout}")
     endif()

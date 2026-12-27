@@ -1,7 +1,7 @@
 #include "AvformatConsumer.hpp"
 #include <algorithm>
 #include <chrono>
-#include <Platform/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/GpuRuntime.hpp>
 #include <cstring>
 #include <stdexcept>
 extern "C" {
@@ -39,11 +39,8 @@ AvformatConsumer::AvformatConsumer(ResolvedExportTarget& t, const TimelineSettin
         v.statsPath = statsPath;
         analysis_ = pass == 1;
         // Candidate changes are confined to preparation, before registration.
-        auto nativeContext = renderer::VulkanContext::shared();
-        auto& vk = *nativeContext;
-        if (vk.deviceLuidValid()) {
-            uint64_t id;
-            std::memcpy(&id, vk.deviceLuid().data(), sizeof(id));
+        if (auto adapter = renderer::renderAdapterId()) {
+            const auto id = *adapter;
             t.renderLuid = id;
             if (s.backend == EncoderBackend::Auto)
                 std::stable_partition(t.candidates.begin(), t.candidates.end(),

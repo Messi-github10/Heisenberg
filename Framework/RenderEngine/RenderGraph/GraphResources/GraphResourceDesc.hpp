@@ -1,11 +1,11 @@
 #pragma once
 #include "GraphResourceHandle.hpp"
-#include <RenderEngine/GpuResourceManagement/TransientAllocator/TransientResource.hpp>
+#include <RenderEngine/RenderGraph/TransientAllocator/TransientResource.hpp>
 #include <string>
 
 namespace heisenberg::RenderGraph {
 
-namespace gpu = heisenberg::GpuResourceManagement;
+namespace gpu = heisenberg::resource::gpu;
 namespace hw = heisenberg::RenderHardwareInterface;
 
 enum class Source { Transient, Imported, Persistent };
@@ -19,7 +19,7 @@ struct ImageContract {
 
 struct GraphResourceDesc {
     std::string name;
-    gpu::ResourceSpec spec;
+    ResourceSpec spec;
     Source source = Source::Transient;
     ImageContract contract;
     bool initialized = false;

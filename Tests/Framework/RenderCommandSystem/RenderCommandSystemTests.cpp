@@ -1,7 +1,8 @@
+#include <RenderEngine/RenderHardwareInterface/DriverApi/DriverApi.hpp>
 #include <RenderEngine/RenderCommandSystem/CommandBuilder/CommandBuilder.hpp>
 #include <RenderEngine/RenderCommandSystem/CommandExecutor/CommandExecutor.hpp>
 #include <RenderEngine/RenderCommandSystem/CommandExecutor/BindingState.hpp>
-#include <RenderEngine/GpuResourceManagement/ResourcePool/ResourcePool.hpp>
+#include <ResourceSystem/Pool/ResourcePool.hpp>
 #include <gtest/gtest.h>
 #include <array>
 #include <cstring>
@@ -257,7 +258,7 @@ TEST_F(RenderCommandsDevice, CapacityFailurePreservesEarlierCommandsAndAllowsRet
 }
 
 TEST_F(RenderCommandsDevice, PoolCannotRecyclePinnedResource) {
-    GpuResourceManagement::ResourcePool pool(*api);
+    resource::gpu::ResourcePool pool(*api);
     auto loan = pool.buffer({32,transfer});
     auto done = api->submit();
     pool.release(loan,done,hw::Access::TransferRead);

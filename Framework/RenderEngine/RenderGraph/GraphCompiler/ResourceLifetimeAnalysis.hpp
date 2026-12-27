@@ -1,6 +1,6 @@
 #pragma once
 #include "../DependencyGraph/DependencyGraph.hpp"
-#include <RenderEngine/GpuResourceManagement/TransientAllocator/TransientAllocator.hpp>
+#include <RenderEngine/RenderGraph/TransientAllocator/TransientAllocator.hpp>
 
 namespace heisenberg::RenderGraph {
 
@@ -13,12 +13,12 @@ struct Lifetime {
     void touch(uint32_t pass) { first = std::min(first,pass); last = std::max(last,pass); }
 };
 struct PhysicalSlot {
-    gpu::ResourceSpec spec;
+    ResourceSpec spec;
     uint32_t external = invalid;
 };
 struct AllocationPlan {
     std::vector<Lifetime> lifetimes;
-    gpu::AliasingPlan aliases;
+    AliasingPlan aliases;
     std::vector<PhysicalSlot> slots;
     uint64_t transientBytes = 0, unaliasedBytes = 0;
 };

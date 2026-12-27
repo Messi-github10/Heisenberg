@@ -1,3 +1,4 @@
+#include <ResourceSystem/Runtime/GpuRuntime.hpp>
 #include <Composition/CompositionBuilder.hpp>
 #include <Composition/CompositionExecutor.hpp>
 #include <Export/ExportSession.hpp>
@@ -114,7 +115,7 @@ int main(int argc, char** argv) try {
         return 2;
     }
 #ifndef RESOURCE_BASELINE
-    resource::ResourceSystem system;
+    resource::ResourceSystem system({}, heisenberg::renderer::createGpuDeviceProvider());
     resource::ApplicationResources binding(system);
     system.sample();
     int rc = 0;

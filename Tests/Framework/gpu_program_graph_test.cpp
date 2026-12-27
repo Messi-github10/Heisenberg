@@ -1,14 +1,14 @@
 #include <volk.h>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/ProgramLibrary.hpp>
-#include <Platform/Vulkan/VulkanPixelFormat.hpp>
+#include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanPixelFormat.hpp>
 #include <Composition/EffectGraph/EffectManifest.hpp>
 #include <sstream>
 #include <RenderEngine/FrameGraph.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp>
-#include <Platform/Vulkan/VulkanImageResource.hpp>
+#include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImageResource.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
-#include <Platform/Vulkan/VulkanContext.hpp>
-#include <Platform/Vulkan/VulkanQueueSync.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <gtest/gtest.h>
 #include <array>
 #include <bit>
@@ -17,7 +17,7 @@
 
 namespace {
 using namespace heisenberg::effects;
-using namespace heisenberg::platform;
+using namespace heisenberg::vulkan;
 namespace rhi = heisenberg::RenderHardwareInterface;
 namespace renderer = heisenberg::renderer;
 namespace color = heisenberg::renderer::color;

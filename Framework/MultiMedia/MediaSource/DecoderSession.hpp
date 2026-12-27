@@ -5,23 +5,18 @@
 #include "VideoDecodeState.hpp"
 #include <map>
 #include <ResourceSystem/ResourceSystem.hpp>
-#include <Platform/D3D11/D3D11Context.hpp>
+#include <RenderEngine/Interop/FFmpegHardwareBridge.hpp>
 
 namespace heisenberg::media_source {
 
 class DecoderSession final : public IMediaSource {
 public:
-    using DeviceQuery = std::function<renderer::D3D11Context::Identity()>;
+    using DeviceQuery = std::function<VideoDeviceIdentity()>;
     explicit DecoderSession(DeviceQuery query = {})
         : device_(std::move(query)) {
         if (!device_) device_ = [this] {
             if (!lease_) lease_ = resource::applicationResources().videoDevice(resource::Api::D3D11).value;
-            auto ctx = lease_.context<renderer::D3D11Context>();
-            if (!ctx) return renderer::D3D11Context::Identity{};
-            auto id=ctx->identity();
-            if (!id.valid) resource::applicationResources().reportFailure(
-                lease_.key(),ctx->removedReason(),"D3D11 decode");
-            return id;
+            return video_device::identity(lease_);
         };
     }
     MediaResult<SourceInfo> open(const SourceConfig&, const Context&) override;

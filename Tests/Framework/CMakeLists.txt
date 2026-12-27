@@ -53,14 +53,14 @@ gtest_discover_tests(HeisenbergRenderGraphTests PROPERTIES TIMEOUT 30 FAIL_REGUL
 
 add_executable(HeisenbergRenderCommandSystemTests RenderCommandSystem/RenderCommandSystemTests.cpp)
 target_link_libraries(HeisenbergRenderCommandSystemTests PRIVATE
-    HeisenbergRenderCommandSystem HeisenbergGpuResourceManagement GTest::gtest_main)
+    HeisenbergRenderCommandSystem HeisenbergGpuResources HeisenbergRenderHardwareInterface HeisenbergRenderGraphCore GTest::gtest_main)
 target_compile_definitions(HeisenbergRenderCommandSystemTests PRIVATE COMMAND_TEST_SPV="${command_test_spv}")
 add_dependencies(HeisenbergRenderCommandSystemTests HeisenbergCommandTestShader)
 heisenberg_deploy_runtime(HeisenbergRenderCommandSystemTests)
 gtest_discover_tests(HeisenbergRenderCommandSystemTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
 
 add_executable(HeisenbergGpuResourceManagementTests GpuResourceManagement/GpuResourceManagementTests.cpp)
-target_link_libraries(HeisenbergGpuResourceManagementTests PRIVATE HeisenbergGpuResourceManagement GTest::gtest_main)
+target_link_libraries(HeisenbergGpuResourceManagementTests PRIVATE HeisenbergGpuResources HeisenbergRenderHardwareInterface HeisenbergRenderGraphCore GTest::gtest_main)
 heisenberg_deploy_runtime(HeisenbergGpuResourceManagementTests)
 gtest_discover_tests(HeisenbergGpuResourceManagementTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
 
@@ -368,7 +368,7 @@ add_executable(HeisenbergResourceSystemTests
     ResourceSystem/ResourceBudgetTests.cpp
     ResourceSystem/VulkanMemoryAllocatorTests.cpp)
 target_link_libraries(HeisenbergResourceSystemTests PRIVATE
-    HeisenbergResourceSystem HeisenbergResourceVulkan volk GTest::gtest_main)
+    HeisenbergResourceSystem HeisenbergGpuRuntime volk GTest::gtest_main)
 target_compile_definitions(HeisenbergResourceSystemTests PRIVATE
     VK_USE_PLATFORM_WIN32_KHR VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1 NOMINMAX WIN32_LEAN_AND_MEAN)
 heisenberg_deploy_runtime(HeisenbergResourceSystemTests)
@@ -393,3 +393,10 @@ gtest_discover_tests(HeisenbergResourceInteropTests PROPERTIES TIMEOUT 60)
 if(MSVC)
     target_compile_options(HeisenbergResourceSystemTests PRIVATE /utf-8)
 endif()
+
+# These integration tests inspect native textures and inject backend contexts.
+foreach(target HeisenbergFrameworkTests HeisenbergRenderHardwareInterfaceInteropTests HeisenbergResourceInteropTests)
+    target_link_libraries(${target} PRIVATE libplacebo volk d3d11 dxgi)
+    target_compile_definitions(${target} PRIVATE VK_NO_PROTOTYPES VK_USE_PLATFORM_WIN32_KHR
+        VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1 NOMINMAX WIN32_LEAN_AND_MEAN)
+endforeach()

@@ -1,3 +1,4 @@
+#include <ResourceSystem/Runtime/GpuRuntime.hpp>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QMessageBox>
@@ -43,7 +44,7 @@ int main(int argc, char* argv[]) {
 
     heisenberg::ThreadManager threads;
     threads.startWithApplicationJobs();
-    heisenberg::resource::ResourceSystem resources(config);
+    heisenberg::resource::ResourceSystem resources(config, heisenberg::renderer::createGpuDeviceProvider());
     heisenberg::resource::ApplicationResources binding(resources);
     if (config.decode.id || config.render.id) {
         auto plans=resources.select({config.decode,config.render,{},config.host});

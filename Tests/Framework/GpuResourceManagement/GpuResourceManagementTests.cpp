@@ -1,20 +1,26 @@
-#include <RenderEngine/GpuResourceManagement/ResourceStreaming/ResourceStreaming.hpp>
-#include <RenderEngine/GpuResourceManagement/TransientAllocator/TransientAllocator.hpp>
-#include <RenderEngine/GpuResourceManagement/ResourceLifetime/ExternalImageLease.hpp>
-#include <RenderEngine/GpuResourceManagement/ResourceLifetime/ResourceManager.hpp>
-#include <RenderEngine/GpuResourceManagement/MemoryBudget/MemoryBudget.hpp>
-#include <RenderEngine/GpuResourceManagement/RingBuffer/RingBuffer.hpp>
+#include <ResourceSystem/Pool/ReadbackPool.hpp>
+#include <RenderEngine/RenderHardwareInterface/DriverApi/DriverApi.hpp>
+#include <ResourceSystem/Streaming/ResourceStreaming.hpp>
+#include <RenderEngine/RenderGraph/TransientAllocator/TransientAllocator.hpp>
+#include <ResourceSystem/Lifetime/ExternalImageLease.hpp>
+#include <RenderEngine/RenderHardwareInterface/Driver/Lifetime/DriverResourceRegistry.hpp>
+#include <ResourceSystem/Budget/MemoryBudget.hpp>
+#include <ResourceSystem/Memory/RingBuffer.hpp>
 #include <gtest/gtest.h>
 #include <array>
 #include <numeric>
 
-namespace heisenberg::GpuResourceManagement {
+namespace heisenberg::resource::gpu {
 
 #ifdef VK_VERSION_1_0
 #error Native headers leaked through GPU resource management
 #endif
 
 namespace {
+using hw::DriverResourceRegistry;
+using RenderGraph::TransientResource;
+using RenderGraph::TransientAllocator;
+using RenderGraph::PassDependency;
 using hw::Usage;
 using hw::Access;
 constexpr Usage transfers = Usage::CopySrc | Usage::CopyDst;
@@ -22,7 +28,7 @@ constexpr Usage transfers = Usage::CopySrc | Usage::CopyDst;
 TEST(GpuResources, CommandAndConsumerReferencesDelayRecycling) {
     hw::HandleAllocator handles;
     auto id = handles.reserve<hw::Kind::Texture>();
-    ResourceManager manager([&](auto key) { handles.recycle(key); });
+    DriverResourceRegistry manager([&](auto key) { handles.recycle(key); });
     manager.add(id, std::make_shared<int>(42));
     auto consumer = manager.get<int>(id);
     EXPECT_THROW(manager.get<double>(id), std::invalid_argument);
@@ -131,6 +137,38 @@ protected:
         EXPECT_TRUE(manager.shutdown().empty());
     }
 };
+
+TEST(GpuResources, ReadbackViewsPinSlotsAndFailedCreationDoesNotOccupyCapacity) {
+    ReadbackPool<int> pool(1);
+    EXPECT_THROW(pool.borrow([](int&) { throw std::runtime_error("init"); }), std::runtime_error);
+    auto ticket = pool.borrow([](int& value) { value = 7; });
+    auto view = ticket;
+    ticket.reset();
+    EXPECT_THROW(pool.borrow([](int&) {}), std::runtime_error);
+    view.reset();
+    EXPECT_EQ(*pool.borrow([](int& value) { value = 0; }), 7);
+}
+
+TEST_F(GpuResourcesDevice, PoolRegistrySharesOnlyWithinOneDriverAndExpiresOnTeardown) {
+    PoolRegistry pools;
+    auto first = pools.borrow(*api);
+    auto second = pools.borrow(*api);
+    EXPECT_EQ(&first.get(), &second.get());
+    auto loan = first.get().buffer({128, transfers});
+    auto point = api->submit();
+    first.get().release(loan, point, Access::TransferWrite);
+    point.wait();
+    auto next = second.get().buffer({128, transfers});
+    EXPECT_EQ(loan.handle, next.handle);
+    second.get().release(next, api->submit(), Access::TransferRead);
+    second.get().close();
+    hw::DriverApi other(manager, 12);
+    auto separate = pools.borrow(other);
+    EXPECT_NE(&first.get(), &separate.get());
+    api.reset();
+    EXPECT_THROW(first.get(), std::logic_error);
+    EXPECT_NO_THROW(separate.get());
+}
 
 TEST_F(GpuResourcesDevice, AllocationStatsAndDependentView) {
     auto sample = api->capabilities().readStats;
@@ -354,4 +392,4 @@ TEST_F(GpuResourcesDevice, StreamingSkipsStaleWorkAndPausesPrefetch) {
 }
 } // namespace
 
-} // namespace heisenberg::GpuResourceManagement
+} // namespace heisenberg::resource::gpu
