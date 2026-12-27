@@ -4,7 +4,7 @@ The slowest video color grading engine.
 
 ## Architecture
 
-Framework is pure C++; UserInterface adapts its editing and playback APIs to Qt.
+Framework is pure C++; App adapts its editing and playback APIs to Qt.
 
 ```text
 EditorSession -> VideoProject
