@@ -4,6 +4,7 @@
 //
 
 #include "PlaceboGpuContext.hpp"
+#include "PlaceboShaderCache.hpp"
 
 #include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
@@ -20,6 +21,7 @@ namespace renderer {
 
 struct PlaceboGpuContext::Impl {
     std::shared_ptr<VulkanContext> owner = VulkanContext::shared();
+    std::shared_ptr<PlaceboShaderCache> cache;
     pl_log pl_logger = nullptr;
     pl_vulkan pl_vk = nullptr;
 
@@ -86,6 +88,10 @@ void PlaceboGpuContext::importVulkan(const VulkanResources& vkRes) {
     impl_->pl_vk = pl_vulkan_import(impl_->pl_logger, &vp);
     if (!impl_->pl_vk) {
         throw std::runtime_error("pl_vulkan_import() failed");
+    }
+    impl_->cache = PlaceboShaderCache::forVulkan(vkRes);
+    if (impl_->cache) {
+        pl_gpu_set_cache(impl_->pl_vk->gpu, impl_->cache->get());
     }
 
     LOG_INFO(

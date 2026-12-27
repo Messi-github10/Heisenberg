@@ -73,12 +73,14 @@ struct EncoderSurface::Impl {
         check(vkCreateFence(device, &fi, nullptr, &fence), "NV12 fence");
     }
 
-    void copy(const VulkanImageRef& y, const VulkanImageRef& uv, interop::SharedTexture&);
+    void
+    copy(const VulkanImageRef& y, const VulkanImageRef& uv, vulkan::VulkanSyncPoint, interop::SharedTexture&);
 };
 
 void EncoderSurface::Impl::copy(
     const VulkanImageRef& y,
     const VulkanImageRef& uv,
+    vulkan::VulkanSyncPoint inputReturned,
     interop::SharedTexture& slot
 ) {
     check(vkResetCommandPool(device, commands, 0), "Reset NV12 pool");
@@ -90,14 +92,18 @@ void EncoderSurface::Impl::copy(
     slot.recordCopy(cmd, y, uv, width, height);
     check(vkEndCommandBuffer(cmd), "End NV12");
 
-    // Wait on both plane transitions on the GPU, including across queue families.
-    const VkSemaphore waits[] = {y.ready.semaphore, uv.ready.semaphore, slot.sharedReady};
-    const uint64_t values[] = {y.ready.value, uv.ready.value, 0};
+    // The copy fence covers the source layout return and both plane transitions.
+    // Only AMF may add a fourth, binary semaphore for surface reuse.
+    const VkSemaphore waits[] = {
+        y.ready.semaphore, uv.ready.semaphore, inputReturned.semaphore, slot.sharedReady
+    };
+    const uint64_t values[] = {y.ready.value, uv.ready.value, inputReturned.value, 0};
     const VkPipelineStageFlags stages[] = {
-        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
     };
     VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
-    timeline.waitSemaphoreValueCount = slot.needsAcquireWait() ? 3 : 2;
+    timeline.waitSemaphoreValueCount = slot.needsAcquireWait() ? 4 : 3;
     timeline.pWaitSemaphoreValues = values;
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.pNext = &timeline;
@@ -184,8 +190,8 @@ std::shared_ptr<AVFrame> EncoderSurface::convert(const RenderedFrame& input) {
         it = std::prev(s.slots.end());
     }
     auto slot = *it;
-    s.converter.nv12(input, s.width, s.height, [&](const VulkanImageRef& y, const VulkanImageRef& uv) {
-        s.copy(y, uv, *slot->texture);
+    s.converter.nv12(input, s.width, s.height, [&](const auto& y, const auto& uv, const auto& returned) {
+        s.copy(y, uv, returned, *slot->texture);
     });
 
     std::shared_ptr<AVFrame> frame(av_frame_alloc(), [](AVFrame* f) { av_frame_free(&f); });

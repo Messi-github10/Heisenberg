@@ -1,5 +1,6 @@
 add_library(HeisenbergGpuRuntime STATIC
     LibPlacebo/PlaceboGpuContext.cpp LibPlacebo/PlaceboLog.cpp LibPlacebo/PlaceboSession.cpp
+    LibPlacebo/PlaceboShaderCache.cpp
     GpuRuntime.cpp DXGI/DXGIAdapterEnumerator.cpp
     D3D11/D3D11Context.cpp
     Vulkan/VulkanContext.cpp Vulkan/AmfVulkanDevice.cpp

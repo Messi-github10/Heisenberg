@@ -308,6 +308,8 @@ add_executable(HeisenbergFrameworkTests
     render_engine_interop_test.cpp
     color_settings_test.cpp
     video_presenter_test.cpp
+    placebo_pipeline_test.cpp
+    placebo_cache_test.cpp
 )
 set(effect_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/effects")
 configure_file(fixtures/effects.json "${effect_fixture_dir}/effects.json" COPYONLY)

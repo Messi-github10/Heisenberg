@@ -125,12 +125,7 @@ struct TextureInput::Impl {
         auto target = rgb(texture, image.extent.width, image.extent.height);
         auto source = input;
         source.color = target.color;
-        pl_render_params params = pl_render_default_params;
-        params.disable_linear_scaling = true;
-        params.background = PL_CLEAR_SKIP;
-        params.border = PL_CLEAR_COLOR;
-        params.background_transparency = 1.0f;
-        const bool ok = placeboRenderer.render(&source, &target, &params);
+        const bool ok = placeboRenderer.render(&source, &target, PlaceboPass::Unpack);
 
         // Hand off directly to the graph. Its import waits on this timeline.
         // The frame also owns the signal when recording is cancelled early.

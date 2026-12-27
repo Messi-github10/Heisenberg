@@ -338,6 +338,41 @@ TEST(OutputSystemTest, RebindsWithoutRestartingRenderer) {
     EXPECT_TRUE(resources.shutdown(Clock::now() + std::chrono::seconds(2)).empty());
 }
 
+TEST(OutputSystemTest, PresentReturnsTheOnlyRenderSlotBeforeTheNextFrame) {
+    ResourceConfig config;
+    config.renderSlots = 1;
+    ResourceSystem resources(config, heisenberg::renderer::createGpuDeviceProvider());
+    ApplicationResources binding(resources);
+    auto devices = resources.start();
+    if (std::ranges::none_of(devices.items, [](auto& d) { return d.vulkan && !d.software; }))
+        GTEST_SKIP() << "No hardware Vulkan adapter";
+    {
+        struct Window {
+            HWND handle = CreateWindowExW(0, L"STATIC", L"Single render slot", WS_POPUP,
+                                          0, 0, 320, 240, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+            ~Window() { if (handle) DestroyWindow(handle); }
+        } window;
+        ASSERT_TRUE(window.handle);
+        RenderEngine engine;
+        std::string error;
+        ASSERT_TRUE(engine.initialize(&error)) << error;
+        auto video = output::OutputSystem::createVideoOutput();
+        ASSERT_TRUE(video->attachSurface(window.handle, 320, 240, engine.deviceKey(), &error)) << error;
+        RenderRequest request;
+        request.blank = true;
+        request.settings = TimelineSettings::fromTimelineSettings(320, 240, 24);
+        for (int i = 0; i < 8; ++i) {
+            request.targetFrame = i;
+            auto frame = engine.renderOutput(request, {"sRGB - Display", "Un-tone-mapped", {}}, &error);
+            ASSERT_TRUE(frame) << error;
+            ASSERT_TRUE(video->present(frame));
+            frame = {};
+            EXPECT_EQ(resources.snapshot().accounts.at({Kind::RenderSlots}).tracked, 0u);
+        }
+    }
+    EXPECT_TRUE(resources.shutdown(Clock::now() + std::chrono::seconds(2)).empty());
+}
+
 TEST(ResourceRecovery, ReattachesPausedPreviewAndIgnoresLateLoss) {
     ResourceSystem resources({}, heisenberg::renderer::createGpuDeviceProvider());
     ApplicationResources binding(resources);

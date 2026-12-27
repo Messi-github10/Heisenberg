@@ -1,6 +1,7 @@
 #include "PlaceboSession.hpp"
 #include "PlaceboGpuContext.hpp"
 #include "PlaceboLog.hpp"
+#include "PlaceboShaderCache.hpp"
 
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <Resources/Runtime/D3D11/D3D11Context.hpp>
@@ -43,6 +44,7 @@ void RendererDeleter::operator()(pl_renderer handle) const {
 }
 
 struct PlaceboVideoSession::Impl {
+    std::shared_ptr<renderer::PlaceboShaderCache> cache;
     pl_log log = nullptr;
     pl_d3d11 d3d = nullptr;
     RendererLease renderer;
@@ -86,10 +88,14 @@ bool PlaceboVideoSession::acquire(ID3D11Device* device, bool withRenderer) {
     auto params = pl_d3d11_default_params;
     params.device = device;
     params.allow_software = false;
+    session->cache = renderer::PlaceboShaderCache::forD3D11(device);
     std::lock_guard lock(heisenberg::renderer::D3D11Context::access(device));
     session->d3d = pl_d3d11_create(session->log, &params);
     if (!session->d3d || !session->d3d->gpu) {
         return false;
+    }
+    if (session->cache) {
+        pl_gpu_set_cache(session->d3d->gpu, session->cache->get());
     }
     if (withRenderer) {
         session->renderer = borrowRenderer(session->d3d->gpu, session->log);

@@ -20,6 +20,7 @@ namespace output {
 
 class SwapChain : public NonCopy {
   public:
+    static constexpr int depth = 3;
     SwapChain();
     ~SwapChain();
 

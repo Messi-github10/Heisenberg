@@ -22,7 +22,7 @@ struct RendererDeleter {
 using RendererLease = std::unique_ptr<std::remove_pointer_t<pl_renderer>, RendererDeleter>;
 RendererLease borrowRenderer(pl_gpu, pl_log = nullptr);
 
-// A session has its own renderer cache. Only the native device is shared.
+// Renderer state is session-local. Compatible devices share compiled shader objects.
 class PlaceboVideoSession {
     struct Impl;
     std::unique_ptr<Impl> impl_;

@@ -65,6 +65,7 @@ if(MSVC)
 endif()
 
 add_library(HeisenbergRenderBackend STATIC
+    RenderEngine/Backend/LibPlacebo/PlaceboRenderConfig.cpp
     RenderEngine/Backend/LibPlacebo/PlaceboRenderer.cpp
     RenderEngine/Interop/FFmpegHardwareBridge.cpp
     RenderEngine/Backend/LibPlacebo/PlaneUploader.cpp

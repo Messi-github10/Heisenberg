@@ -40,6 +40,19 @@ class VideoPresenter : public NonCopy {
   public:
     using ResizeCallback = std::function<void(int, int)>;
     using PresentCallback = std::function<void()>;
+
+    // Owner-thread CPU timings. Keep explicit source-read waits separate
+    // from swapchain calls, which can block for presentation pacing.
+    struct SyncStats {
+        uint64_t fullDrains{};
+        uint64_t timelineWaits{};
+        uint64_t waitNanoseconds{};
+        uint64_t acquireNanoseconds{};
+        uint64_t submitAndSwapNanoseconds{};
+        size_t peakPending{};
+    };
+
+    SyncStats syncStats() const;
     VideoPresenter();
     ~VideoPresenter();
     bool initialize(pl_gpu gpu, pl_vulkan vk, std::unique_ptr<SwapChain>, int width, int height);

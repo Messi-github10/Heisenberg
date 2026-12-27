@@ -1,4 +1,5 @@
 #include "PlaceboConverter.hpp"
+#include "PlaceboRenderer.hpp"
 
 #include <RenderEngine/Interop/FrameAccess.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanSync.hpp>
@@ -97,9 +98,7 @@ struct PlaceboConverter::Impl {
     bool render(pl_tex rgb, const pl_frame& dst) {
         // OCIO already applied the output transform. Keep both ends in the same transfer space.
         const auto src = rgbFrame(rgb);
-        auto params = pl_render_default_params;
-        params.disable_linear_scaling = true;
-        return pl_render_image(renderer.get(), &src, &dst, &params);
+        return PlaceboRenderer::render(renderer.get(), &src, &dst, PlaceboPass::Export);
     }
 
     void hold(pl_tex tex, VkImageLayout layout, uint32_t family, vulkan::VulkanSyncPoint ready) {
@@ -114,7 +113,7 @@ struct PlaceboConverter::Impl {
         }
     }
 
-    void render(const RenderedFrame& input, const pl_frame& dst) {
+    vulkan::VulkanSyncPoint submit(const RenderedFrame& input, const pl_frame& dst) {
         require(
             input && FrameAccess::deviceContext(input).device == context->plVulkan()->device,
             "Conversion input device mismatch"
@@ -136,16 +135,19 @@ struct PlaceboConverter::Impl {
         release.semaphore = {image.ready.semaphore, image.ready.value};
         pl_vulkan_release_ex(gpu, &release);
         const bool ok = render(tex, dst);
+        const vulkan::VulkanSyncPoint returned{sync.timeline, ++value};
         try {
-            hold(tex, image.layout, image.queueFamilyIndex, {sync.timeline, ++value});
-            pl_gpu_flush(gpu);
-            sync.wait(value);
+            hold(tex, image.layout, image.queueFamilyIndex, returned);
         } catch (...) {
             pl_tex_destroy(gpu, &tex);
             throw;
         }
         pl_tex_destroy(gpu, &tex);
-        require(ok, "libplacebo RGB to YUV conversion failed");
+        if (!ok) {
+            pl_gpu_finish(gpu);
+            throw std::runtime_error("libplacebo RGB to YUV conversion failed");
+        }
+        return returned;
     }
 
     void readPlanes(const pl_frame& src, AVFrame& dst) {
@@ -170,14 +172,27 @@ PlaceboConverter::~PlaceboConverter() = default;
 
 void PlaceboConverter::download(const RenderedFrame& input, AVFrame& dst) {
     const auto target = impl_->target(dst.width, dst.height, dst.format, true);
-    impl_->render(input, target);
-    impl_->readPlanes(target, dst);
+    const auto returned = impl_->submit(input, target);
+    try {
+        // The host downloads already block. Allow them to queue immediately,
+        // then verify the source layout has been returned before releasing it.
+        impl_->readPlanes(target, dst);
+        if (impl_->sync.completed() < returned.value) {
+            pl_gpu_flush(impl_->gpu);
+            impl_->sync.wait(returned.value);
+        }
+    } catch (...) {
+        pl_gpu_finish(impl_->gpu);
+        throw;
+    }
 }
 
 void PlaceboConverter::nv12(const RenderedFrame& input, int width, int height, const CopyPlanes& copy) {
     auto& s = *impl_;
-    s.render(input, s.target(width, height, AV_PIX_FMT_NV12, false));
+    require(input && copy, "Missing NV12 source or consumer");
+    const auto target = s.target(width, height, AV_PIX_FMT_NV12, false);
     const auto family = FrameAccess::deviceContext(input).queueFamilyIndex;
+    const auto returned = s.submit(input, target);
     const auto layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     vulkan::VulkanImageRef images[2]{};
     ++s.outputValue;
@@ -198,13 +213,14 @@ void PlaceboConverter::nv12(const RenderedFrame& input, int width, int height, c
             auto& image = images[held];
             auto tex = s.planes[held];
             image.image = pl_vulkan_unwrap(s.gpu, tex, &image.vkFormat, &image.usage);
+            require(image.image != VK_NULL_HANDLE, "Cannot unwrap NV12 plane");
             image.layout = layout;
             image.queueFamilyIndex = family;
             image.extent = {uint32_t(tex->params.w), uint32_t(tex->params.h)};
             s.hold(tex, layout, family, image.ready);
         }
         pl_gpu_flush(s.gpu);
-        copy(images[0], images[1]);
+        copy(images[0], images[1], returned);
     } catch (...) {
         pl_gpu_finish(s.gpu);
         release();

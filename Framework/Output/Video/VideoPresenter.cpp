@@ -4,9 +4,14 @@
 #include "SwapChain.hpp"
 
 #include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
+#include <Resources/ResourceSystem.hpp>
 
 #include <Utiles/Logger/Logger.hpp>
+#include <volk.h>
 
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <utility>
 
 namespace heisenberg::output {
@@ -17,6 +22,12 @@ using renderer::PlaceboRenderer;
 using renderer::RenderedFrame;
 
 namespace {
+using Clock = std::chrono::steady_clock;
+
+uint64_t elapsedNanoseconds(Clock::time_point start) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+}
+
 bool fail(std::string* error, const char* message) {
     if (error) {
         *error = message;
@@ -138,11 +149,9 @@ bool blitPresentationFrame(
         target.crop.x0 = (width - w) * 0.5f;
         target.crop.x1 = target.crop.x0 + w;
     }
-    pl_render_params params = pl_render_default_params;
-    params.disable_linear_scaling = true;
     // Colorimetric Rec.1886 is adapted once to sRGB. Explicit SDR video preview
     // instead preserves code values; neither path reruns an ACES rendering view.
-    if (!blitter.render(&source, &target, &params)) {
+    if (!blitter.render(&source, &target, renderer::PlaceboPass::Present)) {
         return fail(error, "final presentation blit failed");
     }
     return true;
@@ -157,8 +166,83 @@ struct VideoPresenter::Impl {
     int width = 0, height = 0;
     VkSemaphore readDone = VK_NULL_HANDLE;
     uint64_t readValue = 0;
+    SyncStats stats;
     bool loggedSurface = false;
+
+    // A wrapper never owns the underlying VkImage. Keep its frame and ready
+    // semaphore alive until libplacebo's final read and layout return complete.
+    struct PendingRead {
+        RenderedFrame frame;
+        VkImage image{};
+        uint64_t value{};
+    };
+
+    std::array<PendingRead, SwapChain::depth> reads{};
+    size_t nextRead{};
+    size_t pending{};
+    bool deferReads{};
+
+    void retire(uint64_t completed) {
+        for (auto& read : reads) {
+            if (read.value && read.value <= completed) {
+                read = {};
+                --pending;
+            }
+        }
+    }
+
+    bool collect(uint64_t required) {
+        if (!pending) {
+            return true;
+        }
+        uint64_t completed{};
+        auto result = vkGetSemaphoreCounterValue(vulkan->device, readDone, &completed);
+        if (result == VK_SUCCESS && completed < required) {
+            VkSemaphoreWaitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+            wait.semaphoreCount = 1;
+            wait.pSemaphores = &readDone;
+            wait.pValues = &required;
+            const auto start = Clock::now();
+            result = vkWaitSemaphores(vulkan->device, &wait, UINT64_MAX);
+            ++stats.timelineWaits;
+            stats.waitNanoseconds += elapsedNanoseconds(start);
+            completed = required;
+        }
+        if (result != VK_SUCCESS) {
+            if (result == VK_ERROR_DEVICE_LOST) {
+                resource::applicationResources().reportVulkanLoss(result, "presentation read");
+            }
+            return fail(nullptr, "presentation read timeline failed");
+        }
+        retire(completed);
+        return true;
+    }
+
+    bool prepare(VkImage image, pl_vulkan_sem& ready) {
+        // Only overwriting a live slot requires a CPU wait.
+        const auto required = reads[nextRead].value;
+        if (required && !collect(required)) {
+            return false;
+        }
+        // A paused frame can recur before its previous layout return. Chain
+        // the next GPU read after the most recent one, which already waited
+        // on the producer. The signaled value always precedes this frame's.
+        uint64_t previous{};
+        for (const auto& read : reads) {
+            if (read.image == image) {
+                previous = std::max(previous, read.value);
+            }
+        }
+        if (previous) {
+            ready = {readDone, previous};
+        }
+        return true;
+    }
 };
+
+VideoPresenter::SyncStats VideoPresenter::syncStats() const {
+    return impl_->stats;
+}
 
 VideoPresenter::VideoPresenter() : impl_(std::make_unique<Impl>()) {}
 
@@ -173,9 +257,16 @@ bool VideoPresenter::initialize(
     int width,
     int height
 ) {
-    if (!gpu || !vk || !swapChain || !swapChain->isValid()) {
+    if (impl_->gpu || !gpu || !vk || vk->gpu != gpu || !swapChain || !swapChain->isValid()) {
         return false;
     }
+    const auto& config = resource::applicationResources().config();
+    // With a finite resource budget the producer may need this exact slot to
+    // render the next frame before presentFrame is called again.
+    impl_->deferReads = config.renderSlots == UINT64_MAX && config.gpuLimit == UINT64_MAX;
+    impl_->stats = {};
+    impl_->nextRead = 0;
+    impl_->readValue = 0;
     impl_->gpu = gpu;
     impl_->vulkan = vk;
     impl_->swapChain = std::move(swapChain);
@@ -197,6 +288,7 @@ void VideoPresenter::shutdown() {
         return;
     }
     pl_gpu_finish(impl_->gpu);
+    impl_->retire(UINT64_MAX);
     impl_->swapChain.reset();
     if (impl_->readDone) {
         pl_vulkan_sem_destroy(impl_->gpu, &impl_->readDone);
@@ -234,6 +326,11 @@ bool VideoPresenter::presentFrame(const RenderedFrame& frame, PlaceboRenderer& b
         return fail(nullptr, "unsupported/unknown RenderedFrame output encoding");
     }
     const auto image = FrameAccess::image(frame);
+    pl_vulkan_release_params release{};
+    release.semaphore = {image.ready.semaphore, image.ready.value};
+    if (!impl_->prepare(image.image, release.semaphore)) {
+        return false;
+    }
     pl_vulkan_wrap_params wp{};
     wp.image = image.image;
     wp.width = image.extent.width;
@@ -244,15 +341,14 @@ bool VideoPresenter::presentFrame(const RenderedFrame& frame, PlaceboRenderer& b
     if (!sourceTexture) {
         return false;
     }
-    pl_vulkan_release_params release{};
     release.tex = sourceTexture;
     release.layout = image.layout;
     release.qf = image.queueFamilyIndex;
-    release.semaphore.sem = image.ready.semaphore;
-    release.semaphore.value = image.ready.value;
     pl_vulkan_release_ex(impl_->gpu, &release);
     pl_swapchain_frame surface{};
+    const auto acquireStart = Clock::now();
     const bool acquired = impl_->swapChain->startFrame(impl_->width, impl_->height, surface);
+    impl_->stats.acquireNanoseconds += elapsedNanoseconds(acquireStart);
     bool success = acquired;
     if (acquired) {
         if (!impl_->loggedSurface && surface.fbo) {
@@ -281,9 +377,6 @@ bool VideoPresenter::presentFrame(const RenderedFrame& frame, PlaceboRenderer& b
             pl_tex_clear(impl_->gpu, surface.fbo, black);
         }
     }
-    // Synchronous final read: the lease may be released immediately after this
-    // call and no borrowed swapchain/graph resource escapes to another frame.
-    pl_gpu_flush(impl_->gpu);
     pl_vulkan_hold_params hold{};
     hold.tex = sourceTexture;
     hold.layout = image.layout;
@@ -291,14 +384,37 @@ bool VideoPresenter::presentFrame(const RenderedFrame& frame, PlaceboRenderer& b
     hold.semaphore.sem = impl_->readDone;
     hold.semaphore.value = ++impl_->readValue;
     const bool returned = pl_vulkan_hold_ex(impl_->gpu, &hold);
-    pl_gpu_finish(impl_->gpu);
-    pl_tex_destroy(impl_->gpu, &sourceTexture);
+    if (returned) {
+        pl_gpu_flush(impl_->gpu);
+        // The hold has returned the wrapper to us. Drop it now so another
+        // consumer can wrap this image. Only its backing storage must survive.
+        pl_tex_destroy(impl_->gpu, &sourceTexture);
+        impl_->reads[impl_->nextRead] = {frame, image.image, impl_->readValue};
+        impl_->nextRead = (impl_->nextRead + 1) % impl_->reads.size();
+        impl_->stats.peakPending = std::max(impl_->stats.peakPending, ++impl_->pending);
+    } else {
+        // A failed hold will never signal readDone. Drain before dropping the lease.
+        const auto start = Clock::now();
+        pl_gpu_finish(impl_->gpu);
+        ++impl_->stats.fullDrains;
+        impl_->stats.waitNanoseconds += elapsedNanoseconds(start);
+        pl_tex_destroy(impl_->gpu, &sourceTexture);
+        impl_->retire(UINT64_MAX);
+    }
     // Even failure must unlock an acquired swapchain frame.
+    const auto submitStart = Clock::now();
     const bool submitted = acquired && impl_->swapChain->submitFrame();
     if (!success || !returned || !submitted) {
+        if (returned) {
+            impl_->collect(impl_->readValue);
+        }
         return false;
     }
     impl_->swapChain->swapBuffers();
+    impl_->stats.submitAndSwapNanoseconds += elapsedNanoseconds(submitStart);
+    if (!impl_->collect(impl_->deferReads ? 0 : impl_->readValue)) {
+        return false;
+    }
     if (impl_->onPresent) {
         impl_->onPresent();
     }

@@ -656,24 +656,19 @@ std::shared_ptr<AVFrame> VideoNormalizer::normalize(const AVFrame* source, std::
         impl_->context->ClearRenderTargetView(impl_->canvasRtv, black);
     }
 
-    pl_render_params params = pl_render_default_params;
-    params.skip_target_clearing = true;
-    params.background_transparency = 0.0f;
-    params.corner_rounding = 0.0f;
-    const bool rendered = impl_->render->render(uploaded, &target, &params);
+    const bool rendered = impl_->render->render(uploaded, &target, renderer::PlaceboPass::Normalize);
     hardware.destroy(impl_->gpu);
     if (!rendered) {
         setError(error, "Failed to render source frame into the TimelineSettings canvas");
         return {};
     }
-    if (impl_->context) {
-        impl_->context->Flush();
-    }
-
     if (hardwareSource && impl_->profile.workingFormat() == WorkingFormat::Rgba16f) {
+        impl_->context->Flush();
         return makeHardwareCanvas(impl_->canvasTexture, source, impl_->profile, error);
     }
 
+    // Map(READ) waits for this staging copy. Keep render and copy in the
+    // same batch instead of forcing a separate submission before CopyResource.
     impl_->context->CopyResource(impl_->stagingTexture, impl_->canvasTexture);
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (FAILED(impl_->context->Map(impl_->stagingTexture, 0, D3D11_MAP_READ, 0, &mapped))) {

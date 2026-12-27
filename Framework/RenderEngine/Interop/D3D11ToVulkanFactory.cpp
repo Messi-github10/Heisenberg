@@ -8,6 +8,7 @@
 #include <Utiles/Logger/Logger.hpp>
 
 #include <RenderEngine/Color/ColorSpaceUtils.hpp>
+#include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
 
 #include <windows.h>
 #include <wrl/client.h>
@@ -174,6 +175,10 @@ struct D3D11ToVulkanPool::Impl {
         VkSemaphore reuseSemaphore = VK_NULL_HANDLE;
         uint64_t reuseValue = 0;
         uint64_t borrowedGeneration = 0;
+        // Both commands are covered by the signal at the end of this slot's
+        // release submission. Other slots can be recorded independently.
+        VkCommandBuffer acquireCommand{};
+        VkCommandBuffer releaseCommand{};
     };
 
     resource::Domain local{resource::Kind::Local};
@@ -194,10 +199,6 @@ struct D3D11ToVulkanPool::Impl {
     size_t nextSlot = 0;
 
     VkCommandPool commandPool = VK_NULL_HANDLE;
-    VkCommandBuffer acquireCommand = VK_NULL_HANDLE;
-    VkCommandBuffer releaseCommand = VK_NULL_HANDLE;
-    VkFence acquireFence = VK_NULL_HANDLE;
-    VkFence releaseFence = VK_NULL_HANDLE;
     VkSemaphore readySemaphore = VK_NULL_HANDLE;
     uint64_t readyValue = 0;
 
@@ -224,12 +225,18 @@ struct D3D11ToVulkanPool::Impl {
             return nullptr;
         }
         if (frame.reuseValue != 0) {
-            VkSemaphoreWaitInfo waitInfo{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
-            waitInfo.semaphoreCount = 1;
-            waitInfo.pSemaphores = &frame.reuseSemaphore;
-            waitInfo.pValues = &frame.reuseValue;
-            if (vkWaitSemaphores(vkDevice, &waitInfo, 2000000000ull) != VK_SUCCESS) {
+            uint64_t completed{};
+            if (vkGetSemaphoreCounterValue(vkDevice, frame.reuseSemaphore, &completed) != VK_SUCCESS) {
                 return nullptr;
+            }
+            if (completed < frame.reuseValue) {
+                VkSemaphoreWaitInfo waitInfo{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+                waitInfo.semaphoreCount = 1;
+                waitInfo.pSemaphores = &frame.reuseSemaphore;
+                waitInfo.pValues = &frame.reuseValue;
+                if (vkWaitSemaphores(vkDevice, &waitInfo, 2000000000ull) != VK_SUCCESS) {
+                    return nullptr;
+                }
             }
         }
         if (frame.input) {
@@ -253,12 +260,11 @@ struct D3D11ToVulkanPool::Impl {
             return false;
         }
 
-        if (vkWaitForFences(vkDevice, 1, &acquireFence, VK_TRUE, 2000000000ull) != VK_SUCCESS) {
+        const auto acquireCommand = frame.acquireCommand;
+        if (vkResetCommandBuffer(acquireCommand, 0) != VK_SUCCESS) {
             return false;
         }
 
-        vkResetFences(vkDevice, 1, &acquireFence);
-        vkResetCommandBuffer(acquireCommand, 0);
         VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 
@@ -304,7 +310,7 @@ struct D3D11ToVulkanPool::Impl {
         submitInfo.signalSemaphoreCount = 1;
         submitInfo.pSignalSemaphores = &readySemaphore;
 
-        if (synchronizedQueueSubmit(graphicsQueue, 1, &submitInfo, acquireFence) != VK_SUCCESS) {
+        if (synchronizedQueueSubmit(graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE) != VK_SUCCESS) {
             return false;
         }
 
@@ -736,26 +742,23 @@ bool D3D11ToVulkanPool::init(
     VkCommandBufferAllocateInfo allocInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     allocInfo.commandPool = impl_->commandPool;
     allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocInfo.commandBufferCount = 2;
-    VkCommandBuffer commands[2]{};
+    allocInfo.commandBufferCount = 2 * kFramePoolSize;
+    VkCommandBuffer commands[2 * kFramePoolSize]{};
     if (vkAllocateCommandBuffers(vkDevice, &allocInfo, commands) != VK_SUCCESS) {
         shutdown();
         return false;
     }
 
-    impl_->acquireCommand = commands[0];
-    impl_->releaseCommand = commands[1];
-    VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-    if (vkCreateFence(vkDevice, &fenceInfo, nullptr, &impl_->acquireFence) != VK_SUCCESS ||
-        vkCreateFence(vkDevice, &fenceInfo, nullptr, &impl_->releaseFence) != VK_SUCCESS ||
-        !createTimelineSemaphore(vkDevice, &impl_->readySemaphore)) {
+    if (!createTimelineSemaphore(vkDevice, &impl_->readySemaphore)) {
         shutdown();
         return false;
     }
 
     impl_->frames.resize(kFramePoolSize);
-    for (auto& frame : impl_->frames) {
+    for (size_t i = 0; i < kFramePoolSize; ++i) {
+        auto& frame = impl_->frames[i];
+        frame.acquireCommand = commands[2 * i];
+        frame.releaseCommand = commands[2 * i + 1];
         if (!impl_->createSharedTexture(frame) || !impl_->createFence(frame)) {
             shutdown();
             return false;
@@ -789,21 +792,11 @@ void D3D11ToVulkanPool::shutdown() {
         impl_->readySemaphore = VK_NULL_HANDLE;
     }
 
-    if (impl_->acquireFence) {
-        vkDestroyFence(impl_->vkDevice, impl_->acquireFence, nullptr);
-    }
-    if (impl_->releaseFence) {
-        vkDestroyFence(impl_->vkDevice, impl_->releaseFence, nullptr);
-    }
     if (impl_->commandPool) {
         vkDestroyCommandPool(impl_->vkDevice, impl_->commandPool, nullptr);
     }
 
-    impl_->acquireFence = VK_NULL_HANDLE;
-    impl_->releaseFence = VK_NULL_HANDLE;
     impl_->commandPool = VK_NULL_HANDLE;
-    impl_->acquireCommand = VK_NULL_HANDLE;
-    impl_->releaseCommand = VK_NULL_HANDLE;
 
     impl_->session.reset();
     impl_->gpu = nullptr;
@@ -1060,12 +1053,8 @@ bool D3D11ToVulkanPool::processFrame(const AVFrame* hwFrame, vulkan::VulkanImage
         );
     }
 
-    pl_render_params params = pl_render_default_params;
-    params.disable_linear_scaling = true;
-    params.background = PL_CLEAR_SKIP;
-    params.border = PL_CLEAR_COLOR;
-    params.background_transparency = 1.0f;
-    const bool rendered = pl_render_image(impl_->session.renderer(), &source, &target, &params);
+    const bool rendered =
+        PlaceboRenderer::render(impl_->session.renderer(), &source, &target, PlaceboPass::Unpack);
     pl_tex_destroy(impl_->gpu, &yTexture);
     pl_tex_destroy(impl_->gpu, &uvTexture);
     pl_tex_destroy(impl_->gpu, &destination);
@@ -1134,15 +1123,13 @@ void D3D11ToVulkanPool::releaseFrame(
     }
     auto& frame = *found;
 
-    if (vkWaitForFences(impl_->vkDevice, 1, &impl_->releaseFence, VK_TRUE, 2000000000ull) != VK_SUCCESS) {
+    if (vkResetCommandBuffer(frame.releaseCommand, 0) != VK_SUCCESS) {
         return;
     }
 
-    vkResetFences(impl_->vkDevice, 1, &impl_->releaseFence);
-    vkResetCommandBuffer(impl_->releaseCommand, 0);
     VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (vkBeginCommandBuffer(impl_->releaseCommand, &beginInfo) != VK_SUCCESS) {
+    if (vkBeginCommandBuffer(frame.releaseCommand, &beginInfo) != VK_SUCCESS) {
         return;
     }
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -1155,15 +1142,15 @@ void D3D11ToVulkanPool::releaseFrame(
     barrier.image = frame.image;
     barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdPipelineBarrier(
-        impl_->releaseCommand, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
+        frame.releaseCommand, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
         nullptr, 0, nullptr, 1, &barrier
     );
-    if (vkEndCommandBuffer(impl_->releaseCommand) != VK_SUCCESS) {
+    if (vkEndCommandBuffer(frame.releaseCommand) != VK_SUCCESS) {
         return;
     }
 
     const uint64_t doneValue = done.value;
-    const uint64_t reuseValue = ++frame.reuseValue;
+    const uint64_t reuseValue = frame.reuseValue + 1;
     VkTimelineSemaphoreSubmitInfo timelineInfo{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
     timelineInfo.waitSemaphoreValueCount = 1;
     timelineInfo.pWaitSemaphoreValues = &doneValue;
@@ -1176,11 +1163,12 @@ void D3D11ToVulkanPool::releaseFrame(
     submitInfo.pWaitSemaphores = &done.semaphore;
     submitInfo.pWaitDstStageMask = &waitStage;
     submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &impl_->releaseCommand;
+    submitInfo.pCommandBuffers = &frame.releaseCommand;
     submitInfo.signalSemaphoreCount = 1;
     submitInfo.pSignalSemaphores = &frame.reuseSemaphore;
 
-    if (synchronizedQueueSubmit(impl_->graphicsQueue, 1, &submitInfo, impl_->releaseFence) == VK_SUCCESS) {
+    if (synchronizedQueueSubmit(impl_->graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE) == VK_SUCCESS) {
+        frame.reuseValue = reuseValue;
         frame.borrowedGeneration = 0;
     }
 }

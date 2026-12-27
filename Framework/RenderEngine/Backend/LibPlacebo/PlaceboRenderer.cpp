@@ -26,11 +26,18 @@ PlaceboRenderer::PlaceboRenderer(pl_gpu gpu) : impl_(std::make_unique<Impl>()) {
 
 PlaceboRenderer::~PlaceboRenderer() = default;
 
-bool PlaceboRenderer::render(const pl_frame* image, const pl_frame* target, const pl_render_params* params) {
-    if (!params) {
-        params = &pl_render_default_params;
-    }
-    return pl_render_image(impl_->renderer.get(), image, target, params);
+bool PlaceboRenderer::render(const pl_frame* image, const pl_frame* target, PlaceboPass pass) {
+    return render(impl_->renderer.get(), image, target, pass);
+}
+
+bool PlaceboRenderer::render(
+    pl_renderer renderer,
+    const pl_frame* image,
+    const pl_frame* target,
+    PlaceboPass pass
+) {
+    const auto params = placeboRenderParams(pass);
+    return pl_render_image(renderer, image, target, &params);
 }
 
 } // namespace renderer

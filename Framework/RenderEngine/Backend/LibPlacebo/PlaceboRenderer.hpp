@@ -4,14 +4,11 @@
 
 #pragma once
 
+#include "PlaceboRenderConfig.hpp"
+
 #include <memory>
 
 #include <Common/NonCopy.hpp>
-
-extern "C" {
-#include <libplacebo/renderer.h>
-#include <libplacebo/gpu.h>
-}
 
 namespace heisenberg {
 namespace renderer {
@@ -24,7 +21,8 @@ class PlaceboRenderer : public NonCopy {
     PlaceboRenderer(PlaceboRenderer&&) = delete;
     PlaceboRenderer& operator=(PlaceboRenderer&&) = delete;
 
-    bool render(const pl_frame* image, const pl_frame* target, const pl_render_params* params = nullptr);
+    bool render(const pl_frame* image, const pl_frame* target, PlaceboPass pass);
+    static bool render(pl_renderer renderer, const pl_frame* image, const pl_frame* target, PlaceboPass pass);
 
   private:
     struct Impl;

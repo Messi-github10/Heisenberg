@@ -10,6 +10,7 @@ extern "C" {
 }
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
+#include <array>
 
 namespace heisenberg::RenderHardwareInterface {
 
@@ -56,7 +57,18 @@ TEST(RenderHardwareInterfaceInterop, D3D11FrameCanBeReacquiredAfterReturn) {
     AVFrame frame{};
     frame.format = AV_PIX_FMT_D3D11;
     frame.data[0] = reinterpret_cast<uint8_t*>(texture.Get());
-    for (int i = 0; i < 6; ++i) {
+    // Fill every slot and cancel the loans in reverse order. No CPU wait
+    // between rounds should be needed for unrelated command buffers.
+    std::array<ITextureImport::ImportedFrame, ITextureImport::poolSize> loans{};
+    for (int round = 0; round < 4; ++round) {
+        for (auto& loan : loans) {
+            ASSERT_TRUE(provider->importFrame(&frame, loan));
+        }
+        for (auto it = loans.rbegin(); it != loans.rend(); ++it) {
+            provider->releaseFrame(it->image, it->image.ready);
+        }
+    }
+    for (size_t i = 0; i < ITextureImport::poolSize; ++i) {
         renderer::interop::ITextureImport::ImportedFrame imported;
         ASSERT_TRUE(provider->importFrame(&frame, imported));
         EXPECT_EQ(imported.dxgiFormat, DXGI_FORMAT_R16G16B16A16_FLOAT);

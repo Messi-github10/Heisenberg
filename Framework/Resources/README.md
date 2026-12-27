@@ -21,7 +21,7 @@
 | --- | --- |
 | `Resources/Device` | 设备选择、租约、代次与失效协调。通过 `IDeviceProvider` 调用设备实现 |
 | `Resources/Budget`、`Software`、`Monitor` | 内存与并发额度、CPU 缓冲池、统计汇总和压力通知 |
-| `Resources/Runtime` | 设备提供者、DXGI 枚举与预算通知、D3D11 和 Vulkan 设备、队列同步、VMA 与 libplacebo 会话 |
+| `Resources/Runtime` | 设备提供者、DXGI 枚举与预算通知、D3D11 和 Vulkan 设备、队列同步、VMA、libplacebo 会话与[着色器缓存](../RenderEngine/Backend/LibPlacebo/README.md#着色器缓存) |
 | `Resources/Pool`、`Memory`、`Streaming` | 按驱动隔离的纹理和缓冲区池、回读槽位、环形缓冲区与驻留缓存 |
 | `Resources/Lifetime`、`Interface` | 外部图像租约、延迟回收、句柄与完成凭证、录制接口 |
 | `RenderEngine/RenderHardwareInterface/Driver` | 驱动对象登记、在途引用、上传命令与提交完成通知 |

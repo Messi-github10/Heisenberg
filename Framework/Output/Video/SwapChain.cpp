@@ -42,7 +42,7 @@ bool SwapChain::initialize(pl_vulkan plVk, vk::Instance vkInst, void* hwnd, int 
     pl_vulkan_swapchain_params swParams = {};
     swParams.surface = surface_;
     swParams.present_mode = VK_PRESENT_MODE_FIFO_KHR;
-    swParams.swapchain_depth = 3;
+    swParams.swapchain_depth = depth;
 
     sw_ = pl_vulkan_create_swapchain(plVk, &swParams);
     if (!sw_) {
