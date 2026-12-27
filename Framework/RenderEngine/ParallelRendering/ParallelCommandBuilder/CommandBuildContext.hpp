@@ -1,14 +1,17 @@
 #pragma once
-#include "../WorkPartitioner/WorkPartition.hpp"
-#include "../ParallelPreparation/PreparedLayer.hpp"
+
+#include <RenderEngine/ParallelRendering/WorkPartitioner/WorkPartition.hpp>
+#include <RenderEngine/ParallelRendering/ParallelPreparation/PreparedLayer.hpp>
 #include <RenderEngine/MultithreadedRendering/RenderSnapshot/RenderSnapshot.hpp>
 #include <RenderEngine/RenderCommandSystem/CommandBuilder/CommandBuilder.hpp>
+
 #include <stop_token>
 
 namespace heisenberg::ParallelRendering {
 
 namespace mt = heisenberg::MultithreadedRendering;
 namespace rc = heisenberg::RenderCommandSystem;
+
 struct CommandBindings {
     hw::Pipeline pipeline;
     hw::DescriptorSet descriptors;
@@ -44,6 +47,7 @@ struct LocalList {
     size_t passIndex;
     rc::CommandList commands;
 };
+
 using PartitionResult = std::vector<LocalList>;
 
 } // namespace heisenberg::ParallelRendering

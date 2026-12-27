@@ -1,16 +1,21 @@
 #pragma once
+
 #include "VideoFrameCache.hpp"
+
 #include <deque>
+
 #include <Media/Decoder/DecoderContext.hpp>
 
 namespace heisenberg::media_source {
 
 struct VideoDecodeState {
     decoder::DecoderContext decoder;
+
     struct Buffered {
         std::shared_ptr<VideoFrame> frame;
         size_t bytes;
     };
+
     Reservation<Resource::VideoBytes> bufferedBytes;
     std::deque<Buffered> buffered;
     VideoSample current;
@@ -23,6 +28,7 @@ struct VideoDecodeState {
     bool openGop = false, verifyLanding = false, unsafeLanding = false;
     std::optional<int64_t> skipBefore;
     int64_t frameTicks = 0;
+
     void flush() {
         skipBefore.reset();
         decoder.flush();

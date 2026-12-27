@@ -1,4 +1,5 @@
 #pragma once
+
 #include "FrameRequest.hpp"
 
 namespace heisenberg::MultithreadedRendering {

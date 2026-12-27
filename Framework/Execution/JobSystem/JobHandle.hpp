@@ -1,4 +1,5 @@
 #pragma once
+
 #include <atomic>
 #include <chrono>
 #include <exception>
@@ -17,23 +18,26 @@ struct JobResult {
 };
 
 class JobHandle {
-public:
+  public:
     JobStatus status() const;
     bool cancel() const;
     // Blocking access for external threads only. Inspect error on failure.
     JobResult get() const;
+
     bool waitFor(std::chrono::milliseconds timeout) const {
         return state_->result.wait_for(timeout) == std::future_status::ready;
     }
 
-private:
+  private:
     friend class JobAdmission;
+
     struct State {
         std::atomic<JobStatus> status{JobStatus::Queued};
         std::promise<JobResult> promise;
         std::shared_future<JobResult> result = promise.get_future().share();
         std::function<bool()> cancel;
     };
+
     explicit JobHandle(std::shared_ptr<State> state);
     std::shared_ptr<State> state_;
 };

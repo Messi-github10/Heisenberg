@@ -1,6 +1,9 @@
 #pragma once
-#include "../BarrierPlanner/BarrierPlan.hpp"
+
+#include <RenderEngine/RenderGraph/BarrierPlanner/BarrierPlan.hpp>
+
 #include "ResourceLifetimeAnalysis.hpp"
+
 #include <memory>
 
 namespace heisenberg::RenderGraph {
@@ -13,6 +16,7 @@ struct CompiledRenderGraph {
     AllocationPlan allocation;
     BarrierPlan barriers;
 };
+
 using GraphPlan = std::shared_ptr<const CompiledRenderGraph>;
 
 } // namespace heisenberg::RenderGraph

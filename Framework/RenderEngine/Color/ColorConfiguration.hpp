@@ -2,6 +2,7 @@
 
 #include <Common/VideoSpec.hpp>
 #include <Common/GpuProgram.hpp>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -22,6 +23,7 @@ inline constexpr const char* kAcesOutputView = "ACES 2.0 - SDR 100 nits (Rec.709
 inline constexpr const char* kOutputView = kColorimetricView;
 
 enum class InputSelectionSource { Override, Metadata, Fallback };
+
 struct ColorInputResolve {
     VideoSpec observedMetadata;
     std::string overrideSpace;
@@ -34,8 +36,9 @@ using GpuLut = effects::GpuLut;
 using GpuProgram = effects::GpuProgram;
 
 inline constexpr size_t kProgramCacheCapacity = 16;
+
 class ColorProcessor {
-public:
+  public:
     ColorProcessor();
     ~ColorProcessor();
     ColorProcessor(const ColorProcessor&);
@@ -46,33 +49,40 @@ public:
     GpuProgram gpuProgram() const;
     std::shared_ptr<const GpuProgram> gpuProgramSnapshot() const;
 
-private:
+  private:
     struct Impl;
     std::shared_ptr<Impl> impl_;
     friend class ColorConfiguration;
 };
 
 class ColorConfiguration {
-public:
+  public:
     explicit ColorConfiguration(const std::string& configId = kConfigId);
     ~ColorConfiguration();
     ColorConfiguration(const ColorConfiguration&) = delete;
     ColorConfiguration& operator=(const ColorConfiguration&) = delete;
 
-    ColorInputResolve resolveInput(const VideoSpec& metadata,
-                                  const std::string& overrideSpace = {},
-                                  int inputPolicyVersion = 2) const;
+    ColorInputResolve resolveInput(
+        const VideoSpec& metadata,
+        const std::string& overrideSpace = {},
+        int inputPolicyVersion = 2
+    ) const;
     ColorProcessor processor(const std::string& source, const std::string& destination) const;
     ColorProcessor lutProcessor(const std::string& filename) const;
-    ColorProcessor lutProcessor(uint32_t size,
+    ColorProcessor lutProcessor(
+        uint32_t size,
         const std::vector<std::array<float, 3>>& samples,
         const std::array<float, 3>& domainMin,
-        const std::array<float, 3>& domainMax) const;
-    ColorProcessor displayProcessor(const std::string& source = kWorkingSpace,
-        const std::string& display = kPreviewDisplay, const std::string& view = kOutputView) const;
+        const std::array<float, 3>& domainMax
+    ) const;
+    ColorProcessor displayProcessor(
+        const std::string& source = kWorkingSpace,
+        const std::string& display = kPreviewDisplay,
+        const std::string& view = kOutputView
+    ) const;
     std::vector<std::string> colorSpaces() const;
 
-private:
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

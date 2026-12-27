@@ -5,14 +5,14 @@
 #pragma once
 
 #include <Media/Decoder/IAudioDecoder.hpp>
+
 #include <memory>
 
 namespace heisenberg {
 namespace decoder {
 
-
 class FFmpegAudioDecoder final : public IAudioDecoder {
-public:
+  public:
     FFmpegAudioDecoder();
     ~FFmpegAudioDecoder() override;
 
@@ -29,7 +29,7 @@ public:
     bool decode(AudioFrame& frame, int64_t position, double fps) override;
     bool seek(double timeSeconds) override;
 
-private:
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

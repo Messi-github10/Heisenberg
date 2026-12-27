@@ -1,4 +1,5 @@
 #pragma once
+
 #include "Handle.hpp"
 
 namespace heisenberg::RenderHardwareInterface {

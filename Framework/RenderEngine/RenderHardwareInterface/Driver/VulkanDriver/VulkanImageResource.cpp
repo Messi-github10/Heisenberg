@@ -1,6 +1,8 @@
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <Resources/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
+
 #include "VulkanImageResource.hpp"
+
 #include <Utiles/Logger/Logger.hpp>
 #include <volk.h>
 
@@ -8,27 +10,27 @@
 
 namespace heisenberg::vulkan {
 
-VulkanImageResource::VulkanImageResource(const VulkanImageContext& context)
-    : context_(context) {}
+VulkanImageResource::VulkanImageResource(const VulkanImageContext& context) : context_(context) {}
 
 VulkanImageResource::~VulkanImageResource() {
     reset();
 }
 
 bool VulkanImageResource::ensure(
-    VkExtent2D extent, VkImageUsageFlags usage,
-    const GraphImageContract& contract) {
-    const VkFormat vkFormat = contract.format == effects::ImageType::RGBA16F
-        ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_UNDEFINED;
-    if (image_ && extent_.width == extent.width && extent_.height == extent.height
-        && vkFormat_ == vkFormat && usage_ == usage) {
+    VkExtent2D extent,
+    VkImageUsageFlags usage,
+    const GraphImageContract& contract
+) {
+    const VkFormat vkFormat =
+        contract.format == effects::ImageType::RGBA16F ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_UNDEFINED;
+    if (image_ && extent_.width == extent.width && extent_.height == extent.height && vkFormat_ == vkFormat &&
+        usage_ == usage) {
         contract_ = contract;
         return true;
     }
 
     reset();
-    if (!context_.device || extent.width == 0 || extent.height == 0
-        || vkFormat == VK_FORMAT_UNDEFINED) {
+    if (!context_.device || extent.width == 0 || extent.height == 0 || vkFormat == VK_FORMAT_UNDEFINED) {
         return false;
     }
 
@@ -46,10 +48,12 @@ bool VulkanImageResource::ensure(
 
     try {
         auto owner = renderer::VulkanContext::shared();
-        if (VkDevice(owner->device())!=context_.device) return false;
-        allocation_ = owner->allocator().image(imageInfo,image_,false);
+        if (VkDevice(owner->device()) != context_.device) {
+            return false;
+        }
+        allocation_ = owner->allocator().image(imageInfo, image_, false);
     } catch (const std::exception& error) {
-        LOG_ERROR("Vulkan image allocation failed: {}",error.what());
+        LOG_ERROR("Vulkan image allocation failed: {}", error.what());
         return false;
     }
 
@@ -76,8 +80,12 @@ bool VulkanImageResource::ensure(
 }
 
 void VulkanImageResource::reset() {
-    if (!context_.device) return;
-    if (view_) vkDestroyImageView(context_.device, view_, nullptr);
+    if (!context_.device) {
+        return;
+    }
+    if (view_) {
+        vkDestroyImageView(context_.device, view_, nullptr);
+    }
     allocation_.reset();
     view_ = VK_NULL_HANDLE;
     image_ = VK_NULL_HANDLE;

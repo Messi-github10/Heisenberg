@@ -1,4 +1,5 @@
 #pragma once
+
 #include "JobSubmission.hpp"
 
 namespace heisenberg {
@@ -6,7 +7,7 @@ namespace heisenberg {
 class JobAdmission;
 
 class JobSystem {
-public:
+  public:
     // Process-wide admission for render preparation, preview and export.
     static JobSystem& application();
     bool onWorker();
@@ -21,7 +22,7 @@ public:
     void drain();
     unsigned workerCount() const;
 
-private:
+  private:
     tf::Executor executor_;
     std::shared_ptr<JobAdmission> admission_;
 };

@@ -1,4 +1,5 @@
 #pragma once
+
 #include <Resources/Lifetime/ResourcePointer.hpp>
 
 namespace heisenberg::resource::gpu {

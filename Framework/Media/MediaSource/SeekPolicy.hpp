@@ -1,4 +1,5 @@
 #pragma once
+
 #include "MediaSourceTypes.hpp"
 
 namespace heisenberg::media_source {
@@ -15,10 +16,20 @@ struct SeekDecision {
     bool allowSkip = false;
 };
 
-SeekDecision planSeek(MediaTime target, std::optional<MediaTime> cursor, bool seekable,
-                      std::optional<MediaTime> keyframe, Rational rate, unsigned pipelineFrames);
+SeekDecision planSeek(
+    MediaTime target,
+    std::optional<MediaTime> cursor,
+    bool seekable,
+    std::optional<MediaTime> keyframe,
+    Rational rate,
+    unsigned pipelineFrames
+);
 
-SeekAction chooseSeek(MediaTime target, std::optional<MediaTime> cursor, bool seekable,
-                      std::optional<MediaTime> keyframe);
+SeekAction chooseSeek(
+    MediaTime target,
+    std::optional<MediaTime> cursor,
+    bool seekable,
+    std::optional<MediaTime> keyframe
+);
 
-}
+} // namespace heisenberg::media_source

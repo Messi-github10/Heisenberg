@@ -1,28 +1,44 @@
 #pragma once
+
 #include "AudioDecodeState.hpp"
 #include "IMediaSource.hpp"
 #include "PacketReader.hpp"
 #include "VideoDecodeState.hpp"
+
 #include <map>
+
 #include <Resources/ResourceSystem.hpp>
 #include <RenderEngine/Interop/FFmpegHardwareBridge.hpp>
 
 namespace heisenberg::media_source {
 
 class DecoderSession final : public IMediaSource {
-public:
+  public:
     using DeviceQuery = std::function<VideoDeviceIdentity()>;
-    explicit DecoderSession(DeviceQuery query = {})
-        : device_(std::move(query)) {
-        if (!device_) device_ = [this] {
-            if (!lease_) lease_ = resource::applicationResources().videoDevice(resource::Api::D3D11).value;
-            return video_device::identity(lease_);
-        };
+
+    explicit DecoderSession(DeviceQuery query = {}) : device_(std::move(query)) {
+        if (!device_) {
+            device_ = [this] {
+                if (!lease_) {
+                    lease_ = resource::applicationResources().videoDevice(resource::Api::D3D11).value;
+                }
+                return video_device::identity(lease_);
+            };
+        }
     }
+
     MediaResult<SourceInfo> open(const SourceConfig&, const Context&) override;
-    const SourceInfo& info() const override { return info_; }
+
+    const SourceInfo& info() const override {
+        return info_;
+    }
+
     SourceState state() const override;
-    const Statistics& statistics() const override { return stats_; }
+
+    const Statistics& statistics() const override {
+        return stats_;
+    }
+
     MediaResult<VideoSample> videoFrame(MediaTime, const Context&) override;
     MediaResult<AudioSamples> audioSamples(int64_t, int64_t, const Context&) override;
     bool covers(MediaTime) const override;
@@ -30,7 +46,7 @@ public:
     void reset() override;
     void close() override;
 
-private:
+  private:
     std::unique_ptr<PacketReader> openReader(const Context&);
     PacketReader& reader(bool video, const Context&);
     const Stream& stream(int index) const;
@@ -40,8 +56,8 @@ private:
     std::shared_ptr<VideoFrame> receiveVideo(const Context&);
     std::shared_ptr<VideoFrame> pullVideo(PacketReader&, const Context&);
     struct Recovery;
-    VideoSample select(PacketReader&, MediaTime, const Context&, Recovery&,
-                       std::optional<double> retryAt = {});
+    VideoSample
+    select(PacketReader&, MediaTime, const Context&, Recovery&, std::optional<double> retryAt = {});
     void openAudio();
     bool positionAudio(PacketReader&, int64_t begin, bool rewind, const Context&);
     AudioSamples readAudio(int64_t begin, int64_t end, const Context&, bool fromOrigin);

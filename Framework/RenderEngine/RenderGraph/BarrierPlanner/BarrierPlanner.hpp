@@ -1,6 +1,8 @@
 #pragma once
+
 #include "BarrierPlan.hpp"
-#include "../GraphCompiler/ResourceLifetimeAnalysis.hpp"
+
+#include <RenderEngine/RenderGraph/GraphCompiler/ResourceLifetimeAnalysis.hpp>
 
 namespace heisenberg::RenderGraph {
 

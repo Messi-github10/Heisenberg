@@ -1,15 +1,18 @@
 #include "TextureInput.hpp"
 #include "SoftwareFrameUploader.hpp"
 #include "D3D11VulkanInterop.hpp"
+
 #include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp>
 #include <RenderEngine/Color/ColorSpaceUtils.hpp>
 #include <Resources/Runtime/D3D11/D3D11Context.hpp>
 #include <Resources/ResourceSystem.hpp>
 #include <Media/Frame/PooledFrame.hpp>
+
 #include <Utiles/Performance/IPerformance.hpp>
 #include <wrl/client.h>
 #include <d3d11.h>
+
 #include <map>
 #include <set>
 extern "C" {
@@ -19,37 +22,57 @@ extern "C" {
 
 namespace heisenberg::renderer {
 namespace rhi = RenderHardwareInterface;
+
 namespace {
 using namespace effects;
 using namespace heisenberg::vulkan;
-constexpr VkImageUsageFlags imageUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
-    | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+constexpr VkImageUsageFlags imageUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
 void require(bool ok, const char* message) {
-    if (!ok) throw std::runtime_error(message);
+    if (!ok) {
+        throw std::runtime_error(message);
+    }
 }
 
 pl_frame rgb(pl_tex texture, int w, int h) {
-    pl_frame frame{}; frame.num_planes = 1;
-    frame.planes[0].texture = texture; frame.planes[0].components = 4;
-    for (int i = 0; i < 4; ++i) frame.planes[0].component_mapping[i] = i;
-    frame.repr.sys = PL_COLOR_SYSTEM_RGB; frame.repr.levels = PL_COLOR_LEVELS_FULL;
-    frame.repr.alpha = PL_ALPHA_INDEPENDENT; frame.color = workingColorSpace();
-    frame.crop = {0, 0, static_cast<float>(w), static_cast<float>(h)}; return frame;
+    pl_frame frame{};
+    frame.num_planes = 1;
+    frame.planes[0].texture = texture;
+    frame.planes[0].components = 4;
+    for (int i = 0; i < 4; ++i) {
+        frame.planes[0].component_mapping[i] = i;
+    }
+    frame.repr.sys = PL_COLOR_SYSTEM_RGB;
+    frame.repr.levels = PL_COLOR_LEVELS_FULL;
+    frame.repr.alpha = PL_ALPHA_INDEPENDENT;
+    frame.color = workingColorSpace();
+    frame.crop = {0, 0, static_cast<float>(w), static_cast<float>(h)};
+    return frame;
 }
 
 pl_tex wrap(pl_gpu gpu, const VulkanImageRef& image) {
-    pl_vulkan_wrap_params params{}; params.image = image.image;
-    params.width = static_cast<int>(image.extent.width); params.height = static_cast<int>(image.extent.height);
-    params.format = image.vkFormat; params.usage = image.usage;
-    auto tex = pl_vulkan_wrap(gpu, &params); require(tex != nullptr, "Cannot wrap renderer image");
-    pl_vulkan_release_params release{}; release.tex = tex; release.layout = image.layout;
-    release.qf = image.queueFamilyIndex; release.semaphore.sem = image.ready.semaphore; release.semaphore.value = image.ready.value;
-    pl_vulkan_release_ex(gpu, &release); return tex;
+    pl_vulkan_wrap_params params{};
+    params.image = image.image;
+    params.width = static_cast<int>(image.extent.width);
+    params.height = static_cast<int>(image.extent.height);
+    params.format = image.vkFormat;
+    params.usage = image.usage;
+    auto tex = pl_vulkan_wrap(gpu, &params);
+    require(tex != nullptr, "Cannot wrap renderer image");
+    pl_vulkan_release_params release{};
+    release.tex = tex;
+    release.layout = image.layout;
+    release.qf = image.queueFamilyIndex;
+    release.semaphore.sem = image.ready.semaphore;
+    release.semaphore.value = image.ready.value;
+    pl_vulkan_release_ex(gpu, &release);
+    return tex;
 }
 
+} // namespace
 
-}
 struct TextureInput::Impl {
     using InteropKey = std::tuple<int, int, size_t>;
     pl_gpu gpu;
@@ -61,10 +84,17 @@ struct TextureInput::Impl {
     SoftwareFrameUploader software;
     std::map<InteropKey, std::shared_ptr<D3D11VulkanInterop>> interops;
     std::set<InteropKey> activeInterops;
-    std::map<std::pair<int,int>, size_t> extentUses;
-    Impl(pl_gpu gpu, PlaceboRenderer& renderer, VulkanImageContext context,
-         ID3D11Device* device, ID3D11DeviceContext* dc)
-        : gpu(gpu), placeboRenderer(renderer), context(context), d3dDevice(device), d3dContext(dc), software(gpu) {}
+    std::map<std::pair<int, int>, size_t> extentUses;
+
+    Impl(
+        pl_gpu gpu,
+        PlaceboRenderer& renderer,
+        VulkanImageContext context,
+        ID3D11Device* device,
+        ID3D11DeviceContext* dc
+    )
+        : gpu(gpu), placeboRenderer(renderer), context(context), d3dDevice(device), d3dContext(dc),
+          software(gpu) {}
 
     std::shared_ptr<D3D11VulkanInterop> interopFor(InteropKey key) {
         const auto found = interops.find(key);
@@ -73,16 +103,19 @@ struct TextureInput::Impl {
         }
 
         auto next = std::make_shared<D3D11VulkanInterop>();
-        if (!next->init(d3dDevice.Get(), d3dContext.Get(), context.device, context.physicalDevice,
-                        context.queue, context.queueFamilyIndex, std::get<0>(key), std::get<1>(key)))
+        if (!next->init(
+                d3dDevice.Get(), d3dContext.Get(), context.device, context.physicalDevice, context.queue,
+                context.queueFamilyIndex, std::get<0>(key), std::get<1>(key)
+            )) {
             return {};
+        }
         return interops.emplace(key, std::move(next)).first->second;
     }
 
     void unpack(const pl_frame& input, RenderedFrame& output) {
         const auto image = FrameAccess::image(output);
         auto texture = wrap(gpu, image);
-        auto target = rgb(texture,image.extent.width,image.extent.height);
+        auto target = rgb(texture, image.extent.width, image.extent.height);
         auto source = input;
         source.color = target.color;
         pl_render_params params = pl_render_default_params;
@@ -112,9 +145,15 @@ struct TextureInput::Impl {
         require(held && ok, "libplacebo unpack failed");
     }
 
-    Input importFrame(const AVFrame* av, const resource::DeviceLease& renderLease, int64_t position, AVRational timeBase) {
-        const rhi::TextureDescriptor desc{{uint32_t(av->width), uint32_t(av->height), 1},
-                                           rhi::Format::RGBA16F, rhi::Usage::Sampled};
+    Input importFrame(
+        const AVFrame* av,
+        const resource::DeviceLease& renderLease,
+        int64_t position,
+        AVRational timeBase
+    ) {
+        const rhi::TextureDescriptor desc{
+            {uint32_t(av->width), uint32_t(av->height), 1}, rhi::Format::RGBA16F, rhi::Usage::Sampled
+        };
         std::optional<rhi::ExternalImage> result;
         int dxgiFormat = 0;
         bool hostTransfer = false, gpuCopy = false;
@@ -125,35 +164,41 @@ struct TextureInput::Impl {
                 interops.clear();
                 decodeLease = resources.videoDevice(resource::Api::D3D11).value;
                 auto native = decodeLease.context<D3D11Context>();
-                require(native!=nullptr,"D3D11 device unavailable");
+                require(native != nullptr, "D3D11 device unavailable");
                 d3dDevice = native->device();
                 d3dContext = native->context();
             }
-            require(av->data[0]!=nullptr,"Missing D3D11 texture");
+            require(av->data[0] != nullptr, "Missing D3D11 texture");
             Microsoft::WRL::ComPtr<ID3D11Device> owner;
             reinterpret_cast<ID3D11Texture2D*>(av->data[0])->GetDevice(&owner);
-            require(owner.Get()==d3dDevice.Get(),"Stale D3D11 surface generation");
-            hostTransfer = decodeLease.key().id!=renderLease.key().id;
+            require(owner.Get() == d3dDevice.Get(), "Stale D3D11 surface generation");
+            hostTransfer = decodeLease.key().id != renderLease.key().id;
         }
         if (av->format == AV_PIX_FMT_D3D11 && !hostTransfer) {
             require(d3dDevice && d3dContext, "D3D11 source needs interop device");
             require(av->data[0] != nullptr, "D3D11 source needs a texture");
-            const auto index = extentUses[{av->width,av->height}]++;
-            const InteropKey key{av->width,av->height,index / D3D11VulkanInterop::poolSize};
+            const auto index = extentUses[{av->width, av->height}]++;
+            const InteropKey key{av->width, av->height, index / D3D11VulkanInterop::poolSize};
             activeInterops.insert(key);
             auto interop = interopFor(key);
-            D3D11_TEXTURE2D_DESC native{}; reinterpret_cast<ID3D11Texture2D*>(av->data[0])->GetDesc(&native); VulkanImageRef imported;
+            D3D11_TEXTURE2D_DESC native{};
+            reinterpret_cast<ID3D11Texture2D*>(av->data[0])->GetDesc(&native);
+            VulkanImageRef imported;
             dxgiFormat = int(native.Format);
-            gpuCopy = native.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ||
-                      native.Width != UINT(av->width) || native.Height != UINT(av->height);
+            gpuCopy = native.Format == DXGI_FORMAT_R16G16B16A16_FLOAT || native.Width != UINT(av->width) ||
+                      native.Height != UINT(av->height);
             const bool importedOk = interop && (native.Format == DXGI_FORMAT_R16G16B16A16_FLOAT
-                ? interop->processRgbFrame(av,imported) : interop->processFrame(av,imported));
+                                                    ? interop->processRgbFrame(av, imported)
+                                                    : interop->processFrame(av, imported));
             if (!importedOk) {
                 interops.erase(key);
                 throw std::runtime_error("Same-device D3D11/Vulkan texture sharing failed");
             } else {
-                rhi::TextureDescriptor sharedDesc{{imported.extent.width, imported.extent.height, 1},
-                    rhi::Format::RGBA16F, rhi::Usage::Sampled | rhi::Usage::Storage};
+                rhi::TextureDescriptor sharedDesc{
+                    {imported.extent.width, imported.extent.height, 1},
+                    rhi::Format::RGBA16F,
+                    rhi::Usage::Sampled | rhi::Usage::Storage
+                };
                 result.emplace(rhi::borrowImage(imported, sharedDesc, [interop, imported](auto done) {
                     interop->releaseFrame(imported, done);
                 }));
@@ -161,56 +206,76 @@ struct TextureInput::Impl {
         }
         if (hostTransfer) {
             auto& resources = resource::applicationResources();
-            require(resources.config().host && av->hw_frames_ctx,"NoTransferPath");
+            require(resources.config().host && av->hw_frames_ctx, "NoTransferPath");
             PERF_SCOPE("Resource.Transfer");
             auto fmt = reinterpret_cast<AVHWFramesContext*>(av->hw_frames_ctx->data)->sw_format;
-            readback.reset(av_frame_alloc(),[](AVFrame* f){av_frame_free(&f);});
-            require(bool(readback),"Readback frame allocation failed");
+            readback.reset(av_frame_alloc(), [](AVFrame* f) { av_frame_free(&f); });
+            require(bool(readback), "Readback frame allocation failed");
             auto* f = readback.get();
-            f->format=fmt;
-            f->width=av->width;
-            f->height=av->height;
-            require(allocatePooledFrame(*f,"D3D11 readback"),"Readback budget unavailable");
-            require(av_hwframe_transfer_data(f,av,0)>=0 && av_frame_copy_props(f,av)>=0,
-                    "D3D11 hardware readback failed");
-            av=f;
+            f->format = fmt;
+            f->width = av->width;
+            f->height = av->height;
+            require(allocatePooledFrame(*f, "D3D11 readback"), "Readback budget unavailable");
+            require(
+                av_hwframe_transfer_data(f, av, 0) >= 0 && av_frame_copy_props(f, av) >= 0,
+                "D3D11 hardware readback failed"
+            );
+            av = f;
         }
-        if (av->format!=AV_PIX_FMT_D3D11) {
+        if (av->format != AV_PIX_FMT_D3D11) {
             auto contract = kWorkingImageContract;
             contract.primaries = effects::ColorPrimaries::unknown;
             contract.transfer = effects::ColorTransfer::unknown;
-            auto unpacked = FrameAccess::create(context, {desc.size.width, desc.size.height},
-                                                imageUsage, contract, position, timeBase);
+            auto unpacked = FrameAccess::create(
+                context, {desc.size.width, desc.size.height}, imageUsage, contract, position, timeBase
+            );
             auto uploaded = software.uploadAvFrame(av);
             require(uploaded != nullptr, "Cannot upload source frame");
-            unpack(*uploaded,unpacked);
+            unpack(*uploaded, unpacked);
             result.emplace(rhi::borrowImage(FrameAccess::image(unpacked), desc, [unpacked](auto) {}));
         }
         if (renderLease) {
-            const bool hardware = hostTransfer || av->format==AV_PIX_FMT_D3D11;
+            const bool hardware = hostTransfer || av->format == AV_PIX_FMT_D3D11;
             resource::applicationResources().recordTransfer(
-                hardware ? decodeLease.key() : resource::DeviceKey{},
-                hostTransfer ? resource::Transfer::Host :
-                gpuCopy ? resource::Transfer::Copy :
-                hardware ? resource::Transfer::Shared : resource::Transfer::Software);
+                hardware ? decodeLease.key() : resource::DeviceKey{}, hostTransfer ? resource::Transfer::Host
+                                                                      : gpuCopy    ? resource::Transfer::Copy
+                                                                      : hardware
+                                                                          ? resource::Transfer::Shared
+                                                                          : resource::Transfer::Software
+            );
         }
         return {std::move(result.value()), std::move(readback), dxgiFormat};
     }
 };
 
-TextureInput::TextureInput(pl_gpu gpu, PlaceboRenderer& renderer, VulkanImageContext context,
-                           ID3D11Device* device, ID3D11DeviceContext* dc)
+TextureInput::TextureInput(
+    pl_gpu gpu,
+    PlaceboRenderer& renderer,
+    VulkanImageContext context,
+    ID3D11Device* device,
+    ID3D11DeviceContext* dc
+)
     : impl_(std::make_unique<Impl>(gpu, renderer, context, device, dc)) {}
+
 TextureInput::~TextureInput() = default;
+
 void TextureInput::beginFrame() {
     impl_->extentUses.clear();
     impl_->activeInterops.clear();
 }
-TextureInput::Input TextureInput::toVulkan(const AVFrame* av, const resource::DeviceLease& device,
-                                           int64_t position, AVRational timeBase) {
+
+TextureInput::Input TextureInput::toVulkan(
+    const AVFrame* av,
+    const resource::DeviceLease& device,
+    int64_t position,
+    AVRational timeBase
+) {
     return impl_->importFrame(av, device, position, timeBase);
 }
+
 void TextureInput::finishFrame() {
-    std::erase_if(impl_->interops, [&](const auto& entry) { return !impl_->activeInterops.contains(entry.first); });
+    std::erase_if(impl_->interops, [&](const auto& entry) {
+        return !impl_->activeInterops.contains(entry.first);
+    });
 }
-}
+} // namespace heisenberg::renderer

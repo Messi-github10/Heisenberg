@@ -1,4 +1,5 @@
 #include <Resources/Runtime/LibPlacebo/PlaceboSession.hpp>
+
 #include "VideoNormalizer.hpp"
 
 #include <Resources/Runtime/D3D11/D3D11Context.hpp>
@@ -6,8 +7,10 @@
 #include <RenderEngine/Interop/SoftwareFrameUploader.hpp>
 #include <RenderEngine/Color/ColorSpaceUtils.hpp>
 #include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
+
 #include <Utiles/Logger/Logger.hpp>
 #include <d3d11.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -35,42 +38,46 @@ void avframeDeleter(AVFrame* frame) {
 
 void releaseD3D11Texture(void* opaque, uint8_t*) {
     auto* texture = static_cast<ID3D11Texture2D*>(opaque);
-    if (texture) texture->Release();
+    if (texture) {
+        texture->Release();
+    }
 }
 
 void setError(std::string* error, const std::string& message) {
-    if (error) *error = message;
+    if (error) {
+        *error = message;
+    }
 }
 
 pl_color_space profileColor(const TimelineSettings& profile) {
     pl_color_space color{};
     switch (profile.primaries()) {
-        case ColorPrimaries::Bt709:
-            color.primaries = PL_COLOR_PRIM_BT_709;
-            break;
-        case ColorPrimaries::Bt2020:
-            color.primaries = PL_COLOR_PRIM_BT_2020;
-            break;
-        case ColorPrimaries::DisplayP3:
-            color.primaries = PL_COLOR_PRIM_DISPLAY_P3;
-            break;
+    case ColorPrimaries::Bt709:
+        color.primaries = PL_COLOR_PRIM_BT_709;
+        break;
+    case ColorPrimaries::Bt2020:
+        color.primaries = PL_COLOR_PRIM_BT_2020;
+        break;
+    case ColorPrimaries::DisplayP3:
+        color.primaries = PL_COLOR_PRIM_DISPLAY_P3;
+        break;
     }
     switch (profile.transfer()) {
-        case ColorTransfer::Bt1886:
-            color.transfer = PL_COLOR_TRC_BT_1886;
-            break;
-        case ColorTransfer::Srgb:
-            color.transfer = PL_COLOR_TRC_SRGB;
-            break;
-        case ColorTransfer::Pq:
-            color.transfer = PL_COLOR_TRC_PQ;
-            break;
-        case ColorTransfer::Hlg:
-            color.transfer = PL_COLOR_TRC_HLG;
-            break;
-        case ColorTransfer::Linear:
-            color.transfer = PL_COLOR_TRC_LINEAR;
-            break;
+    case ColorTransfer::Bt1886:
+        color.transfer = PL_COLOR_TRC_BT_1886;
+        break;
+    case ColorTransfer::Srgb:
+        color.transfer = PL_COLOR_TRC_SRGB;
+        break;
+    case ColorTransfer::Pq:
+        color.transfer = PL_COLOR_TRC_PQ;
+        break;
+    case ColorTransfer::Hlg:
+        color.transfer = PL_COLOR_TRC_HLG;
+        break;
+    case ColorTransfer::Linear:
+        color.transfer = PL_COLOR_TRC_LINEAR;
+        break;
     }
     pl_color_space_infer(&color);
     return color;
@@ -78,53 +85,69 @@ pl_color_space profileColor(const TimelineSettings& profile) {
 
 AVColorPrimaries avPrimaries(ColorPrimaries primaries) {
     switch (primaries) {
-        case ColorPrimaries::Bt709: return AVCOL_PRI_BT709;
-        case ColorPrimaries::Bt2020: return AVCOL_PRI_BT2020;
-        case ColorPrimaries::DisplayP3: return AVCOL_PRI_SMPTE432;
+    case ColorPrimaries::Bt709:
+        return AVCOL_PRI_BT709;
+    case ColorPrimaries::Bt2020:
+        return AVCOL_PRI_BT2020;
+    case ColorPrimaries::DisplayP3:
+        return AVCOL_PRI_SMPTE432;
     }
     return AVCOL_PRI_BT709;
 }
 
 AVColorTransferCharacteristic avTransfer(ColorTransfer transfer) {
     switch (transfer) {
-        case ColorTransfer::Bt1886: return AVCOL_TRC_BT709;
-        case ColorTransfer::Srgb: return AVCOL_TRC_IEC61966_2_1;
-        case ColorTransfer::Pq: return AVCOL_TRC_SMPTE2084;
-        case ColorTransfer::Hlg: return AVCOL_TRC_ARIB_STD_B67;
-        case ColorTransfer::Linear: return AVCOL_TRC_LINEAR;
+    case ColorTransfer::Bt1886:
+        return AVCOL_TRC_BT709;
+    case ColorTransfer::Srgb:
+        return AVCOL_TRC_IEC61966_2_1;
+    case ColorTransfer::Pq:
+        return AVCOL_TRC_SMPTE2084;
+    case ColorTransfer::Hlg:
+        return AVCOL_TRC_ARIB_STD_B67;
+    case ColorTransfer::Linear:
+        return AVCOL_TRC_LINEAR;
     }
     return AVCOL_TRC_BT709;
 }
 
 DXGI_FORMAT dxgiFormat(WorkingFormat format) {
     switch (format) {
-        case WorkingFormat::Rgba8: return DXGI_FORMAT_R8G8B8A8_UNORM;
-        case WorkingFormat::Rgba16f: return DXGI_FORMAT_R16G16B16A16_FLOAT;
-        case WorkingFormat::Rgba32f: return DXGI_FORMAT_R32G32B32A32_FLOAT;
+    case WorkingFormat::Rgba8:
+        return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case WorkingFormat::Rgba16f:
+        return DXGI_FORMAT_R16G16B16A16_FLOAT;
+    case WorkingFormat::Rgba32f:
+        return DXGI_FORMAT_R32G32B32A32_FLOAT;
     }
     return DXGI_FORMAT_UNKNOWN;
 }
 
 size_t texelSize(WorkingFormat format) {
     switch (format) {
-        case WorkingFormat::Rgba8: return 4;
-        case WorkingFormat::Rgba16f: return 8;
-        case WorkingFormat::Rgba32f: return 16;
+    case WorkingFormat::Rgba8:
+        return 4;
+    case WorkingFormat::Rgba16f:
+        return 8;
+    case WorkingFormat::Rgba32f:
+        return 16;
     }
     return 0;
 }
 
 AVPixelFormat avFormat(WorkingFormat format) {
     switch (format) {
-        case WorkingFormat::Rgba8: return AV_PIX_FMT_RGBA;
-        case WorkingFormat::Rgba16f: return AV_PIX_FMT_RGBAF16;
-        case WorkingFormat::Rgba32f: return AV_PIX_FMT_RGBAF32;
+    case WorkingFormat::Rgba8:
+        return AV_PIX_FMT_RGBA;
+    case WorkingFormat::Rgba16f:
+        return AV_PIX_FMT_RGBAF16;
+    case WorkingFormat::Rgba32f:
+        return AV_PIX_FMT_RGBAF32;
     }
     return AV_PIX_FMT_RGBAF16;
 }
 
-std::shared_ptr<AVFrame> transferToSoftware(const AVFrame* source,
-                                            std::string* error) {
+std::shared_ptr<AVFrame> transferToSoftware(const AVFrame* source, std::string* error) {
     if (!source) {
         setError(error, "Hardware frame is missing");
         return {};
@@ -161,12 +184,13 @@ struct WrappedSource {
     pl_frame frame{};
     pl_tex planes[2]{};
 
-    ~WrappedSource() {
-    }
+    ~WrappedSource() {}
 
     void destroy(pl_gpu gpu) {
         for (pl_tex& plane : planes) {
-            if (plane) pl_tex_destroy(gpu, &plane);
+            if (plane) {
+                pl_tex_destroy(gpu, &plane);
+            }
             plane = nullptr;
         }
     }
@@ -177,18 +201,18 @@ bool wrapHardwareSource(pl_gpu gpu, const AVFrame* source, WrappedSource& wrappe
         return false;
     }
     auto* texture = reinterpret_cast<ID3D11Texture2D*>(source->data[0]);
-    const int arraySlice = static_cast<int>(
-        reinterpret_cast<intptr_t>(source->data[1]));
+    const int arraySlice = static_cast<int>(reinterpret_cast<intptr_t>(source->data[1]));
     D3D11_TEXTURE2D_DESC desc{};
     texture->GetDesc(&desc);
-    if (desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
-        desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ||
+    if (desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM || desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ||
         desc.Format == DXGI_FORMAT_R32G32B32A32_FLOAT) {
         pl_d3d11_wrap_params wrap{};
         wrap.tex = texture;
         wrap.array_slice = arraySlice;
         wrapped.planes[0] = pl_d3d11_wrap(gpu, &wrap);
-        if (!wrapped.planes[0]) return false;
+        if (!wrapped.planes[0]) {
+            return false;
+        }
         wrapped.frame.num_planes = 1;
         wrapped.frame.planes[0].texture = wrapped.planes[0];
         wrapped.frame.planes[0].components = 4;
@@ -197,27 +221,28 @@ bool wrapHardwareSource(pl_gpu gpu, const AVFrame* source, WrappedSource& wrappe
         wrapped.frame.planes[0].component_mapping[2] = 2;
         wrapped.frame.planes[0].component_mapping[3] = 3;
         wrapped.frame.repr.sys = PL_COLOR_SYSTEM_RGB;
-        wrapped.frame.repr.levels = source->color_range == AVCOL_RANGE_MPEG
-            ? PL_COLOR_LEVELS_LIMITED : PL_COLOR_LEVELS_FULL;
+        wrapped.frame.repr.levels =
+            source->color_range == AVCOL_RANGE_MPEG ? PL_COLOR_LEVELS_LIMITED : PL_COLOR_LEVELS_FULL;
         wrapped.frame.repr.alpha = PL_ALPHA_INDEPENDENT;
         wrapped.frame.color = renderer::colorSpaceFromAvFrame(source);
-        wrapped.frame.crop = {0, 0,
-                              static_cast<float>(source->width),
-                              static_cast<float>(source->height)};
+        wrapped.frame.crop = {0, 0, static_cast<float>(source->width), static_cast<float>(source->height)};
         return true;
     }
 
-    const bool sixteenBitStorage = desc.Format == DXGI_FORMAT_P010 ||
-        desc.Format == DXGI_FORMAT_P016;
-    int colorDepth = desc.Format == DXGI_FORMAT_P010 ? 10 :
-        desc.Format == DXGI_FORMAT_P016 ? 16 : 8;
+    const bool sixteenBitStorage = desc.Format == DXGI_FORMAT_P010 || desc.Format == DXGI_FORMAT_P016;
+    int colorDepth = desc.Format == DXGI_FORMAT_P010 ? 10 : desc.Format == DXGI_FORMAT_P016 ? 16 : 8;
     if (source->hw_frames_ctx) {
-        const auto* framesContext = reinterpret_cast<const AVHWFramesContext*>(
-            source->hw_frames_ctx->data);
-        if (framesContext && framesContext->sw_format == AV_PIX_FMT_P010) colorDepth = 10;
-        if (framesContext && framesContext->sw_format == AV_PIX_FMT_P016) colorDepth = 16;
+        const auto* framesContext = reinterpret_cast<const AVHWFramesContext*>(source->hw_frames_ctx->data);
+        if (framesContext && framesContext->sw_format == AV_PIX_FMT_P010) {
+            colorDepth = 10;
+        }
+        if (framesContext && framesContext->sw_format == AV_PIX_FMT_P016) {
+            colorDepth = 16;
+        }
     }
-    if (desc.Format != DXGI_FORMAT_NV12 && !sixteenBitStorage) return false;
+    if (desc.Format != DXGI_FORMAT_NV12 && !sixteenBitStorage) {
+        return false;
+    }
 
     pl_d3d11_wrap_params yParams{};
     yParams.tex = texture;
@@ -226,7 +251,9 @@ bool wrapHardwareSource(pl_gpu gpu, const AVFrame* source, WrappedSource& wrappe
     yParams.w = source->width;
     yParams.h = source->height;
     wrapped.planes[0] = pl_d3d11_wrap(gpu, &yParams);
-    if (!wrapped.planes[0]) return false;
+    if (!wrapped.planes[0]) {
+        return false;
+    }
 
     pl_d3d11_wrap_params uvParams{};
     uvParams.tex = texture;
@@ -250,8 +277,8 @@ bool wrapHardwareSource(pl_gpu gpu, const AVFrame* source, WrappedSource& wrappe
     wrapped.frame.planes[1].component_mapping[1] = 2;
     wrapped.frame.color = renderer::colorSpaceFromAvFrame(source);
     wrapped.frame.repr.sys = renderer::colorSystemFromAvFrame(source);
-    wrapped.frame.repr.levels = source->color_range == AVCOL_RANGE_JPEG
-        ? PL_COLOR_LEVELS_FULL : PL_COLOR_LEVELS_LIMITED;
+    wrapped.frame.repr.levels =
+        source->color_range == AVCOL_RANGE_JPEG ? PL_COLOR_LEVELS_FULL : PL_COLOR_LEVELS_LIMITED;
     wrapped.frame.repr.alpha = PL_ALPHA_NONE;
     if (sixteenBitStorage) {
         wrapped.frame.repr.bits.sample_depth = 16;
@@ -265,42 +292,51 @@ bool wrapHardwareSource(pl_gpu gpu, const AVFrame* source, WrappedSource& wrappe
 
     pl_chroma_location chroma = PL_CHROMA_LEFT;
     switch (source->chroma_location) {
-        case AVCHROMA_LOC_CENTER: chroma = PL_CHROMA_CENTER; break;
-        case AVCHROMA_LOC_TOPLEFT: chroma = PL_CHROMA_TOP_LEFT; break;
-        case AVCHROMA_LOC_TOP: chroma = PL_CHROMA_TOP_CENTER; break;
-        case AVCHROMA_LOC_BOTTOMLEFT: chroma = PL_CHROMA_BOTTOM_LEFT; break;
-        case AVCHROMA_LOC_BOTTOM: chroma = PL_CHROMA_BOTTOM_CENTER; break;
-        default: break;
+    case AVCHROMA_LOC_CENTER:
+        chroma = PL_CHROMA_CENTER;
+        break;
+    case AVCHROMA_LOC_TOPLEFT:
+        chroma = PL_CHROMA_TOP_LEFT;
+        break;
+    case AVCHROMA_LOC_TOP:
+        chroma = PL_CHROMA_TOP_CENTER;
+        break;
+    case AVCHROMA_LOC_BOTTOMLEFT:
+        chroma = PL_CHROMA_BOTTOM_LEFT;
+        break;
+    case AVCHROMA_LOC_BOTTOM:
+        chroma = PL_CHROMA_BOTTOM_CENTER;
+        break;
+    default:
+        break;
     }
     pl_frame_set_chroma_location(&wrapped.frame, chroma);
-    wrapped.frame.crop = {0, 0,
-                          static_cast<float>(source->width),
-                          static_cast<float>(source->height)};
+    wrapped.frame.crop = {0, 0, static_cast<float>(source->width), static_cast<float>(source->height)};
     return true;
 }
 
 void stampFrame(AVFrame* out, const AVFrame* source, const TimelineSettings& profile) {
-    if (!out) return;
+    if (!out) {
+        return;
+    }
     if (source) {
         out->pts = source->pts;
         out->time_base = source->time_base;
         out->duration = source->duration;
     }
-    out->sample_aspect_ratio = {
-        profile.sampleAspect().numerator(),
-        profile.sampleAspect().denominator()
-    };
-    out->color_range = profile.range() == ColorRange::Full
-        ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
+    out->sample_aspect_ratio = {profile.sampleAspect().numerator(), profile.sampleAspect().denominator()};
+    out->color_range = profile.range() == ColorRange::Full ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
     out->color_primaries = avPrimaries(profile.primaries());
     out->color_trc = avTransfer(profile.transfer());
     out->colorspace = AVCOL_SPC_RGB;
 }
 
-std::shared_ptr<AVFrame> makeHardwareCanvas(ID3D11Texture2D* sourceTexture,
-                                            const AVFrame* source,
-                                            const TimelineSettings& profile,
-                                            std::string* error) {
+std::shared_ptr<AVFrame> makeHardwareCanvas(
+    ID3D11Texture2D* sourceTexture,
+    const AVFrame* source,
+    const TimelineSettings& profile,
+    std::string* error
+) {
     if (!sourceTexture) {
         setError(error, "TimelineSettings canvas texture is missing");
         return {};
@@ -348,11 +384,8 @@ std::shared_ptr<AVFrame> makeHardwareCanvas(ID3D11Texture2D* sourceTexture,
     out->data[0] = reinterpret_cast<uint8_t*>(copy);
     out->data[1] = nullptr;
     out->buf[0] = av_buffer_create(
-        reinterpret_cast<uint8_t*>(copy),
-        sizeof(ID3D11Texture2D*),
-        releaseD3D11Texture,
-        copy,
-        0);
+        reinterpret_cast<uint8_t*>(copy), sizeof(ID3D11Texture2D*), releaseD3D11Texture, copy, 0
+    );
     if (!out->buf[0]) {
         copy->Release();
         av_frame_free(&out);
@@ -365,13 +398,13 @@ std::shared_ptr<AVFrame> makeHardwareCanvas(ID3D11Texture2D* sourceTexture,
 pl_rect2df letterbox(const AVFrame& source, const TimelineSettings& settings) {
     const int dstWidth = settings.width();
     const int dstHeight = settings.height();
-    const double sourceSar = source.sample_aspect_ratio.num > 0 &&
-        source.sample_aspect_ratio.den > 0 ? av_q2d(source.sample_aspect_ratio) : 1.0;
+    const double sourceSar = source.sample_aspect_ratio.num > 0 && source.sample_aspect_ratio.den > 0
+                                 ? av_q2d(source.sample_aspect_ratio)
+                                 : 1.0;
     const float srcAspect = static_cast<float>(
-        source.width * sourceSar / std::max(source.height, 1) /
-        settings.sampleAspect().toDouble());
-    const float dstAspect = static_cast<float>(dstWidth) /
-                            static_cast<float>(std::max(dstHeight, 1));
+        source.width * sourceSar / std::max(source.height, 1) / settings.sampleAspect().toDouble()
+    );
+    const float dstAspect = static_cast<float>(dstWidth) / static_cast<float>(std::max(dstHeight, 1));
     float cropW = static_cast<float>(dstWidth);
     float cropH = static_cast<float>(dstHeight);
     float cropX = 0.0f;
@@ -407,10 +440,10 @@ struct VideoNormalizer::Impl {
 
     const pl_frame* upload(const AVFrame* source) {
         const auto format = static_cast<AVPixelFormat>(source->format);
-        if (format != AV_PIX_FMT_RGBA && format != AV_PIX_FMT_RGBAF16 &&
-            format != AV_PIX_FMT_RGBAF32) return software->uploadAvFrame(source);
-        const int bits = format == AV_PIX_FMT_RGBA ? 8 :
-            format == AV_PIX_FMT_RGBAF16 ? 16 : 32;
+        if (format != AV_PIX_FMT_RGBA && format != AV_PIX_FMT_RGBAF16 && format != AV_PIX_FMT_RGBAF32) {
+            return software->uploadAvFrame(source);
+        }
+        const int bits = format == AV_PIX_FMT_RGBA ? 8 : format == AV_PIX_FMT_RGBAF16 ? 16 : 32;
         pl_plane_data data{};
         data.type = bits == 8 ? PL_FMT_UNORM : PL_FMT_FLOAT;
         data.width = source->width;
@@ -424,7 +457,9 @@ struct VideoNormalizer::Impl {
         }
         packedFrame = {};
         packedFrame.num_planes = 1;
-        if (!pl_upload_plane(gpu, &packedFrame.planes[0], &packedUpload, &data)) return nullptr;
+        if (!pl_upload_plane(gpu, &packedFrame.planes[0], &packedUpload, &data)) {
+            return nullptr;
+        }
         packedFrame.repr = renderer::colorReprFromAvFrame(source);
         packedFrame.color = renderer::colorSpaceFromAvFrame(source);
         packedFrame.crop = {0, 0, static_cast<float>(source->width), static_cast<float>(source->height)};
@@ -432,7 +467,9 @@ struct VideoNormalizer::Impl {
     }
 
     void destroyTarget() {
-        if (gpu && canvas) pl_tex_destroy(gpu, &canvas);
+        if (gpu && canvas) {
+            pl_tex_destroy(gpu, &canvas);
+        }
         canvas = nullptr;
         if (canvasRtv) {
             canvasRtv->Release();
@@ -449,7 +486,9 @@ struct VideoNormalizer::Impl {
     }
 
     void shutdown() {
-        if (gpu && packedUpload) pl_tex_destroy(gpu, &packedUpload);
+        if (gpu && packedUpload) {
+            pl_tex_destroy(gpu, &packedUpload);
+        }
         packedUpload = nullptr;
         packedFrame = {};
         destroyTarget();
@@ -466,11 +505,10 @@ struct VideoNormalizer::Impl {
         ready = false;
     }
 
-    bool createTexture(ID3D11Texture2D** out,
-                       D3D11_USAGE usage,
-                       UINT bindFlags,
-                       UINT cpuAccess) const {
-        if (!device || !out) return false;
+    bool createTexture(ID3D11Texture2D** out, D3D11_USAGE usage, UINT bindFlags, UINT cpuAccess) const {
+        if (!device || !out) {
+            return false;
+        }
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = static_cast<UINT>(profile.width());
         desc.Height = static_cast<UINT>(profile.height());
@@ -485,8 +523,7 @@ struct VideoNormalizer::Impl {
     }
 };
 
-VideoNormalizer::VideoNormalizer()
-    : impl_(std::make_unique<Impl>()) {}
+VideoNormalizer::VideoNormalizer() : impl_(std::make_unique<Impl>()) {}
 
 VideoNormalizer::~VideoNormalizer() {
     shutdown();
@@ -497,12 +534,16 @@ bool VideoNormalizer::isReady() const {
 }
 
 void VideoNormalizer::shutdown() {
-    if (impl_) impl_->shutdown();
+    if (impl_) {
+        impl_->shutdown();
+    }
 }
 
 bool VideoNormalizer::initialize(const TimelineSettings& profile, std::string* error) {
     shutdown();
-    if (!profile.valid(error)) return false;
+    if (!profile.valid(error)) {
+        return false;
+    }
     impl_->profile = profile;
 
     impl_->lease = resource::applicationResources().videoDevice(resource::Api::D3D11).value;
@@ -522,24 +563,20 @@ bool VideoNormalizer::initialize(const TimelineSettings& profile, std::string* e
     }
     impl_->gpu = impl_->session.gpu();
 
-    if (!impl_->createTexture(&impl_->canvasTexture,
-                              D3D11_USAGE_DEFAULT,
-                              D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
-                              0)) {
+    if (!impl_->createTexture(
+            &impl_->canvasTexture, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
+            0
+        )) {
         setError(error, "Failed to create TimelineSettings working texture");
         shutdown();
         return false;
     }
-    if (!impl_->createTexture(&impl_->stagingTexture,
-                              D3D11_USAGE_STAGING,
-                              0,
-                              D3D11_CPU_ACCESS_READ)) {
+    if (!impl_->createTexture(&impl_->stagingTexture, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ)) {
         setError(error, "Failed to create TimelineSettings staging texture");
         shutdown();
         return false;
     }
-    if (FAILED(impl_->device->CreateRenderTargetView(
-            impl_->canvasTexture, nullptr, &impl_->canvasRtv))) {
+    if (FAILED(impl_->device->CreateRenderTargetView(impl_->canvasTexture, nullptr, &impl_->canvasRtv))) {
         setError(error, "Failed to create TimelineSettings canvas render target");
         shutdown();
         return false;
@@ -564,13 +601,14 @@ bool VideoNormalizer::initialize(const TimelineSettings& profile, std::string* e
     }
 
     impl_->ready = true;
-    LOG_INFO("VideoNormalizer: {}x{} {} on D3D11",
-             profile.width(), profile.height(), toString(profile.workingFormat()));
+    LOG_INFO(
+        "VideoNormalizer: {}x{} {} on D3D11", profile.width(), profile.height(),
+        toString(profile.workingFormat())
+    );
     return true;
 }
 
-std::shared_ptr<AVFrame> VideoNormalizer::normalize(const AVFrame* source,
-                                                      std::string* error) {
+std::shared_ptr<AVFrame> VideoNormalizer::normalize(const AVFrame* source, std::string* error) {
     if (!isReady() || !source) {
         setError(error, "VideoNormalizer is not ready");
         return {};
@@ -588,7 +626,9 @@ std::shared_ptr<AVFrame> VideoNormalizer::normalize(const AVFrame* source,
         uploaded = &hardware.frame;
     } else {
         software = transferToSoftware(source, error);
-        if (!software || !software->data[0]) return {};
+        if (!software || !software->data[0]) {
+            return {};
+        }
         uploaded = impl_->upload(software.get());
         if (!uploaded) {
             setError(error, "Failed to upload source frame");
@@ -605,8 +645,7 @@ std::shared_ptr<AVFrame> VideoNormalizer::normalize(const AVFrame* source,
     target.planes[0].component_mapping[2] = 2;
     target.planes[0].component_mapping[3] = 3;
     target.repr.sys = PL_COLOR_SYSTEM_RGB;
-    target.repr.levels = impl_->profile.range() == ColorRange::Full
-        ? PL_COLOR_LEVELS_PC : PL_COLOR_LEVELS_TV;
+    target.repr.levels = impl_->profile.range() == ColorRange::Full ? PL_COLOR_LEVELS_PC : PL_COLOR_LEVELS_TV;
     target.repr.alpha = PL_ALPHA_INDEPENDENT;
     target.color = profileColor(impl_->profile);
     target.crop = letterbox(*source, impl_->profile);
@@ -627,17 +666,17 @@ std::shared_ptr<AVFrame> VideoNormalizer::normalize(const AVFrame* source,
         setError(error, "Failed to render source frame into the TimelineSettings canvas");
         return {};
     }
-    if (impl_->context) impl_->context->Flush();
+    if (impl_->context) {
+        impl_->context->Flush();
+    }
 
     if (hardwareSource && impl_->profile.workingFormat() == WorkingFormat::Rgba16f) {
-        return makeHardwareCanvas(impl_->canvasTexture, source,
-                                  impl_->profile, error);
+        return makeHardwareCanvas(impl_->canvasTexture, source, impl_->profile, error);
     }
 
     impl_->context->CopyResource(impl_->stagingTexture, impl_->canvasTexture);
     D3D11_MAPPED_SUBRESOURCE mapped{};
-    if (FAILED(impl_->context->Map(impl_->stagingTexture, 0,
-                                   D3D11_MAP_READ, 0, &mapped))) {
+    if (FAILED(impl_->context->Map(impl_->stagingTexture, 0, D3D11_MAP_READ, 0, &mapped))) {
         setError(error, "Failed to map TimelineSettings canvas");
         return {};
     }
@@ -662,8 +701,7 @@ std::shared_ptr<AVFrame> VideoNormalizer::normalize(const AVFrame* source,
     const size_t packedTexel = texelSize(impl_->profile.workingFormat());
     const size_t srcPitch = mapped.RowPitch;
     for (int y = 0; y < out->height; ++y) {
-        const uint8_t* src = static_cast<const uint8_t*>(mapped.pData)
-            + static_cast<size_t>(y) * srcPitch;
+        const uint8_t* src = static_cast<const uint8_t*>(mapped.pData) + static_cast<size_t>(y) * srcPitch;
         uint8_t* dst = out->data[0] + static_cast<size_t>(y) * out->linesize[0];
         if (srcPitch >= static_cast<size_t>(out->width) * packedTexel) {
             std::memcpy(dst, src, static_cast<size_t>(out->width) * packedTexel);

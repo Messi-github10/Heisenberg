@@ -1,10 +1,12 @@
 #pragma once
-#include "../FramePipeline/FrameStatistics.hpp"
+
+#include <RenderEngine/MultithreadedRendering/FramePipeline/FrameStatistics.hpp>
 #include <Resources/Interface/Synchronization.hpp>
 
 namespace heisenberg::MultithreadedRendering {
 
 namespace hw = heisenberg::RenderHardwareInterface;
+
 struct FrameId {
     uint64_t instance = 0;
     size_t slot = 0;
@@ -13,6 +15,7 @@ struct FrameId {
 };
 
 enum class BatchState { Published, Submitted, Completed, Failed };
+
 struct FrameSubmission {
     FrameId frame;
     size_t sequence;

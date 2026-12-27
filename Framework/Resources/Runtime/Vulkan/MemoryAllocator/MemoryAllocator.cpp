@@ -1,5 +1,7 @@
 #include "MemoryAllocator.hpp"
+
 #include <vk_mem_alloc.h>
+
 #include <stdexcept>
 #include <cstring>
 #include <mutex>
@@ -30,14 +32,25 @@ struct MemoryAllocator::Impl {
     // VMA invokes the device functions synchronously on the caller thread.
     // Scope the owning generation even for nested calls and final release.
     inline static thread_local Impl* current = nullptr;
+
     struct Scope {
         Impl* previous;
-        explicit Scope(Impl* impl) : previous(current) { current = impl; }
-        ~Scope() { current = previous; }
+
+        explicit Scope(Impl* impl) : previous(current) {
+            current = impl;
+        }
+
+        ~Scope() {
+            current = previous;
+        }
     };
-    static VKAPI_ATTR VkResult VKAPI_CALL allocateMemory(VkDevice device, const VkMemoryAllocateInfo* info,
-                                                         const VkAllocationCallbacks* callbacks,
-                                                         VkDeviceMemory* out) noexcept {
+
+    static VKAPI_ATTR VkResult VKAPI_CALL allocateMemory(
+        VkDevice device,
+        const VkMemoryAllocateInfo* info,
+        const VkAllocationCallbacks* callbacks,
+        VkDeviceMemory* out
+    ) noexcept {
         auto& self = *current;
         auto heap = self.properties.memoryTypes[info->memoryTypeIndex].heapIndex;
         bool local = self.properties.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
@@ -45,21 +58,28 @@ struct MemoryAllocator::Impl {
         VkDeviceMemory memory{};
         try {
             auto room = self.budget.reserve({{domain, info->allocationSize}}, {"VMA"});
-            if (!room) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+            if (!room) {
+                return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+            }
             auto status = self.allocate(device, info, callbacks, &memory);
-            if (status != VK_SUCCESS) return status;
+            if (status != VK_SUCCESS) {
+                return status;
+            }
             auto charge = room.value.commit(domain, info->allocationSize);
             std::lock_guard lock(self.mutex);
             self.blocks.emplace(memory, std::move(charge));
             *out = memory;
             return VK_SUCCESS;
         } catch (...) {
-            if (memory) self.release(device, memory, callbacks);
+            if (memory) {
+                self.release(device, memory, callbacks);
+            }
             return VK_ERROR_OUT_OF_HOST_MEMORY;
         }
     }
-    static VKAPI_ATTR void VKAPI_CALL freeMemory(VkDevice device, VkDeviceMemory memory,
-                                                 const VkAllocationCallbacks* callbacks) noexcept {
+
+    static VKAPI_ATTR void VKAPI_CALL
+    freeMemory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks* callbacks) noexcept {
         auto& self = *current;
         decltype(blocks)::node_type charge;
         {
@@ -68,11 +88,15 @@ struct MemoryAllocator::Impl {
         }
         self.release(device, memory, callbacks);
     }
+
     ~Impl() {
         Scope scope(this);
-        if (allocator) vmaDestroyAllocator(allocator);
+        if (allocator) {
+            vmaDestroyAllocator(allocator);
+        }
     }
 };
+
 struct MemoryAllocator::Allocation {
     std::shared_ptr<Impl> owner;
     VmaAllocator allocator{};
@@ -81,17 +105,28 @@ struct MemoryAllocator::Allocation {
     VkImage image{};
     void* mapped{};
     uint64_t size{};
+
     ~Allocation() {
         Impl::Scope scope(owner.get());
-        if (buffer) vmaDestroyBuffer(allocator, buffer, memory);
-        if (image) vmaDestroyImage(allocator, image, memory);
+        if (buffer) {
+            vmaDestroyBuffer(allocator, buffer, memory);
+        }
+        if (image) {
+            vmaDestroyImage(allocator, image, memory);
+        }
     }
 };
 
-MemoryAllocator::MemoryAllocator(VkInstance instance, VkPhysicalDevice gpu, VkDevice device,
-                                 bool deviceBudget, std::shared_ptr<void> lifetime,
-                                 resource::ResourceBudget budget, resource::DeviceId adapter,
-                                 const VolkDeviceTable& dispatch) {
+MemoryAllocator::MemoryAllocator(
+    VkInstance instance,
+    VkPhysicalDevice gpu,
+    VkDevice device,
+    bool deviceBudget,
+    std::shared_ptr<void> lifetime,
+    resource::ResourceBudget budget,
+    resource::DeviceId adapter,
+    const VolkDeviceTable& dispatch
+) {
     impl_ = std::make_shared<Impl>();
     impl_->lifetime = std::move(lifetime);
     Impl::Scope scope(impl_.get());
@@ -107,22 +142,29 @@ MemoryAllocator::MemoryAllocator(VkInstance instance, VkPhysicalDevice gpu, VkDe
     funcs.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
     VmaAllocatorCreateInfo info{};
     impl_->reported = deviceBudget;
-    if (deviceBudget) info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+    if (deviceBudget) {
+        info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+    }
     info.instance = instance;
     info.physicalDevice = gpu;
     info.device = device;
     info.vulkanApiVersion = VK_API_VERSION_1_2;
     info.pVulkanFunctions = &funcs;
-    if (vmaCreateAllocator(&info, &impl_->allocator) != VK_SUCCESS)
+    if (vmaCreateAllocator(&info, &impl_->allocator) != VK_SUCCESS) {
         throw std::runtime_error("VMA initialization failed");
+    }
 }
 
 resource::gpu::StatsReader MemoryAllocator::statsReader() const {
     return [weak = std::weak_ptr(impl_)](bool detailed) {
         auto owner = weak.lock();
-        if (!owner || !owner->active) throw std::logic_error("GPU allocator has shut down");
+        if (!owner || !owner->active) {
+            throw std::logic_error("GPU allocator has shut down");
+        }
         std::lock_guard lock(owner->sampling);
-        if (owner->reported) vmaSetCurrentFrameIndex(owner->allocator, ++owner->sampleIndex);
+        if (owner->reported) {
+            vmaSetCurrentFrameIndex(owner->allocator, ++owner->sampleIndex);
+        }
         return resource::gpu::sampleAllocator(owner->allocator, owner->reported, detailed);
     };
 }
@@ -130,28 +172,42 @@ resource::gpu::StatsReader MemoryAllocator::statsReader() const {
 void MemoryAllocator::retire() noexcept {
     impl_->active = false;
 }
+
 MemoryAllocator::~MemoryAllocator() {
     retire();
 }
 
-MemoryAllocator::Block MemoryAllocator::buffer(const VkBufferCreateInfo& info, VkBuffer& buffer, bool host,
-                                               bool read, uint64_t alignment, bool dedicated) {
-    if (!impl_->active) throw std::runtime_error("Vulkan allocator retired");
+MemoryAllocator::Block MemoryAllocator::buffer(
+    const VkBufferCreateInfo& info,
+    VkBuffer& buffer,
+    bool host,
+    bool read,
+    uint64_t alignment,
+    bool dedicated
+) {
+    if (!impl_->active) {
+        throw std::runtime_error("Vulkan allocator retired");
+    }
     Impl::Scope scope(impl_.get());
     auto block = std::make_shared<Allocation>();
     block->owner = impl_;
     block->allocator = impl_->allocator;
     VmaAllocationCreateInfo request{};
     request.usage = host ? VMA_MEMORY_USAGE_AUTO_PREFER_HOST : VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    if (host)
+    if (host) {
         request.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
                         (read ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
                               : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-    if (dedicated) request.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    }
+    if (dedicated) {
+        request.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    }
     VmaAllocationInfo details{};
-    if (vmaCreateBufferWithAlignment(block->allocator, &info, &request, alignment, &block->buffer,
-                                     &block->memory, &details) != VK_SUCCESS)
+    if (vmaCreateBufferWithAlignment(
+            block->allocator, &info, &request, alignment, &block->buffer, &block->memory, &details
+        ) != VK_SUCCESS) {
         throw std::runtime_error("VMA buffer allocation failed");
+    }
     buffer = block->buffer;
     block->size = info.size;
     block->mapped = details.pMappedData;
@@ -159,39 +215,50 @@ MemoryAllocator::Block MemoryAllocator::buffer(const VkBufferCreateInfo& info, V
 }
 
 MemoryAllocator::Block MemoryAllocator::image(const VkImageCreateInfo& info, VkImage& image, bool dedicated) {
-    if (!impl_->active) throw std::runtime_error("Vulkan allocator retired");
+    if (!impl_->active) {
+        throw std::runtime_error("Vulkan allocator retired");
+    }
     Impl::Scope scope(impl_.get());
     auto block = std::make_shared<Allocation>();
     block->owner = impl_;
     block->allocator = impl_->allocator;
     VmaAllocationCreateInfo request{};
     request.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    if (dedicated) request.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    if (dedicated) {
+        request.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    }
     if (vmaCreateImage(block->allocator, &info, &request, &block->image, &block->memory, nullptr) !=
-        VK_SUCCESS)
+        VK_SUCCESS) {
         throw std::runtime_error("VMA image allocation failed");
+    }
     image = block->image;
     return block;
 }
 
 void MemoryAllocator::write(const Block& b, const void* src, uint64_t size) {
-    if (!impl_->active || !src || !b || b->owner != impl_ || !b->mapped || size > b->size)
+    if (!impl_->active || !src || !b || b->owner != impl_ || !b->mapped || size > b->size) {
         throw std::invalid_argument("Invalid buffer write");
+    }
     std::memcpy(b->mapped, src, size);
-    if (vmaFlushAllocation(b->allocator, b->memory, 0, size) != VK_SUCCESS)
+    if (vmaFlushAllocation(b->allocator, b->memory, 0, size) != VK_SUCCESS) {
         throw std::runtime_error("VMA flush failed");
+    }
 }
 
 void MemoryAllocator::read(const Block& b, void* dst, uint64_t size) {
-    if (!dst) throw std::invalid_argument("Null destination");
+    if (!dst) {
+        throw std::invalid_argument("Null destination");
+    }
     std::memcpy(dst, mappedRead(b, size), size);
 }
 
 const void* MemoryAllocator::mappedRead(const Block& b, uint64_t size) {
-    if (!impl_->active || !b || b->owner != impl_ || !b->mapped || size > b->size)
+    if (!impl_->active || !b || b->owner != impl_ || !b->mapped || size > b->size) {
         throw std::invalid_argument("Invalid buffer read");
-    if (vmaInvalidateAllocation(b->allocator, b->memory, 0, size) != VK_SUCCESS)
+    }
+    if (vmaInvalidateAllocation(b->allocator, b->memory, 0, size) != VK_SUCCESS) {
         throw std::runtime_error("VMA invalidate failed");
+    }
     return b->mapped;
 }
 

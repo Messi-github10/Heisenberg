@@ -6,7 +6,9 @@
 
 #include <memory>
 #include <vector>
+
 #include <vulkan/vulkan.hpp>
+
 #include <Common/NonCopy.hpp>
 
 extern "C" {
@@ -29,14 +31,14 @@ struct VulkanResources {
 };
 
 class PlaceboGpuContext : public NonCopy {
-public:
+  public:
     explicit PlaceboGpuContext(const VulkanResources& vkRes);
     ~PlaceboGpuContext();
 
     pl_gpu plGpu() const;
     pl_vulkan plVulkan() const;
 
-private:
+  private:
     void createLog();
     void importVulkan(const VulkanResources& vkRes);
 

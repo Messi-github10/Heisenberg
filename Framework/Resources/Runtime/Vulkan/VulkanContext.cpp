@@ -3,10 +3,15 @@
 //
 
 #include "VulkanContext.hpp"
+
 #include <volk.h>
+
 #include "VulkanQueueSync.hpp"
+
 #include <Resources/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
+
 #include <Utiles/Logger/Logger.hpp>
+
 #include <stdexcept>
 #include <cstring>
 #include <set>
@@ -49,20 +54,28 @@ struct VulkanContext::Impl {
     VkPhysicalDeviceVulkan11Features enabled11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
     VkPhysicalDeviceVulkan12Features enabled12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     VkPhysicalDeviceSynchronization2Features enabledSync2{
-        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES
+    };
     std::vector<const char*> enabledExtensions;
 };
 
 QueueAccess& queueAccess(VkQueue queue) {
     auto owner = VulkanContext::shared();
     std::lock_guard lock(owner->impl_->initializationMutex);
-    if (queue && queue == VkQueue(owner->impl_->graphicsQueue)) return owner->impl_->graphicsAccess;
-    if (queue && queue == VkQueue(owner->impl_->computeQueue)) return owner->impl_->computeAccess;
+    if (queue && queue == VkQueue(owner->impl_->graphicsQueue)) {
+        return owner->impl_->graphicsAccess;
+    }
+    if (queue && queue == VkQueue(owner->impl_->computeQueue)) {
+        return owner->impl_->computeAccess;
+    }
     throw std::invalid_argument("Queue does not belong to the active device");
 }
+
 VkResult synchronizedDeviceWaitIdle(VkDevice device) {
     auto owner = VulkanContext::shared();
-    if (device != VkDevice(owner->device())) return VK_ERROR_DEVICE_LOST;
+    if (device != VkDevice(owner->device())) {
+        return VK_ERROR_DEVICE_LOST;
+    }
     std::scoped_lock lock(owner->impl_->graphicsAccess.mutex, owner->impl_->computeAccess.mutex);
     return owner->impl_->dispatch.vkDeviceWaitIdle(device);
 }
@@ -77,8 +90,12 @@ std::shared_ptr<VulkanContext> VulkanContext::shared() {
     static std::weak_ptr<VulkanContext> active;
     static std::weak_ptr<Impl> draining;
     std::lock_guard lock(mutex);
-    if (auto owner = active.lock()) return owner;
-    if (!draining.expired()) throw std::runtime_error("Previous Vulkan generation still has allocations");
+    if (auto owner = active.lock()) {
+        return owner;
+    }
+    if (!draining.expired()) {
+        throw std::runtime_error("Previous Vulkan generation still has allocations");
+    }
     auto owner = std::shared_ptr<VulkanContext>(new VulkanContext);
     draining = owner->impl_;
     active = owner;
@@ -95,7 +112,8 @@ VulkanContext::Impl::~Impl() {
     }
     if (debugMessenger && vkInstance) {
         auto fn = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
-            vkInstance.getProcAddr("vkDestroyDebugUtilsMessengerEXT"));
+            vkInstance.getProcAddr("vkDestroyDebugUtilsMessengerEXT")
+        );
         if (fn) {
             fn(vkInstance, debugMessenger, nullptr);
         }
@@ -107,7 +125,9 @@ VulkanContext::Impl::~Impl() {
 
 void VulkanContext::initLoader() {
     std::lock_guard lock(impl_->initializationMutex);
-    if (impl_->loaderInitialized) return;
+    if (impl_->loaderInitialized) {
+        return;
+    }
 
     VkResult result = volkInitialize();
     if (result != VK_SUCCESS) {
@@ -140,9 +160,12 @@ void VulkanContext::createInstance(bool enableValidation) {
         // Raw Vulkan calls in this application use Volk's process-wide dispatch.
         // Never silently reuse this instance after foreign code replaced that
         // dispatch (possibly with an already destroyed instance/device).
-        if (volkGetLoadedInstance() != static_cast<VkInstance>(impl_->vkInstance))
-            throw std::logic_error("VulkanContext: global Volk instance dispatch was replaced by a foreign "
-                                   "instance; use the shared context or isolated dispatch tables");
+        if (volkGetLoadedInstance() != static_cast<VkInstance>(impl_->vkInstance)) {
+            throw std::logic_error(
+                "VulkanContext: global Volk instance dispatch was replaced by a foreign "
+                "instance; use the shared context or isolated dispatch tables"
+            );
+        }
         return;
     }
     if (!impl_->loaderInitialized) {
@@ -158,8 +181,9 @@ void VulkanContext::createInstance(bool enableValidation) {
     auto exts = requiredInstanceExtensions();
     if (captureValidation && std::none_of(exts.begin(), exts.end(), [](const char* ext) {
             return std::strcmp(ext, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0;
-        }))
+        })) {
         exts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    }
 
     vk::ApplicationInfo appInfo;
     appInfo.pApplicationName = "Heisenberg";
@@ -199,15 +223,18 @@ void VulkanContext::createInstance(bool enableValidation) {
             [](VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
                const VkDebugUtilsMessengerCallbackDataEXT* data, void* counter) -> VkBool32 {
             static_cast<std::atomic<uint64_t>*>(counter)->fetch_add(1, std::memory_order_relaxed);
-            LOG_ERROR("Vulkan validation: {}",
-                      data && data->pMessage ? data->pMessage : "Unknown validation error");
+            LOG_ERROR(
+                "Vulkan validation: {}", data && data->pMessage ? data->pMessage : "Unknown validation error"
+            );
             return VK_FALSE;
         };
         const auto createMessenger = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
-            impl_->vkInstance.getProcAddr("vkCreateDebugUtilsMessengerEXT"));
+            impl_->vkInstance.getProcAddr("vkCreateDebugUtilsMessengerEXT")
+        );
         if (!createMessenger ||
-            createMessenger(impl_->vkInstance, &messenger, nullptr, &impl_->debugMessenger) != VK_SUCCESS)
+            createMessenger(impl_->vkInstance, &messenger, nullptr, &impl_->debugMessenger) != VK_SUCCESS) {
             throw std::runtime_error("Cannot create Vulkan validation error messenger");
+        }
     }
     LOG_INFO("VulkanContext: VkInstance created");
 }
@@ -246,14 +273,20 @@ std::optional<uint32_t> VulkanContext::findAloneCompute(vk::PhysicalDevice physD
 
 void VulkanContext::createDevice(std::optional<Uuid> target) {
     std::lock_guard lock(impl_->initializationMutex);
-    if (impl_->retired) throw std::runtime_error("Vulkan generation retired");
+    if (impl_->retired) {
+        throw std::runtime_error("Vulkan generation retired");
+    }
     if (impl_->vkDevice) {
-        if (target && *target != impl_->uuid)
+        if (target && *target != impl_->uuid) {
             throw std::logic_error("Only one Vulkan device may use global dispatch");
+        }
         if (volkGetLoadedInstance() != static_cast<VkInstance>(impl_->vkInstance) ||
-            volkGetLoadedDevice() != static_cast<VkDevice>(impl_->vkDevice))
-            throw std::logic_error("VulkanContext: global Volk device dispatch was replaced by a foreign "
-                                   "device; the shared renderer requires its original dispatch");
+            volkGetLoadedDevice() != static_cast<VkDevice>(impl_->vkDevice)) {
+            throw std::logic_error(
+                "VulkanContext: global Volk device dispatch was replaced by a foreign "
+                "device; the shared renderer requires its original dispatch"
+            );
+        }
         return;
     }
     if (!impl_->vkInstance) {
@@ -281,7 +314,9 @@ void VulkanContext::createDevice(std::optional<Uuid> target) {
             pd.getProperties2(&props);
             return std::equal(target->begin(), target->end(), identity.deviceUUID.begin());
         });
-        if (found == physDevices.end()) throw std::runtime_error("Selected Vulkan adapter disappeared");
+        if (found == physDevices.end()) {
+            throw std::runtime_error("Selected Vulkan adapter disappeared");
+        }
         chosen = *found;
     }
     impl_->vkPhysDevice = chosen;
@@ -307,8 +342,10 @@ void VulkanContext::createDevice(std::optional<Uuid> target) {
     impl_->aloneCompute = computeQFOpt.has_value();
     impl_->computeQF = impl_->aloneCompute ? *computeQFOpt : impl_->graphicsQF;
 
-    LOG_INFO("VulkanContext: graphicsQF={}, computeQF={}, aloneCompute={}", impl_->graphicsQF,
-             impl_->computeQF, impl_->aloneCompute);
+    LOG_INFO(
+        "VulkanContext: graphicsQF={}, computeQF={}, aloneCompute={}", impl_->graphicsQF, impl_->computeQF,
+        impl_->aloneCompute
+    );
 
     auto availableExts = impl_->vkPhysDevice.enumerateDeviceExtensionProperties();
     LOG_INFO("VulkanContext: {} device extensions available", availableExts.size());
@@ -327,18 +364,22 @@ void VulkanContext::createDevice(std::optional<Uuid> target) {
             if (std::strcmp(ext, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0 ||
                 std::strcmp(ext, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME) == 0) {
                 throw std::runtime_error(
-                    std::string("VulkanContext: required swapchain extension unavailable: ") + ext);
+                    std::string("VulkanContext: required swapchain extension unavailable: ") + ext
+                );
             }
-            LOG_WARN("VulkanContext: optional external-sharing extension '{}' "
-                     "is unavailable; hardware interop will be disabled",
-                     ext);
+            LOG_WARN(
+                "VulkanContext: optional external-sharing extension '{}' "
+                "is unavailable; hardware interop will be disabled",
+                ext
+            );
             continue;
         }
         devExts.push_back(ext);
     }
     for (const auto& ext : availableExts) {
-        if (std::strcmp(ext.extensionName.data(), VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0)
+        if (std::strcmp(ext.extensionName.data(), VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0) {
             devExts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+        }
     }
     LOG_INFO("VulkanContext: enabling {} device extensions", devExts.size());
 
@@ -363,18 +404,22 @@ void VulkanContext::createDevice(std::optional<Uuid> target) {
     VkPhysicalDeviceVulkan11Features supported11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
     VkPhysicalDeviceVulkan12Features supported12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     VkPhysicalDeviceSynchronization2Features supportedSync2{
-        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES
+    };
     supported.pNext = &supported11;
     supported11.pNext = &supported12;
     supported12.pNext = &supportedSync2;
     vkGetPhysicalDeviceFeatures2(impl_->vkPhysDevice, &supported);
     if (!supported12.timelineSemaphore || !supported12.hostQueryReset ||
         !supported.features.shaderStorageImageExtendedFormats) {
-        throw std::runtime_error("Vulkan device lacks timelineSemaphore, hostQueryReset or extended storage "
-                                 "image formats required by the renderer");
+        throw std::runtime_error(
+            "Vulkan device lacks timelineSemaphore, hostQueryReset or extended storage "
+            "image formats required by the renderer"
+        );
     }
-    if (!supportedSync2.synchronization2)
+    if (!supportedSync2.synchronization2) {
         throw std::runtime_error("Vulkan device lacks synchronization2 required by the libplacebo swapchain");
+    }
     impl_->enabledFeatures.pNext = &impl_->enabled11;
     impl_->enabled11.pNext = &impl_->enabled12;
     impl_->enabled12.pNext = &impl_->enabledSync2;
@@ -405,22 +450,28 @@ void VulkanContext::createDevice(std::optional<Uuid> target) {
     impl_->graphicsQueue = impl_->vkDevice.getQueue(impl_->graphicsQF, 0);
     impl_->computeQueue = impl_->vkDevice.getQueue(impl_->computeQF, 0);
 
-    LOG_INFO("VulkanContext: VkDevice created — graphicsQF={}, computeQF={}", impl_->graphicsQF,
-             impl_->computeQF);
+    LOG_INFO(
+        "VulkanContext: VkDevice created — graphicsQF={}, computeQF={}", impl_->graphicsQF, impl_->computeQF
+    );
 }
 
-RenderHardwareInterface::MemoryAllocator& VulkanContext::allocator(const resource::ResourceBudget* ledger,
-                                                                   uint64_t adapter) {
+RenderHardwareInterface::MemoryAllocator&
+VulkanContext::allocator(const resource::ResourceBudget* ledger, uint64_t adapter) {
     std::lock_guard lock(impl_->initializationMutex);
-    if (impl_->retired) throw std::logic_error("Vulkan generation retired");
-    if (!impl_->vkDevice) throw std::logic_error("Vulkan device is not ready");
+    if (impl_->retired) {
+        throw std::logic_error("Vulkan generation retired");
+    }
+    if (!impl_->vkDevice) {
+        throw std::logic_error("Vulkan device is not ready");
+    }
     if (!allocator_) {
         bool budget = std::ranges::any_of(impl_->enabledExtensions, [](auto name) {
             return std::string_view(name) == VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
         });
         allocator_.reset(new RenderHardwareInterface::MemoryAllocator(
             impl_->vkInstance, impl_->vkPhysDevice, impl_->vkDevice, budget, impl_,
-            ledger ? *ledger : resource::ResourceBudget{}, adapter, impl_->dispatch));
+            ledger ? *ledger : resource::ResourceBudget{}, adapter, impl_->dispatch
+        ));
     }
     return *allocator_;
 }
@@ -482,7 +533,9 @@ void VulkanContext::retire() {
     impl_->retired = true;
     impl_->graphicsAccess.lost = true;
     impl_->computeAccess.lost = true;
-    if (allocator_) allocator_->retire();
+    if (allocator_) {
+        allocator_->retire();
+    }
 }
 
 uint64_t VulkanContext::validationErrorCount() const {

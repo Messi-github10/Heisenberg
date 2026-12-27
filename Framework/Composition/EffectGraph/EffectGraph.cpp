@@ -1,7 +1,10 @@
 #include "EffectGraph.hpp"
 #include "EffectManifest.hpp"
+
 #include <RenderEngine/ImageOperatorSystem/OperatorRegistry/OperatorRegistry.hpp>
+
 #include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -33,65 +36,98 @@ const ios::OperatorDefinition* definition(std::string_view id) {
         ios::registerBuiltInOperators(ops);
         return ops;
     }();
-    if (id == "grade_exposure_acescg") id = "color.exposure";
-    else if (id == "grade_contrast_acescct") id = "color.contrast";
-    else if (id == "grade_saturation_acescct") id = "color.saturation";
-    else if (id == "grade_gaussian_blur_acescg") id = "filter.gaussian_blur";
-    else if (id != "blend.normal") return nullptr;
+    if (id == "grade_exposure_acescg") {
+        id = "color.exposure";
+    } else if (id == "grade_contrast_acescct") {
+        id = "color.contrast";
+    } else if (id == "grade_saturation_acescct") {
+        id = "color.saturation";
+    } else if (id == "grade_gaussian_blur_acescg") {
+        id = "filter.gaussian_blur";
+    } else if (id != "blend.normal") {
+        return nullptr;
+    }
     return &registry.find(id).definition();
 }
 
 std::string projectKey(const std::string& name) {
-    if (name == "ev") return "exposure";
-    if (name == "radius") return "blurRadius";
+    if (name == "ev") {
+        return "exposure";
+    }
+    if (name == "radius") {
+        return "blurRadius";
+    }
     return name;
 }
 
 EffectParameter defaults(const ios::OperatorDefinition& d) {
     EffectParameter result;
     for (const auto& p : d.parameters) {
-        if (p.type == ios::ParameterType::Integer)
+        if (p.type == ios::ParameterType::Integer) {
             result.emplace(projectKey(p.name), int32_t(std::get<int64_t>(p.defaultValue)));
-        else result.emplace(projectKey(p.name), float(std::get<double>(p.defaultValue)));
+        } else {
+            result.emplace(projectKey(p.name), float(std::get<double>(p.defaultValue)));
+        }
     }
     return result;
 }
 
 PinCounts pinCounts(const EffectNodeDesc& node) {
-    if (node.filterId == "input") return {0, 1};
-    if (node.filterId == "output") return {1, 0};
-    if (node.filterId == "program") return {1, 1};
-    if (node.extension) return {int32_t(node.extension->inputs.size()),node.extension->outputs};
+    if (node.filterId == "input") {
+        return {0, 1};
+    }
+    if (node.filterId == "output") {
+        return {1, 0};
+    }
+    if (node.filterId == "program") {
+        return {1, 1};
+    }
+    if (node.extension) {
+        return {int32_t(node.extension->inputs.size()), node.extension->outputs};
+    }
     PinCounts counts;
     if (const auto* d = definition(node.filterId)) {
-        for (const auto& port : d->ports)
+        for (const auto& port : d->ports) {
             ++(port.direction == ios::PortDirection::Input ? counts.inputs : counts.outputs);
+        }
     }
     return counts;
 }
 
 bool parameterMatches(const EffectNodeDesc& node) {
     if (node.filterId == "program") {
-        return node.program && !node.program->cacheId.empty()
-            && !node.program->shaderText.empty() && !node.program->functionName.empty()
-            && node.inputContract && node.outputContract && node.parameter.empty();
+        return node.program && !node.program->cacheId.empty() && !node.program->shaderText.empty() &&
+               !node.program->functionName.empty() && node.inputContract && node.outputContract &&
+               node.parameter.empty();
     }
-    if (node.program) return false;
-    if (node.extension) return node.extension->id == node.filterId && node.extension->accepts(node.parameter);
+    if (node.program) {
+        return false;
+    }
+    if (node.extension) {
+        return node.extension->id == node.filterId && node.extension->accepts(node.parameter);
+    }
     if (node.filterId == "input" || node.filterId == "output") {
         return node.parameter.empty();
     }
     const auto* d = definition(node.filterId);
-    if (!d || d->parameters.size() != node.parameter.size()) return false;
+    if (!d || d->parameters.size() != node.parameter.size()) {
+        return false;
+    }
     for (const auto& param : d->parameters) {
         auto it = node.parameter.find(projectKey(param.name));
-        if (it == node.parameter.end()) return false;
+        if (it == node.parameter.end()) {
+            return false;
+        }
         auto& v = it->second;
         if (param.type == ios::ParameterType::Integer ? !std::holds_alternative<int32_t>(v)
-                                                      : !std::holds_alternative<float>(v)) return false;
+                                                      : !std::holds_alternative<float>(v)) {
+            return false;
+        }
         const auto number = std::visit([](auto x) { return double(x); }, v);
         if (!std::isfinite(number) || (param.minimum && number < *param.minimum) ||
-            (param.maximum && number > *param.maximum)) return false;
+            (param.maximum && number > *param.maximum)) {
+            return false;
+        }
     }
     return true;
 }
@@ -100,17 +136,20 @@ struct NodePinHash {
     size_t operator()(const NodePin& pin) const {
         const size_t nodeHash = std::hash<uint64_t>{}(pin.nodeId);
         const size_t pinHash = std::hash<int32_t>{}(pin.pinIndex);
-        return nodeHash ^ (pinHash + 0x9e3779b9u + (nodeHash << 6)
-            + (nodeHash >> 2));
+        return nodeHash ^ (pinHash + 0x9e3779b9u + (nodeHash << 6) + (nodeHash >> 2));
     }
 };
 
 void setError(std::string* error, const char* message) {
-    if (error) *error = message;
+    if (error) {
+        *error = message;
+    }
 }
 
 void setError(std::string* error, const std::string& message) {
-    if (error) *error = message;
+    if (error) {
+        *error = message;
+    }
 }
 
 const json& jsonField(const json& object, const char* key) {
@@ -119,13 +158,10 @@ const json& jsonField(const json& object, const char* key) {
     return it == object.end() ? missing : *it;
 }
 
-bool readNodeId(const json& object, const char* key,
-                EffectNodeId& result, std::string* error) {
+bool readNodeId(const json& object, const char* key, EffectNodeId& result, std::string* error) {
     const json& value = jsonField(object, key);
     const double number = value.is_number() ? value.get<double>() : -1.0;
-    if (!value.is_number() || number < 1.0
-        || number > 9007199254740991.0
-        || std::floor(number) != number) {
+    if (!value.is_number() || number < 1.0 || number > 9007199254740991.0 || std::floor(number) != number) {
         setError(error, std::string("JSON field '") + key + "' must be a positive integer");
         return false;
     }
@@ -133,13 +169,11 @@ bool readNodeId(const json& object, const char* key,
     return true;
 }
 
-bool readPin(const json& object, const char* key,
-             int32_t& result, std::string* error) {
+bool readPin(const json& object, const char* key, int32_t& result, std::string* error) {
     const json& value = jsonField(object, key);
     const double number = value.is_number() ? value.get<double>() : -1.0;
-    if (!value.is_number() || number < 0.0
-        || number > static_cast<double>(std::numeric_limits<int32_t>::max())
-        || std::floor(number) != number) {
+    if (!value.is_number() || number < 0.0 ||
+        number > static_cast<double>(std::numeric_limits<int32_t>::max()) || std::floor(number) != number) {
         setError(error, std::string("JSON field '") + key + "' must be a nonnegative integer");
         return false;
     }
@@ -147,33 +181,32 @@ bool readPin(const json& object, const char* key,
     return true;
 }
 
-bool readNodePin(const json& edgeObject, const char* key,
-                 NodePin& result, std::string* error) {
+bool readNodePin(const json& edgeObject, const char* key, NodePin& result, std::string* error) {
     const json& value = jsonField(edgeObject, key);
     if (!value.is_object()) {
         setError(error, std::string("JSON field '") + key + "' must be an object");
         return false;
     }
-    return readNodeId(value, "nodeId", result.nodeId, error)
-        && readPin(value, "pinIndex", result.pinIndex, error);
+    return readNodeId(value, "nodeId", result.nodeId, error) &&
+           readPin(value, "pinIndex", result.pinIndex, error);
 }
 
-
-
-bool readFiniteFloat(const json& object, const char* key,
-                     float defaultValue, float& result,
-                     std::string* error) {
+bool readFiniteFloat(
+    const json& object,
+    const char* key,
+    float defaultValue,
+    float& result,
+    std::string* error
+) {
     const json& value = jsonField(object, key);
     if (value.is_null() && !object.contains(key)) {
         result = defaultValue;
         return true;
     }
-    const double number = value.is_number()
-        ? value.get<double>()
-        : std::numeric_limits<double>::quiet_NaN();
-    if (!value.is_number() || !std::isfinite(number)
-        || number < -static_cast<double>(std::numeric_limits<float>::max())
-        || number > static_cast<double>(std::numeric_limits<float>::max())) {
+    const double number = value.is_number() ? value.get<double>() : std::numeric_limits<double>::quiet_NaN();
+    if (!value.is_number() || !std::isfinite(number) ||
+        number < -static_cast<double>(std::numeric_limits<float>::max()) ||
+        number > static_cast<double>(std::numeric_limits<float>::max())) {
         setError(error, std::string("JSON field '") + key + "' must be a finite number");
         return false;
     }
@@ -181,8 +214,12 @@ bool readFiniteFloat(const json& object, const char* key,
     return true;
 }
 
-bool parseParameter(const EffectNodeDesc& node, const json& object,
-                    EffectParameter& result, std::string* error) {
+bool parseParameter(
+    const EffectNodeDesc& node,
+    const json& object,
+    EffectParameter& result,
+    std::string* error
+) {
     const auto& filterId = node.filterId;
     if (filterId == "input" || filterId == "output") {
         result.clear();
@@ -193,12 +230,16 @@ bool parseParameter(const EffectNodeDesc& node, const json& object,
         return true;
     }
     const auto* d = definition(filterId);
-    if (!d && !node.extension) return false;
+    if (!d && !node.extension) {
+        return false;
+    }
     result = node.extension ? node.extension->defaults() : defaults(*d);
     for (const auto& [name, value] : object.items()) {
         auto it = result.find(name);
         // v1 ignores fields from newer editors and hidden pass uniforms.
-        if (it == result.end()) continue;
+        if (it == result.end()) {
+            continue;
+        }
         if (std::holds_alternative<bool>(it->second) && value.is_boolean()) {
             it->second = value.get<bool>();
             continue;
@@ -227,29 +268,47 @@ bool parseParameter(const EffectNodeDesc& node, const json& object,
 
 } // namespace
 
-int32_t EffectNodeDesc::inputCount() const { return pinCounts(*this).inputs; }
-int32_t EffectNodeDesc::outputCount() const { return pinCounts(*this).outputs; }
+int32_t EffectNodeDesc::inputCount() const {
+    return pinCounts(*this).inputs;
+}
+
+int32_t EffectNodeDesc::outputCount() const {
+    return pinCounts(*this).outputs;
+}
 
 std::string EffectNodeDesc::displayName() const {
-    if (extension) return extension->name;
-    if (program) return program->functionName;
-    if (auto* op = definition(filterId)) return op->displayName;
+    if (extension) {
+        return extension->name;
+    }
+    if (program) {
+        return program->functionName;
+    }
+    if (auto* op = definition(filterId)) {
+        return op->displayName;
+    }
     return filterId;
 }
 
 std::optional<size_t> EffectGraph::indexOf(EffectNodeId id) const {
-    if (auto* n = findNode(id)) return size_t(n - nodes_.data());
+    if (auto* n = findNode(id)) {
+        return size_t(n - nodes_.data());
+    }
     return {};
 }
 
 ImageOperatorSystem::OperatorInstance toOperator(const EffectNodeDesc& node) {
     auto* d = definition(node.filterId);
-    if (!d || !parameterMatches(node)) throw std::invalid_argument("Invalid effect " + node.filterId);
+    if (!d || !parameterMatches(node)) {
+        throw std::invalid_argument("Invalid effect " + node.filterId);
+    }
     ios::OperatorInstance instance{d->id, d->version};
     for (const auto& p : d->parameters) {
         const auto& v = node.parameter.at(projectKey(p.name));
-        if (auto* n = std::get_if<float>(&v)) instance.parameters[p.name] = double(*n);
-        else instance.parameters[p.name] = int64_t(std::get<int32_t>(v));
+        if (auto* n = std::get_if<float>(&v)) {
+            instance.parameters[p.name] = double(*n);
+        } else {
+            instance.parameters[p.name] = int64_t(std::get<int32_t>(v));
+        }
     }
     return instance;
 }
@@ -276,13 +335,12 @@ bool EffectGraph::loadManifest(const std::string& path, std::string* error) {
         library_ = std::make_shared<EffectManifest>(std::filesystem::u8path(path));
         return true;
     } catch (const std::exception& ex) {
-        setError(error,ex.what());
+        setError(error, ex.what());
         return false;
     }
 }
 
-bool EffectGraph::loadFromJsonFile(
-    const std::string& path, std::string* error) {
+bool EffectGraph::loadFromJsonFile(const std::string& path, std::string* error) {
     std::ifstream file(std::filesystem::u8path(path), std::ios::binary);
     if (!file) {
         setError(error, "Failed to open effect graph JSON '" + path + "'");
@@ -293,7 +351,9 @@ bool EffectGraph::loadFromJsonFile(
 }
 
 bool EffectGraph::loadFromJson(std::istream& file, std::string* error) {
-    if (error) error->clear();
+    if (error) {
+        error->clear();
+    }
     json root;
     try {
         root = json::parse(file);
@@ -332,11 +392,13 @@ bool EffectGraph::loadFromJson(std::istream& file, std::string* error) {
         }
         const json& nodeObject = nodeValue;
         EffectNodeDesc node;
-        if (!readNodeId(nodeObject, "id", node.id, error)) return false;
-        const json& filterValue = nodeObject.contains("filterId")
-            ? jsonField(nodeObject, "filterId") : jsonField(nodeObject, "type");
+        if (!readNodeId(nodeObject, "id", node.id, error)) {
+            return false;
+        }
+        const json& filterValue = nodeObject.contains("filterId") ? jsonField(nodeObject, "filterId")
+                                                                  : jsonField(nodeObject, "type");
         if (!filterValue.is_string()) {
-            setError(error,"Missing filter id");
+            setError(error, "Missing filter id");
             return false;
         }
         node.filterId = filterValue.get<std::string>();
@@ -345,33 +407,33 @@ bool EffectGraph::loadFromJson(std::istream& file, std::string* error) {
                 try {
                     parsed.library_ = std::make_shared<EffectManifest>(EffectManifest::installed());
                 } catch (const std::exception& ex) {
-                    setError(error,"Unregistered filter " + node.filterId + ": " + ex.what());
+                    setError(error, "Unregistered filter " + node.filterId + ": " + ex.what());
                     return false;
                 }
             }
             node.extension = parsed.library_->find(node.filterId);
             if (!node.extension || node.filterId == "program") {
-                setError(error,"Unregistered filter " + node.filterId);
+                setError(error, "Unregistered filter " + node.filterId);
                 return false;
             }
         }
-        for (auto key : {"enabled","visible"}) {
+        for (auto key : {"enabled", "visible"}) {
             if (nodeObject.contains(key) && !nodeObject.at(key).is_boolean()) {
-                setError(error,"Invalid effect switch");
+                setError(error, "Invalid effect switch");
                 return false;
             }
         }
-        node.enabled = nodeObject.value("enabled",true);
-        node.visible = nodeObject.value("visible",true);
+        node.enabled = nodeObject.value("enabled", true);
+        node.visible = nodeObject.value("visible", true);
         const json& parametersValue = jsonField(nodeObject, "parameters");
         if (nodeObject.contains("parameters") && !parametersValue.is_object()) {
             setError(error, "effect graph node parameters must be an object");
             return false;
         }
         const json emptyObject = json::object();
-        if (!parseParameter(node,
-                            parametersValue.is_object() ? parametersValue : emptyObject,
-                            node.parameter, error)) {
+        if (!parseParameter(
+                node, parametersValue.is_object() ? parametersValue : emptyObject, node.parameter, error
+            )) {
             return false;
         }
         const json& positionValue = jsonField(nodeObject, "position");
@@ -380,8 +442,8 @@ bool EffectGraph::loadFromJson(std::istream& file, std::string* error) {
             return false;
         }
         const json& position = positionValue.is_object() ? positionValue : emptyObject;
-        if (!readFiniteFloat(position, "x", 0.0f, node.position.x, error)
-            || !readFiniteFloat(position, "y", 0.0f, node.position.y, error)) {
+        if (!readFiniteFloat(position, "x", 0.0f, node.position.x, error) ||
+            !readFiniteFloat(position, "y", 0.0f, node.position.y, error)) {
             return false;
         }
         parsed.nodes_.push_back(std::move(node));
@@ -394,8 +456,8 @@ bool EffectGraph::loadFromJson(std::istream& file, std::string* error) {
             return false;
         }
         GraphEdge edge;
-        if (!readNodePin(edgeValue, "output", edge.output, error)
-            || !readNodePin(edgeValue, "input", edge.input, error)) {
+        if (!readNodePin(edgeValue, "output", edge.output, error) ||
+            !readNodePin(edgeValue, "input", edge.input, error)) {
             return false;
         }
         parsed.edges_.push_back(edge);
@@ -406,31 +468,37 @@ bool EffectGraph::loadFromJson(std::istream& file, std::string* error) {
         return false;
     }
     parsed.nextNodeId_ = maximumNodeId + 1;
-    if (!parsed.validate(error)) return false;
+    if (!parsed.validate(error)) {
+        return false;
+    }
     *this = std::move(parsed);
     return true;
 }
 
-EffectNodeDesc* EffectGraph::findNode(
-    EffectNodeId nodeId) {
-    const auto found = std::find_if(nodes_.begin(), nodes_.end(),
-        [nodeId](const EffectNodeDesc& node) { return node.id == nodeId; });
+EffectNodeDesc* EffectGraph::findNode(EffectNodeId nodeId) {
+    const auto found = std::find_if(nodes_.begin(), nodes_.end(), [nodeId](const EffectNodeDesc& node) {
+        return node.id == nodeId;
+    });
     return found == nodes_.end() ? nullptr : &*found;
 }
 
-const EffectNodeDesc* EffectGraph::findNode(
-    EffectNodeId nodeId) const {
-    const auto found = std::find_if(nodes_.begin(), nodes_.end(),
-        [nodeId](const EffectNodeDesc& node) { return node.id == nodeId; });
+const EffectNodeDesc* EffectGraph::findNode(EffectNodeId nodeId) const {
+    const auto found = std::find_if(nodes_.begin(), nodes_.end(), [nodeId](const EffectNodeDesc& node) {
+        return node.id == nodeId;
+    });
     return found == nodes_.end() ? nullptr : &*found;
 }
 
 EffectNodeId EffectGraph::addNode(
-    std::string filterId, EffectParameter parameter,
+    std::string filterId,
+    EffectParameter parameter,
     EffectPosition position,
     std::optional<GraphImageContract> inputContract,
-    std::optional<GraphImageContract> outputContract) {
-    if (filterId == "input" || filterId == "output") return 0;
+    std::optional<GraphImageContract> outputContract
+) {
+    if (filterId == "input" || filterId == "output") {
+        return 0;
+    }
 
     const auto* descriptor = definition(filterId);
     auto extension = !descriptor && library_ ? library_->find(filterId) : nullptr;
@@ -442,11 +510,15 @@ EffectNodeId EffectGraph::addNode(
             return 0;
         }
     }
-    if (!descriptor && !extension) return 0;
+    if (!descriptor && !extension) {
+        return 0;
+    }
     EffectParameter merged = extension ? extension->defaults() : defaults(*descriptor);
     for (auto& [name, value] : parameter) {
         if (!merged.contains(name)) {
-            if (projectV1_) continue;
+            if (projectV1_) {
+                continue;
+            }
             return 0;
         }
         merged[name] = std::move(value);
@@ -461,15 +533,19 @@ EffectNodeId EffectGraph::addNode(
     node.position = position;
     node.inputContract = inputContract;
     node.outputContract = outputContract;
-    if (!parameterMatches(node)) return 0;
+    if (!parameterMatches(node)) {
+        return 0;
+    }
     nodes_.push_back(std::move(node));
     return nextNodeId_++;
 }
 
 EffectNodeId EffectGraph::addProgramNode(
     std::shared_ptr<const GpuProgram> program,
-    GraphImageContract inputContract, GraphImageContract outputContract,
-    EffectPosition position) {
+    GraphImageContract inputContract,
+    GraphImageContract outputContract,
+    EffectPosition position
+) {
     EffectNodeDesc node;
     node.id = nextNodeId_;
     node.filterId = "program";
@@ -477,19 +553,23 @@ EffectNodeId EffectGraph::addProgramNode(
     node.inputContract = inputContract;
     node.outputContract = outputContract;
     node.position = position;
-    if (!parameterMatches(node)) return 0;
+    if (!parameterMatches(node)) {
+        return 0;
+    }
     nodes_.push_back(std::move(node));
     return nextNodeId_++;
 }
 
 bool EffectGraph::removeNode(EffectNodeId nodeId) {
-    if (nodeId == kEffectInputNodeId
-        || nodeId == kEffectOutputNodeId) {
+    if (nodeId == kEffectInputNodeId || nodeId == kEffectOutputNodeId) {
         return false;
     }
-    const auto found = std::find_if(nodes_.begin(), nodes_.end(),
-        [nodeId](const EffectNodeDesc& node) { return node.id == nodeId; });
-    if (found == nodes_.end()) return false;
+    const auto found = std::find_if(nodes_.begin(), nodes_.end(), [nodeId](const EffectNodeDesc& node) {
+        return node.id == nodeId;
+    });
+    if (found == nodes_.end()) {
+        return false;
+    }
     nodes_.erase(found);
     std::erase_if(edges_, [nodeId](const GraphEdge& edge) {
         return edge.output.nodeId == nodeId || edge.input.nodeId == nodeId;
@@ -497,15 +577,18 @@ bool EffectGraph::removeNode(EffectNodeId nodeId) {
     return true;
 }
 
-bool EffectGraph::wouldCreateCycle(
-    EffectNodeId fromNode, EffectNodeId toNode) const {
+bool EffectGraph::wouldCreateCycle(EffectNodeId fromNode, EffectNodeId toNode) const {
     std::vector<EffectNodeId> pending{toNode};
     std::unordered_set<EffectNodeId> visited;
     while (!pending.empty()) {
         const EffectNodeId current = pending.back();
         pending.pop_back();
-        if (current == fromNode) return true;
-        if (!visited.insert(current).second) continue;
+        if (current == fromNode) {
+            return true;
+        }
+        if (!visited.insert(current).second) {
+            continue;
+        }
         for (const GraphEdge& edge : edges_) {
             if (edge.output.nodeId == current) {
                 pending.push_back(edge.input.nodeId);
@@ -518,19 +601,19 @@ bool EffectGraph::wouldCreateCycle(
 bool EffectGraph::connect(NodePin output, NodePin input) {
     const EffectNodeDesc* source = findNode(output.nodeId);
     const EffectNodeDesc* destination = findNode(input.nodeId);
-    if (!source || !destination || output.nodeId == input.nodeId) return false;
-    const PinCounts sourcePins = pinCounts(*source);
-    const PinCounts destinationPins = pinCounts(*destination);
-    if (output.pinIndex < 0 || output.pinIndex >= sourcePins.outputs
-        || input.pinIndex < 0 || input.pinIndex >= destinationPins.inputs) {
+    if (!source || !destination || output.nodeId == input.nodeId) {
         return false;
     }
-    const auto occupied = std::find_if(edges_.begin(), edges_.end(),
-        [input](const GraphEdge& edge) {
-            return edge.input == input;
-        });
-    if (occupied != edges_.end()
-        || wouldCreateCycle(output.nodeId, input.nodeId)) {
+    const PinCounts sourcePins = pinCounts(*source);
+    const PinCounts destinationPins = pinCounts(*destination);
+    if (output.pinIndex < 0 || output.pinIndex >= sourcePins.outputs || input.pinIndex < 0 ||
+        input.pinIndex >= destinationPins.inputs) {
+        return false;
+    }
+    const auto occupied = std::find_if(edges_.begin(), edges_.end(), [input](const GraphEdge& edge) {
+        return edge.input == input;
+    });
+    if (occupied != edges_.end() || wouldCreateCycle(output.nodeId, input.nodeId)) {
         return false;
     }
     edges_.push_back({output, input});
@@ -538,52 +621,60 @@ bool EffectGraph::connect(NodePin output, NodePin input) {
 }
 
 bool EffectGraph::disconnect(NodePin output, NodePin input) {
-    const auto found = std::find_if(edges_.begin(), edges_.end(),
-        [output, input](const GraphEdge& edge) {
-            return edge.output == output && edge.input == input;
-        });
-    if (found == edges_.end()) return false;
+    const auto found = std::find_if(edges_.begin(), edges_.end(), [output, input](const GraphEdge& edge) {
+        return edge.output == output && edge.input == input;
+    });
+    if (found == edges_.end()) {
+        return false;
+    }
     edges_.erase(found);
     return true;
 }
 
 bool EffectGraph::setProgram(EffectNodeId id, std::shared_ptr<const GpuProgram> program) {
     auto* node = findNode(id);
-    if (!node || !node->program || !program ||
-        node->program->cacheId != program->cacheId ||
+    if (!node || !node->program || !program || node->program->cacheId != program->cacheId ||
         node->program->functionName != program->functionName ||
         node->program->shaderText != program->shaderText ||
-        node->program->uniformData.size() != program->uniformData.size()) return false;
+        node->program->uniformData.size() != program->uniformData.size()) {
+        return false;
+    }
     node->program = std::move(program);
     return true;
 }
 
-bool EffectGraph::updateParameter(
-    EffectNodeId nodeId, EffectParameter parameter) {
+bool EffectGraph::updateParameter(EffectNodeId nodeId, EffectParameter parameter) {
     EffectNodeDesc* node = findNode(nodeId);
     if (!node || node->filterId == "input" || node->filterId == "output") {
         return false;
     }
-    if (node->program) return false;
+    if (node->program) {
+        return false;
+    }
     auto merged = node->parameter;
     for (auto& [name, value] : parameter) {
         if (!merged.contains(name)) {
-            if (projectV1_) continue;
+            if (projectV1_) {
+                continue;
+            }
             return false;
         }
         merged[name] = std::move(value);
     }
     EffectNodeDesc candidate = *node;
     candidate.parameter = std::move(merged);
-    if (!parameterMatches(candidate)) return false;
+    if (!parameterMatches(candidate)) {
+        return false;
+    }
     node->parameter = std::move(candidate.parameter);
     return true;
 }
 
-bool EffectGraph::moveNode(
-    EffectNodeId nodeId, EffectPosition position) {
+bool EffectGraph::moveNode(EffectNodeId nodeId, EffectPosition position) {
     EffectNodeDesc* node = findNode(nodeId);
-    if (!node || !std::isfinite(position.x) || !std::isfinite(position.y)) return false;
+    if (!node || !std::isfinite(position.x) || !std::isfinite(position.y)) {
+        return false;
+    }
     node->position = position;
     return true;
 }
@@ -592,20 +683,25 @@ namespace {
 bool canBypass(const EffectNodeDesc& node) {
     auto ports = pinCounts(node);
     return ports.inputs == 1 && ports.outputs == 1 &&
-        node.inputContract.value_or(kWorkingImageContract) == node.outputContract.value_or(kWorkingImageContract);
+           node.inputContract.value_or(kWorkingImageContract) ==
+               node.outputContract.value_or(kWorkingImageContract);
 }
-}
+} // namespace
 
 bool EffectGraph::setEnabled(EffectNodeId id, bool enabled) {
     auto* n = findNode(id);
-    if (!n || (!enabled && !canBypass(*n))) return false;
+    if (!n || (!enabled && !canBypass(*n))) {
+        return false;
+    }
     n->enabled = enabled;
     return true;
 }
 
 bool EffectGraph::setVisible(EffectNodeId id, bool visible) {
     auto* n = findNode(id);
-    if (!n || (!visible && !canBypass(*n))) return false;
+    if (!n || (!visible && !canBypass(*n))) {
+        return false;
+    }
     n->visible = visible;
     return true;
 }
@@ -618,7 +714,7 @@ bool EffectGraph::validate(std::string* error) const {
             return false;
         }
         if (!node.active() && !canBypass(node)) {
-            setError(error,"Disabled effect cannot forward its input");
+            setError(error, "Disabled effect cannot forward its input");
             return false;
         }
         if (!parameterMatches(node)) {
@@ -629,10 +725,8 @@ bool EffectGraph::validate(std::string* error) const {
 
     const auto inputFound = nodesById.find(kEffectInputNodeId);
     const auto outputFound = nodesById.find(kEffectOutputNodeId);
-    if (inputFound == nodesById.end()
-        || inputFound->second->filterId != "input"
-        || outputFound == nodesById.end()
-        || outputFound->second->filterId != "output") {
+    if (inputFound == nodesById.end() || inputFound->second->filterId != "input" ||
+        outputFound == nodesById.end() || outputFound->second->filterId != "output") {
         setError(error, "effect graph requires its fixed input and output nodes");
         return false;
     }
@@ -649,24 +743,23 @@ bool EffectGraph::validate(std::string* error) const {
     for (const GraphEdge& edge : edges_) {
         const auto source = nodesById.find(edge.output.nodeId);
         const auto destination = nodesById.find(edge.input.nodeId);
-        if (source == nodesById.end() || destination == nodesById.end()
-            || edge.output.nodeId == edge.input.nodeId) {
+        if (source == nodesById.end() || destination == nodesById.end() ||
+            edge.output.nodeId == edge.input.nodeId) {
             setError(error, "effect graph edge references an invalid node");
             return false;
         }
         const PinCounts sourcePins = pinCounts(*source->second);
         const PinCounts destinationPins = pinCounts(*destination->second);
-        if (edge.output.pinIndex < 0
-            || edge.output.pinIndex >= sourcePins.outputs
-            || edge.input.pinIndex < 0
-            || edge.input.pinIndex >= destinationPins.inputs) {
+        if (edge.output.pinIndex < 0 || edge.output.pinIndex >= sourcePins.outputs ||
+            edge.input.pinIndex < 0 || edge.input.pinIndex >= destinationPins.inputs) {
             setError(error, "effect graph edge references an invalid pin");
             return false;
         }
-        if (source->second->outputContract || destination->second->inputContract
-            || source->second->filterId == "input" || destination->second->filterId == "output") {
+        if (source->second->outputContract || destination->second->inputContract ||
+            source->second->filterId == "input" || destination->second->filterId == "output") {
             const auto sourceContract = source->second->outputContract.value_or(kWorkingImageContract);
-            const auto destinationContract = destination->second->inputContract.value_or(kWorkingImageContract);
+            const auto destinationContract =
+                destination->second->inputContract.value_or(kWorkingImageContract);
             if (sourceContract != destinationContract) {
                 setError(error, "effect graph edge image contracts do not match");
                 return false;
@@ -693,7 +786,9 @@ bool EffectGraph::validate(std::string* error) const {
 
     std::queue<EffectNodeId> ready;
     for (const auto& [nodeId, count] : indegree) {
-        if (count == 0) ready.push(nodeId);
+        if (count == 0) {
+            ready.push(nodeId);
+        }
     }
     size_t visitedCount = 0;
     while (!ready.empty()) {
@@ -701,7 +796,9 @@ bool EffectGraph::validate(std::string* error) const {
         ready.pop();
         ++visitedCount;
         for (EffectNodeId next : outgoing[current]) {
-            if (--indegree[next] == 0) ready.push(next);
+            if (--indegree[next] == 0) {
+                ready.push(next);
+            }
         }
     }
     if (visitedCount != nodes_.size()) {
@@ -714,8 +811,12 @@ bool EffectGraph::validate(std::string* error) const {
     while (!pending.empty()) {
         const EffectNodeId current = pending.back();
         pending.pop_back();
-        if (!reachableFromInput.insert(current).second) continue;
-        for (EffectNodeId next : outgoing[current]) pending.push_back(next);
+        if (!reachableFromInput.insert(current).second) {
+            continue;
+        }
+        for (EffectNodeId next : outgoing[current]) {
+            pending.push_back(next);
+        }
     }
 
     std::unordered_set<EffectNodeId> reachesOutput;
@@ -723,13 +824,14 @@ bool EffectGraph::validate(std::string* error) const {
     while (!pending.empty()) {
         const EffectNodeId current = pending.back();
         pending.pop_back();
-        if (!reachesOutput.insert(current).second) continue;
+        if (!reachesOutput.insert(current).second) {
+            continue;
+        }
         for (EffectNodeId previous : incoming[current]) {
             pending.push_back(previous);
         }
     }
-    if (reachableFromInput.size() != nodes_.size()
-        || reachesOutput.size() != nodes_.size()) {
+    if (reachableFromInput.size() != nodes_.size() || reachesOutput.size() != nodes_.size()) {
         setError(error, "Every effect graph node must be reachable from input and lead to output");
         return false;
     }

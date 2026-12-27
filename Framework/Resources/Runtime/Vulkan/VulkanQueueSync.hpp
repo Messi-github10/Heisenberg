@@ -2,6 +2,7 @@
 
 #include <mutex>
 #include <atomic>
+
 #include <volk.h>
 
 namespace heisenberg::renderer {
@@ -15,21 +16,28 @@ struct QueueAccess {
     PFN_vkQueueSubmit submit{};
     PFN_vkQueueWaitIdle idle{};
 };
+
 QueueAccess& queueAccess(VkQueue);
 VkResult synchronizedDeviceWaitIdle(VkDevice device);
+
 inline void lockVulkanQueue(void* ctx, uint32_t, uint32_t) {
     static_cast<QueueAccess*>(ctx)->mutex.lock();
 }
+
 inline void unlockVulkanQueue(void* ctx, uint32_t, uint32_t) {
     static_cast<QueueAccess*>(ctx)->mutex.unlock();
 }
-inline VkResult synchronizedQueueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo* submits,
-                                        VkFence fence) {
+
+inline VkResult
+synchronizedQueueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo* submits, VkFence fence) {
     auto& access = queueAccess(queue);
     std::lock_guard lock(access.mutex);
-    if (access.lost) return VK_ERROR_DEVICE_LOST;
+    if (access.lost) {
+        return VK_ERROR_DEVICE_LOST;
+    }
     return access.submit(queue, count, submits, fence);
 }
+
 inline VkResult synchronizedQueueWaitIdle(VkQueue queue) {
     auto& access = queueAccess(queue);
     std::lock_guard lock(access.mutex);

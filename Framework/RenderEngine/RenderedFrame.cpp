@@ -1,8 +1,10 @@
 #include "Interop/FrameAccess.hpp"
+
 #include <Resources/ResourceSystem.hpp>
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImageResource.hpp>
 #include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
+
 #include <algorithm>
 #include <mutex>
 #include <stdexcept>
@@ -14,16 +16,23 @@ using namespace heisenberg::vulkan;
 
 namespace {
 void require(bool ok, const char* message) {
-    if (!ok) throw std::runtime_error(message);
+    if (!ok) {
+        throw std::runtime_error(message);
+    }
 }
 
 void wait(VkDevice device, VulkanSyncPoint point) {
-    if (!point.valid()) return;
+    if (!point.valid()) {
+        return;
+    }
     VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
-    info.semaphoreCount = 1; info.pSemaphores = &point.semaphore; info.pValues = &point.value;
+    info.semaphoreCount = 1;
+    info.pSemaphores = &point.semaphore;
+    info.pValues = &point.value;
     const auto status = vkWaitSemaphores(device, &info, UINT64_MAX);
-    if (status == VK_ERROR_DEVICE_LOST)
+    if (status == VK_ERROR_DEVICE_LOST) {
         resource::applicationResources().reportVulkanLoss(status, "rendered frame wait");
+    }
     require(status == VK_SUCCESS, "Vulkan timeline wait failed");
 }
 
@@ -43,30 +52,41 @@ struct RenderedFrame::Storage {
 
     explicit Storage(VulkanImageContext ctx) : context(ctx), resource(ctx) {
         resource::Domain domain{resource::Kind::RenderSlots};
-        auto ticket=resource::applicationResources().reserve({{domain,1}},{"rendered frame"});
-        require(bool(ticket),"Render slot limit reached");
-        slot=ticket.value.commit(domain,1);
-        VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO}; type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-        VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; info.pNext = &type;
-        require(vkCreateSemaphore(ctx.device, &info, nullptr, &completion) == VK_SUCCESS, "Cannot create frame semaphore");
+        auto ticket = resource::applicationResources().reserve({{domain, 1}}, {"rendered frame"});
+        require(bool(ticket), "Render slot limit reached");
+        slot = ticket.value.commit(domain, 1);
+        VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+        type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+        VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        info.pNext = &type;
+        require(
+            vkCreateSemaphore(ctx.device, &info, nullptr, &completion) == VK_SUCCESS,
+            "Cannot create frame semaphore"
+        );
     }
+
     ~Storage() {
         try {
             wait(context.device, ready);
-            for (auto point : consumers) wait(context.device, point);
+            for (auto point : consumers) {
+                wait(context.device, point);
+            }
         } catch (...) {
             synchronizedDeviceWaitIdle(context.device);
         }
         resource.reset();
         vkDestroySemaphore(context.device, completion, nullptr);
     }
-
 };
 
-RenderedFrame FrameAccess::create(const VulkanImageContext& context, VkExtent2D extent,
-                             VkImageUsageFlags usage, GraphImageContract contract,
-                             int64_t position, AVRational timeBase)
-{
+RenderedFrame FrameAccess::create(
+    const VulkanImageContext& context,
+    VkExtent2D extent,
+    VkImageUsageFlags usage,
+    GraphImageContract contract,
+    int64_t position,
+    AVRational timeBase
+) {
     RenderedFrame frame;
     auto& storage = frame.storage_;
     storage = std::make_shared<RenderedFrame::Storage>(context);
@@ -94,8 +114,13 @@ void RenderedFrame::complete() {
     publish();
 }
 
-RenderedFrame::Metadata& RenderedFrame::metadata() { return storage_->metadata; }
-const RenderedFrame::Metadata& RenderedFrame::metadata() const { return storage_->metadata; }
+RenderedFrame::Metadata& RenderedFrame::metadata() {
+    return storage_->metadata;
+}
+
+const RenderedFrame::Metadata& RenderedFrame::metadata() const {
+    return storage_->metadata;
+}
 
 RenderedFrame::operator bool() const {
     return storage_ && storage_->resource.ref().valid();
@@ -106,7 +131,9 @@ VulkanImageRef FrameAccess::image(const RenderedFrame& frame) {
     return storage_ ? storage_->resource.ref(storage_->ready) : VulkanImageRef{};
 }
 
-VulkanImageContext FrameAccess::deviceContext(const RenderedFrame& frame) { return frame.storage_->context; }
+VulkanImageContext FrameAccess::deviceContext(const RenderedFrame& frame) {
+    return frame.storage_->context;
+}
 
 RenderedFrame::Extent RenderedFrame::extent() const {
     const auto size = FrameAccess::image(*this).extent;
@@ -128,13 +155,19 @@ const ColorOutputRequest& RenderedFrame::outputSelectionMetadata() const {
 
 void FrameAccess::release(const RenderedFrame& frame, VulkanSyncPoint done) {
     const auto& storage_ = frame.storage_;
-    if (!storage_ || !done.valid()) return;
+    if (!storage_ || !done.valid()) {
+        return;
+    }
     std::lock_guard lock(storage_->mutex);
     auto& consumers = storage_->consumers;
-    const auto found = std::find_if(consumers.begin(), consumers.end(),
-                                    [&](auto p) { return p.semaphore == done.semaphore; });
-    if (found == consumers.end()) consumers.push_back(done);
-    else found->value = std::max(found->value, done.value);
+    const auto found = std::find_if(consumers.begin(), consumers.end(), [&](auto p) {
+        return p.semaphore == done.semaphore;
+    });
+    if (found == consumers.end()) {
+        consumers.push_back(done);
+    } else {
+        found->value = std::max(found->value, done.value);
+    }
 }
 
 } // namespace heisenberg::renderer

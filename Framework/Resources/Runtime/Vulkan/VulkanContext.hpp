@@ -5,7 +5,9 @@
 #pragma once
 
 #include <vulkan/vulkan.hpp>
+
 #include <Common/NonCopy.hpp>
+
 #include <memory>
 #include <vector>
 #include <optional>
@@ -16,12 +18,15 @@ namespace heisenberg {
 namespace resource {
 class ResourceBudget;
 }
+
 namespace RenderHardwareInterface {
 class MemoryAllocator;
 }
+
 namespace renderer {
 
 struct QueueAccess;
+
 class VulkanContext : public NonCopy {
     friend QueueAccess& queueAccess(VkQueue);
     friend VkResult synchronizedDeviceWaitIdle(VkDevice);
@@ -43,8 +48,8 @@ class VulkanContext : public NonCopy {
     /// 第三步：选择物理设备 + 创建 VkDevice
     using Uuid = std::array<uint8_t, 16>;
     void createDevice(std::optional<Uuid> target = {});
-    RenderHardwareInterface::MemoryAllocator& allocator(const resource::ResourceBudget* budget = nullptr,
-                                                        uint64_t adapter = 0);
+    RenderHardwareInterface::MemoryAllocator&
+    allocator(const resource::ResourceBudget* budget = nullptr, uint64_t adapter = 0);
 
     /// 查询 Instance 级函数地址
     PFN_vkGetInstanceProcAddr getInstanceProcAddr() const;

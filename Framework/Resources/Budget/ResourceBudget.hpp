@@ -1,18 +1,24 @@
 #pragma once
+
 #include "BudgetPolicy.hpp"
-#include "../ResourceTypes.hpp"
+
+#include <Resources/ResourceTypes.hpp>
+
 #include <map>
 
 namespace heisenberg::resource {
 enum class Kind { Cpu, Local, NonLocal, DecodeSlots, RenderSlots, EncodeSlots };
+
 struct Domain {
     Kind kind{};
     DeviceId adapter{};
     uint32_t node{};
     auto operator<=>(const Domain&) const = default;
 };
+
 using Batch = std::map<Domain, uint64_t>;
 using Pressure = gpu::Pressure;
+
 struct Account {
     uint64_t cap = UINT64_MAX, margin{}, pending{}, tracked{}, peak{}, growth{}, sequence{};
     std::optional<uint64_t> budget, usage;
@@ -24,6 +30,7 @@ struct Account {
 struct Ledger;
 struct Charge;
 using Allocation = std::shared_ptr<const Charge>;
+
 struct Charge {
     const uint64_t id;
     const Domain domain;
@@ -40,6 +47,7 @@ struct Charge {
     Charge& operator=(const Charge&) = delete;
     ~Charge();
 };
+
 class Reservation {
     friend class ResourceBudget;
     std::shared_ptr<Ledger> owner_;
@@ -53,8 +61,12 @@ class Reservation {
     Reservation& operator=(Reservation&&) noexcept;
     Allocation commit(Domain, uint64_t);
     void cancel();
-    ~Reservation() { cancel(); }
+
+    ~Reservation() {
+        cancel();
+    }
 };
+
 class ResourceBudget {
     std::shared_ptr<Ledger> ledger_;
 
@@ -64,8 +76,13 @@ class ResourceBudget {
     Result<Reservation> reserve(Batch, const Request& = {});
     std::map<Domain, Account> snapshot() const;
     uint64_t boundary(Domain) const;
-    void sample(Domain, uint64_t sequence, uint64_t boundary, std::optional<uint64_t> budget,
-                std::optional<uint64_t> usage);
+    void sample(
+        Domain,
+        uint64_t sequence,
+        uint64_t boundary,
+        std::optional<uint64_t> budget,
+        std::optional<uint64_t> usage
+    );
     void close();
 };
 } // namespace heisenberg::resource

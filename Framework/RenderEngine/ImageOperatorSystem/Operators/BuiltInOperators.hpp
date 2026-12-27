@@ -1,5 +1,6 @@
 #pragma once
-#include "../OperatorRegistry/OperatorRegistry.hpp"
+
+#include <RenderEngine/ImageOperatorSystem/OperatorRegistry/OperatorRegistry.hpp>
 
 namespace heisenberg::ImageOperatorSystem {
 

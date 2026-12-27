@@ -1,10 +1,11 @@
 #pragma once
+
 #include <Media/Encoder/Encoding.hpp>
 
 namespace heisenberg {
 
 class Muxer {
-public:
+  public:
     // Explicit MP4 default. MOV/Matroska etc may be named where supported.
     explicit Muxer(const std::string& format = "mp4");
     ~Muxer();
@@ -36,7 +37,8 @@ public:
     // Abandons output without writing a trailer; safe to call repeatedly.
     // Best-effort close failures are appended to diagnostics.
     void abort(std::vector<std::string>& diagnostics) noexcept;
-private:
+
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

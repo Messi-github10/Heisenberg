@@ -1,4 +1,5 @@
 #pragma once
+
 #include <Models/TimelineSettings.hpp>
 #include <Export/ExportTypes.hpp>
 #include <Export/Consumer/IExportSource.hpp>
@@ -15,14 +16,27 @@ struct Conversion {
 };
 
 class AvformatConsumer {
-public:
-    AvformatConsumer(ResolvedExportTarget&, const TimelineSettings&, ExportTargetProgress&, ExportResult&, int pass,
-                     const std::string& statsPath);
+  public:
+    AvformatConsumer(
+        ResolvedExportTarget&,
+        const TimelineSettings&,
+        ExportTargetProgress&,
+        ExportResult&,
+        int pass,
+        const std::string& statsPath
+    );
     void open(void* stagingHandle);
     int64_t nextFrame() const;
     Conversion conversion() const;
-    bool usesGpuInput() const { return video_ && video_->usesGpuInput(); }
-    std::shared_ptr<AVFrame> prepareGpu(const renderer::RenderedFrame& frame) { return video_->prepareGpu(frame); }
+
+    bool usesGpuInput() const {
+        return video_ && video_->usesGpuInput();
+    }
+
+    std::shared_ptr<AVFrame> prepareGpu(const renderer::RenderedFrame& frame) {
+        return video_->prepareGpu(frame);
+    }
+
     int64_t reserve(int64_t frame);
     void video(const AVFrame&, int64_t end);
     void audio(const std::string& bus, const AudioFrame&);
@@ -31,7 +45,7 @@ public:
     void drain();
     void finish();
 
-private:
+  private:
     struct Sound {
         std::string bus;
         int index = -1;
@@ -41,6 +55,7 @@ private:
         int64_t start;
         Sound(const ExportAudioStream&, const ExportTimeline&, ExportStreamProgress&);
     };
+
     void append(Sound&, const AudioFrame&);
     void write(EncodedPackets, int stream, ExportStreamProgress&);
     ResolvedExportTarget& target_;
@@ -53,10 +68,12 @@ private:
     int videoIndex_ = -1;
     int64_t requested_ = 0;
     std::vector<std::unique_ptr<Sound>> audio_;
+
     struct Subtitle {
         int index;
         size_t next = 0;
     };
+
     AVRational projectTimeBase_;
     std::vector<Subtitle> subtitles_;
 };

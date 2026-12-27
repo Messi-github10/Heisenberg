@@ -10,7 +10,7 @@ namespace heisenberg {
 namespace decoder {
 
 class SoftwareDecoder final : public IDecoder {
-public:
+  public:
     SoftwareDecoder();
     ~SoftwareDecoder() override;
 
@@ -30,7 +30,7 @@ public:
     bool isHardware() const override;
     int outputPixelFormat() const override;
 
-private:
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -1,0 +1,16 @@
+BasedOnStyle: LLVM
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 110
+PointerAlignment: Left
+SortIncludes: Never
+InsertBraces: true
+AllowShortFunctionsOnASingleLine: Empty
+BinPackParameters: false
+AllowAllParametersOfDeclarationOnNextLine: false
+AlignAfterOpenBracket: BlockIndent
+BreakBeforeBinaryOperators: None
+BreakStringLiterals: false
+SeparateDefinitionBlocks: Always
+ReflowComments: false
+SortUsingDeclarations: Never

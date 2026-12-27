@@ -1,10 +1,15 @@
 #include "DecodeScheduler.hpp"
+
 #include <Execution/JobSystem/JobSystem.hpp>
 
 namespace heisenberg {
 
-void DecodeScheduler::run(DecodeBatch& requests, const media_source::Context& context,
-                          bool parallel, bool preview) {
+void DecodeScheduler::run(
+    DecodeBatch& requests,
+    const media_source::Context& context,
+    bool parallel,
+    bool preview
+) {
     size_t cursor = 0;
     while (cursor < requests.size()) {
         const auto first = cursor;
@@ -12,14 +17,17 @@ void DecodeScheduler::run(DecodeBatch& requests, const media_source::Context& co
         bool independent = true;
         while (cursor < requests.size()) {
             if (context.stopped()) {
-                for (size_t i = first; i < requests.size(); ++i)
+                for (size_t i = first; i < requests.size(); ++i) {
                     requests[i].result = {media_source::Status::Cancelled};
+                }
                 return;
             }
             auto& slot = requests[cursor];
             auto borrowed = pool.borrow(slot.config, context, slot.time);
             if (!borrowed) {
-                if (!leases.empty()) break;
+                if (!leases.empty()) {
+                    break;
+                }
                 slot.result = {borrowed.status, {}, borrowed.error, borrowed.reason, borrowed.code};
                 ++cursor;
                 break;
@@ -39,13 +47,14 @@ void DecodeScheduler::run(DecodeBatch& requests, const media_source::Context& co
             const auto start = Clock::now();
             slot.queueNs = std::chrono::duration_cast<std::chrono::nanoseconds>(start - submitted).count();
             slot.result = leases[index]->videoFrame(slot.time, access);
-            slot.sourceNs = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
-            if (slot.result && slot.result.value.approximate && !slot.tolerance)
+            slot.sourceNs =
+                std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+            if (slot.result && slot.result.value.approximate && !slot.tolerance) {
                 slot.result = {media_source::Status::Failure, {}, "Approximate frame in exact batch"};
+            }
         };
         // Only software sessions with independent inputs run on workers.
-        if (parallel && leases.size() > 1 && independent &&
-            !JobSystem::application().onWorker()) {
+        if (parallel && leases.size() > 1 && independent && !JobSystem::application().onWorker()) {
             auto& jobs = JobSystem::application();
             JobSubmission batch;
             batch.category = preview ? JobCategory::Preview : JobCategory::Export;
@@ -55,7 +64,9 @@ void DecodeScheduler::run(DecodeBatch& requests, const media_source::Context& co
                     // when another slot is still running or this task throws.
                     struct Release {
                         media_source::SessionLease& lease;
-                        ~Release() { lease = {}; }
+                        ~Release() {
+                            lease = {};
+                        }
                     } release{leases[i]};
                     execute(i);
                 });
@@ -69,12 +80,18 @@ void DecodeScheduler::run(DecodeBatch& requests, const media_source::Context& co
                 }
             }
             const auto result = handle.get();
-            if (result.status == JobStatus::Succeeded) continue;
+            if (result.status == JobStatus::Succeeded) {
+                continue;
+            }
             if (result.status != JobStatus::Rejected) {
-                for (size_t i = first; i < cursor; ++i)
+                for (size_t i = first; i < cursor; ++i) {
                     requests[i].result = result.status == JobStatus::Cancelled
-                        ? media_source::MediaResult<media_source::VideoSample>{media_source::Status::Cancelled}
-                        : media_source::MediaResult<media_source::VideoSample>{media_source::Status::Failure, {}, "Decode job failed"};
+                                             ? media_source::MediaResult<
+                                                   media_source::VideoSample>{media_source::Status::Cancelled}
+                                             : media_source::MediaResult<media_source::VideoSample>{
+                                                   media_source::Status::Failure, {}, "Decode job failed"
+                                               };
+                }
                 continue;
             }
         }

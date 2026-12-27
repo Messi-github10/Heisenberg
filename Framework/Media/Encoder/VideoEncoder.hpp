@@ -1,11 +1,15 @@
 #pragma once
+
 #include "Encoding.hpp"
+
 #include <cstddef>
 
 struct AVFrame;
 
 namespace heisenberg {
-namespace renderer { class RenderedFrame; }
+namespace renderer {
+class RenderedFrame;
+}
 
 enum class VideoEncodingCodec { H264, H265 };
 enum class EncodedRgbFormat { RGBA8, RGB24, RGBA32F, RGBA16F };
@@ -42,7 +46,7 @@ struct EncodedRgbFrameView {
 };
 
 class VideoEncoder {
-public:
+  public:
     explicit VideoEncoder(const VideoEncoderSettings& settings);
     ~VideoEncoder();
     VideoEncoder(const VideoEncoder&) = delete;
@@ -58,15 +62,16 @@ public:
     // Reserve before opening the output. Only reuse after all conversion
     // workers and codec references have released the previous frame.
     static std::shared_ptr<AVFrame> reserveInput(int width, int height, bool nv12);
-    static std::shared_ptr<AVFrame> prepareInto(const AVFrame& rgb, int width, int height, bool nv12,
-                                                std::shared_ptr<AVFrame> input);
+    static std::shared_ptr<AVFrame>
+    prepareInto(const AVFrame& rgb, int width, int height, bool nv12, std::shared_ptr<AVFrame> input);
     bool usesGpuInput() const noexcept;
     std::shared_ptr<AVFrame> prepareGpu(const renderer::RenderedFrame&);
     EncodedPackets encodePrepared(const AVFrame& input, int64_t pts);
     // Sends NULL and receives to EOF. Repeated drain is harmless; encode after
     // drain fails. Returned packets retain original B-frame PTS/DTS.
     EncodedPackets drain();
-private:
+
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

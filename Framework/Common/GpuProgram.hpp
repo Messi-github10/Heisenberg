@@ -33,6 +33,7 @@ struct GpuProgram {
     // Shared immutable LUT payload lets numeric snapshots copy only uniforms.
     // When set, this payload takes precedence over the legacy owned luts field.
     std::shared_ptr<const std::vector<GpuLut>> sharedLuts;
+
     const std::vector<GpuLut>& textures() const {
         return sharedLuts ? *sharedLuts : luts;
     }

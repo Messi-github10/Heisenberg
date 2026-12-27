@@ -1,4 +1,5 @@
 #include "HandleAllocator.hpp"
+
 #include <atomic>
 #include <stdexcept>
 
@@ -11,7 +12,9 @@ HandleAllocator::HandleAllocator() : owner_(nextOwner++) {}
 ResourceId HandleAllocator::allocate(Kind kind, std::string name) {
     std::lock_guard lock(mutex_);
     if (free_.empty()) {
-        if (slots_.size() >= UINT32_MAX) throw std::overflow_error("RenderHardwareInterface handle capacity");
+        if (slots_.size() >= UINT32_MAX) {
+            throw std::overflow_error("RenderHardwareInterface handle capacity");
+        }
         free_.push_back(static_cast<uint32_t>(slots_.size()));
         slots_.push_back({});
     }
@@ -46,8 +49,9 @@ bool HandleAllocator::pinned(ResourceId id) const {
 
 std::shared_ptr<const ResourceInfo> HandleAllocator::acquire(ResourceId id) const {
     std::lock_guard lock(mutex_);
-    if (!matches(id) || slots_[id.slot].closed || !slots_[id.slot].info)
+    if (!matches(id) || slots_[id.slot].closed || !slots_[id.slot].info) {
         throw std::invalid_argument("Unavailable resource " + debug_.describe(id));
+    }
     return slots_[id.slot].info;
 }
 
@@ -63,10 +67,13 @@ void HandleAllocator::close(ResourceId id) {
     std::lock_guard lock(mutex_);
     if (!matches(id) || slots_[id.slot].closed) {
         ++debug_.duplicateClose;
-        throw std::invalid_argument("Invalid or closed RenderHardwareInterface handle " + debug_.describe(id));
+        throw std::invalid_argument(
+            "Invalid or closed RenderHardwareInterface handle " + debug_.describe(id)
+        );
     }
-    if (slots_[id.slot].info.use_count() > 1)
+    if (slots_[id.slot].info.use_count() > 1) {
         throw std::logic_error("Resource held by a command list: " + debug_.describe(id));
+    }
     slots_[id.slot].closed = true;
 }
 
@@ -87,12 +94,15 @@ void HandleAllocator::reopen(ResourceId id) {
 
 void HandleAllocator::recycle(ResourceId id) {
     std::lock_guard lock(mutex_);
-    if (!matches(id) || !slots_[id.slot].closed || !debug_.live.erase(id))
+    if (!matches(id) || !slots_[id.slot].closed || !debug_.live.erase(id)) {
         throw std::logic_error("RenderHardwareInterface handle not pending retirement");
+    }
     ++debug_.recycled;
     slots_[id.slot].info.reset();
     slots_[id.slot].id.owner = 0;
-    if (id.generation != UINT32_MAX) free_.push_back(id.slot);
+    if (id.generation != UINT32_MAX) {
+        free_.push_back(id.slot);
+    }
 }
 
 HandleDebug HandleAllocator::debug() const {

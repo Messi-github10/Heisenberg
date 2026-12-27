@@ -1,8 +1,11 @@
 #pragma once
+
 #include <Resources/Interface/BufferDescriptor.hpp>
 #include <Resources/Interface/TextureDescriptor.hpp>
+
 #include "SamplerDescriptor.hpp"
 #include "Program.hpp"
+
 #include <variant>
 
 namespace heisenberg::RenderHardwareInterface {

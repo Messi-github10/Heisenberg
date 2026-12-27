@@ -1,12 +1,19 @@
 #version 450
 #extension GL_EXT_samplerless_texture_functions : require
-layout(local_size_x=8, local_size_y=8) in;
-layout(binding=0) uniform texture2D src;
-layout(binding=1, rgba16f) writeonly uniform image2D dst;
-layout(push_constant) uniform Parameters { float amount; };
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform texture2D src;
+layout(binding = 1, rgba16f) writeonly uniform image2D dst;
+
+layout(push_constant) uniform Parameters {
+    float amount;
+};
+
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    if (any(greaterThanEqual(p, imageSize(dst)))) return;
+    if (any(greaterThanEqual(p, imageSize(dst)))) {
+        return;
+    }
     vec4 c = texelFetch(src, p, 0);
 #ifdef CONTRAST
     const float pivot = 0.4135884024924423;

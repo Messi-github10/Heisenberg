@@ -1,4 +1,5 @@
 #pragma once
+
 #include <cstdint>
 
 namespace heisenberg::ImageOperatorSystem {
@@ -9,4 +10,4 @@ struct TemporalRequirements {
     uint32_t warmupFrames = 0;
 };
 
-}
+} // namespace heisenberg::ImageOperatorSystem

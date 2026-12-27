@@ -4,10 +4,7 @@
 
 namespace heisenberg::renderer {
 
-enum class ColorOutputIntent {
-    Colorimetric,
-    CodePreserving
-};
+enum class ColorOutputIntent { Colorimetric, CodePreserving };
 
 struct ColorOutputRequest {
     std::string display;

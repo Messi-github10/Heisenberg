@@ -1,5 +1,7 @@
 #pragma once
+
 #include "JobSubmission.hpp"
+
 #include <array>
 #include <condition_variable>
 #include <deque>
@@ -10,19 +12,21 @@ namespace heisenberg {
 // The admission lock serializes queue membership, slot accounting and terminal
 // transitions. Never invoke user code (including stop callbacks) under this lock.
 class JobAdmission : public std::enable_shared_from_this<JobAdmission> {
-public:
+  public:
     JobAdmission(tf::Executor& executor, JobSystemConfig config);
     JobHandle submit(JobSubmission submission);
     void stopAccepting();
     void drain();
 
-private:
+  private:
     struct Batch {
         explicit Batch(JobSubmission&& submission) : job(std::move(submission)) {}
+
         JobSubmission job;
         std::shared_ptr<JobHandle::State> state = std::make_shared<JobHandle::State>();
         bool cancelling = false;
     };
+
     using BatchPtr = std::shared_ptr<Batch>;
 
     bool available(JobCategory category) const;

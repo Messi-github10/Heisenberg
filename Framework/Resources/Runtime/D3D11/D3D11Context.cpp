@@ -65,7 +65,9 @@ D3D11Context::~D3D11Context() {
 void D3D11Context::createDevice(bool replace) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     if (impl_->created) {
-        if (!replace && SUCCEEDED(impl_->device->GetDeviceRemovedReason())) return;
+        if (!replace && SUCCEEDED(impl_->device->GetDeviceRemovedReason())) {
+            return;
+        }
         impl_->release();
     }
     impl_->adapter = 0;
@@ -92,13 +94,19 @@ void D3D11Context::createDevice(bool replace) {
     IDXGIAdapter* adapter = nullptr;
     IDXGIFactory1* factory = nullptr;
     if (impl_->target) {
-        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
+            return;
+        }
         LUID targetLuid{};
         std::memcpy(&targetLuid, &*impl_->target, sizeof(targetLuid));
         for (UINT index = 0;; ++index) {
             IDXGIAdapter1* candidate = nullptr;
-            if (factory->EnumAdapters1(index, &candidate) != S_OK) break;
-            if (!candidate) continue;
+            if (factory->EnumAdapters1(index, &candidate) != S_OK) {
+                break;
+            }
+            if (!candidate) {
+                continue;
+            }
             DXGI_ADAPTER_DESC1 desc{};
             const bool matches = SUCCEEDED(candidate->GetDesc1(&desc)) &&
                                  desc.AdapterLuid.LowPart == targetLuid.LowPart &&
@@ -110,18 +118,27 @@ void D3D11Context::createDevice(bool replace) {
             candidate->Release();
         }
         factory->Release();
-        if (!adapter) return;
+        if (!adapter) {
+            return;
+        }
     }
     D3D_FEATURE_LEVEL selected{};
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* context = nullptr;
-    const HRESULT result =
-        D3D11CreateDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
-                          flags, levels, ARRAYSIZE(levels), D3D11_SDK_VERSION, &device, &selected, &context);
-    if (adapter) adapter->Release();
+    const HRESULT result = D3D11CreateDevice(
+        adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
+        ARRAYSIZE(levels), D3D11_SDK_VERSION, &device, &selected, &context
+    );
+    if (adapter) {
+        adapter->Release();
+    }
     if (FAILED(result) || !device || !context) {
-        if (context) context->Release();
-        if (device) device->Release();
+        if (context) {
+            context->Release();
+        }
+        if (device) {
+            device->Release();
+        }
         LOG_ERROR("D3D11Context: D3D11CreateDevice failed: 0x{:08x}", static_cast<unsigned>(result));
         return;
     }
@@ -150,7 +167,8 @@ void D3D11Context::createDevice(bool replace) {
     if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&device5)))) {
         D3D11_FEATURE_DATA_D3D11_OPTIONS5 options{};
         if (SUCCEEDED(
-                device5->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS5, &options, sizeof(options)))) {
+                device5->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS5, &options, sizeof(options))
+            )) {
             impl_->tier2 = options.SharedResourceTier >= D3D11_SHARED_RESOURCE_TIER_2;
         }
         device5->Release();
@@ -162,7 +180,9 @@ void D3D11Context::createDevice(bool replace) {
         if (SUCCEEDED(dxgiDevice->GetAdapter(&adapter))) {
             DXGI_ADAPTER_DESC desc{};
             const bool described = SUCCEEDED(adapter->GetDesc(&desc));
-            if (described) std::memcpy(&impl_->adapter, &desc.AdapterLuid, sizeof(impl_->adapter));
+            if (described) {
+                std::memcpy(&impl_->adapter, &desc.AdapterLuid, sizeof(impl_->adapter));
+            }
             impl_->created = described && (!impl_->target || *impl_->target == impl_->adapter);
             adapter->Release();
         }
@@ -173,9 +193,11 @@ void D3D11Context::createDevice(bool replace) {
         impl_->release();
         return;
     }
-    LOG_INFO("D3D11Context: device created, feature level 0x{:04x}, "
-             "sharedResourceTier2={}",
-             static_cast<unsigned>(selected), impl_->tier2);
+    LOG_INFO(
+        "D3D11Context: device created, feature level 0x{:04x}, "
+        "sharedResourceTier2={}",
+        static_cast<unsigned>(selected), impl_->tier2
+    );
 }
 
 int32_t D3D11Context::removedReason() const {
@@ -185,13 +207,16 @@ int32_t D3D11Context::removedReason() const {
 
 D3D11Context::Identity D3D11Context::identity() const {
     std::lock_guard lock(impl_->mutex);
-    return {impl_->generation, impl_->adapter,
-            impl_->device && SUCCEEDED(impl_->device->GetDeviceRemovedReason())};
+    return {
+        impl_->generation, impl_->adapter, impl_->device && SUCCEEDED(impl_->device->GetDeviceRemovedReason())
+    };
 }
 
 std::shared_ptr<ID3D11Device> D3D11Context::acquireDevice() const {
     std::lock_guard lock(impl_->mutex);
-    if (!impl_->device || FAILED(impl_->device->GetDeviceRemovedReason())) return {};
+    if (!impl_->device || FAILED(impl_->device->GetDeviceRemovedReason())) {
+        return {};
+    }
     impl_->device->AddRef();
     return {impl_->device, [](ID3D11Device* p) { p->Release(); }};
 }
@@ -200,10 +225,12 @@ ID3D11Device* D3D11Context::device() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->device;
 }
+
 ID3D11DeviceContext* D3D11Context::context() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->context;
 }
+
 bool D3D11Context::sharedResourceTier2() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->tier2;

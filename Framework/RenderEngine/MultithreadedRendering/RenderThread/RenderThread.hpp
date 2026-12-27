@@ -1,7 +1,9 @@
 #pragma once
 
 #include "FrameBuilder.hpp"
-#include "../FrameScheduler/FrameScheduler.hpp"
+
+#include <RenderEngine/MultithreadedRendering/FrameScheduler/FrameScheduler.hpp>
+
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -22,7 +24,7 @@ struct FrameConfig {
 // FIFO control commands are independent of frame backpressure.
 // Stop rejects new commands and drains accepted control work before joining.
 class RenderThread {
-public:
+  public:
     using Task = std::function<void()>;
     // Returns milliseconds until the next clock tick; negative stops playback.
     using ClockTask = std::function<int()>;
@@ -53,7 +55,7 @@ public:
     // retrieve them here; synchronous failures are delivered to their caller.
     std::exception_ptr takeException();
 
-private:
+  private:
     void run();
     void recordException(std::exception_ptr exception);
 

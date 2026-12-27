@@ -1,14 +1,20 @@
 #pragma once
 
 #include <Models/Clip.hpp>
+
 #include "LutLibrary.hpp"
+
 #include <map>
+
 #include <Common/GpuProgram.hpp>
 #include <Composition/EffectGraph/EffectGraph.hpp>
+
 #include <string>
 #include <vector>
 
-namespace heisenberg::renderer::color { class ColorConfiguration; }
+namespace heisenberg::renderer::color {
+class ColorConfiguration;
+}
 
 namespace heisenberg::grade {
 
@@ -58,12 +64,16 @@ struct GradeCompileOptions {
 };
 
 class GradeCompiler {
-public:
-    static bool compile(const Clip& clip, int64_t clipLocalFrame,
-                        CompiledGrade& output, std::string* error = nullptr,
-                        GradeCompileOptions options = {},
-                        renderer::color::ColorConfiguration* colorPipeline = nullptr,
-                        const std::map<std::string, LutLibrary::Snapshot>* lutAssets = nullptr);
+  public:
+    static bool compile(
+        const Clip& clip,
+        int64_t clipLocalFrame,
+        CompiledGrade& output,
+        std::string* error = nullptr,
+        GradeCompileOptions options = {},
+        renderer::color::ColorConfiguration* colorPipeline = nullptr,
+        const std::map<std::string, LutLibrary::Snapshot>* lutAssets = nullptr
+    );
 };
 
 } // namespace heisenberg::grade

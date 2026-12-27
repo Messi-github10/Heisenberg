@@ -1,4 +1,5 @@
 #include "ThreadRegistry.hpp"
+
 #include <stdexcept>
 
 namespace heisenberg {
@@ -7,8 +8,9 @@ DedicatedThread& ThreadRegistry::start(ThreadKey key, std::string name, ThreadEn
     auto thread = std::make_unique<DedicatedThread>(std::move(entry));
     std::lock_guard lock(mutex_);
     auto [it, inserted] = records_.try_emplace(key, std::move(name), std::move(thread));
-    if (!inserted)
+    if (!inserted) {
         throw std::logic_error("Thread role already registered for instance");
+    }
     try {
         it->second.thread->start();
     } catch (...) {
@@ -43,8 +45,9 @@ ThreadSnapshot ThreadRegistry::remove(ThreadKey key) {
 std::vector<ThreadSnapshot> ThreadRegistry::snapshot() const {
     std::lock_guard lock(mutex_);
     std::vector<ThreadSnapshot> result;
-    for (const auto& [key, record] : records_)
+    for (const auto& [key, record] : records_) {
         result.push_back({key, record.name, record.thread->status()});
+    }
     return result;
 }
 
@@ -53,18 +56,23 @@ void ThreadRegistry::stopGroup(bool drivers, std::vector<ThreadSnapshot>& failur
     std::vector<std::pair<ThreadKey, DedicatedThread*>> group;
     {
         std::lock_guard lock(mutex_);
-        for (auto& [key, record] : records_)
-            if ((key.role == ThreadRole::Driver) == drivers)
+        for (auto& [key, record] : records_) {
+            if ((key.role == ThreadRole::Driver) == drivers) {
                 group.emplace_back(key, record.thread.get());
+            }
+        }
     }
-    for (auto [key, thread] : group)
+    for (auto [key, thread] : group) {
         thread->requestStop();
-    for (auto [key, thread] : group)
+    }
+    for (auto [key, thread] : group) {
         thread->join();
+    }
     for (auto [key, thread] : group) {
         auto retired = remove(key);
-        if (retired.status.error)
+        if (retired.status.error) {
             failures.push_back(std::move(retired));
+        }
     }
 }
 

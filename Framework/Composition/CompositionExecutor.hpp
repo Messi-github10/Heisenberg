@@ -4,6 +4,7 @@
 #include <Common/VideoFrame.hpp>
 #include <Composition/CompositionPlan.hpp>
 #include <Media/MediaSource/MediaSourceTypes.hpp>
+
 #include <functional>
 #include <memory>
 #include <utility>
@@ -55,20 +56,22 @@ struct CompositionVideoSample {
 using CompositionStatus = media_source::Status;
 enum class CompositionErrorPolicy { Strict, Preview };
 
-template<class T> struct CompositionResult {
+template <class T> struct CompositionResult {
     CompositionStatus status = CompositionStatus::Succeeded;
     T value{};
     std::string error;
     bool degraded = false;
+
     explicit operator bool() const {
         return status == CompositionStatus::Succeeded;
     }
 };
 
 class CompositionExecutor {
-public:
+  public:
     using Cancel = std::function<bool()>;
     using Context = media_source::Context;
+
     struct Options {
         bool hardwareDecode = false;
         CompositionErrorPolicy errorPolicy = CompositionErrorPolicy::Strict;
@@ -80,6 +83,7 @@ public:
         bool prefetch = false;
         bool skipNonReference = false;
     };
+
     struct Info {
         TimelineSettings settings;
         int64_t frameCount = 0;
@@ -90,6 +94,7 @@ public:
         bool hasVideo = false;
         bool hasAudio = false;
     };
+
     using OpenResult = CompositionResult<Info>;
     using VideoResult = CompositionResult<CompositionVideoSample>;
     using AudioResult = CompositionResult<std::shared_ptr<AudioFrame>>;
@@ -110,7 +115,8 @@ public:
     const Info& info() const;
     const CompositionPlan& plan() const;
     const std::vector<std::string>& warnings() const;
-private:
+
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

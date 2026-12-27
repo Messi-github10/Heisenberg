@@ -12,7 +12,9 @@ extern "C" {
 namespace heisenberg::renderer {
 
 inline pl_color_system colorSystemFromAvFrame(const AVFrame* frame) {
-    if (!frame) return PL_COLOR_SYSTEM_UNKNOWN;
+    if (!frame) {
+        return PL_COLOR_SYSTEM_UNKNOWN;
+    }
     switch (frame->colorspace) {
     case AVCOL_SPC_RGB:
         return PL_COLOR_SYSTEM_RGB;
@@ -30,16 +32,20 @@ inline pl_color_system colorSystemFromAvFrame(const AVFrame* frame) {
         break;
     }
 
-    if (frame->color_primaries == AVCOL_PRI_BT2020)
+    if (frame->color_primaries == AVCOL_PRI_BT2020) {
         return PL_COLOR_SYSTEM_BT_2020_NC;
-    if (frame->color_primaries == AVCOL_PRI_BT709)
+    }
+    if (frame->color_primaries == AVCOL_PRI_BT709) {
         return PL_COLOR_SYSTEM_BT_709;
+    }
     return pl_color_system_guess_ycbcr(frame->width, frame->height);
 }
 
 inline pl_color_space colorSpaceFromAvFrame(const AVFrame* frame) {
     pl_color_space color{};
-    if (!frame) return color;
+    if (!frame) {
+        return color;
+    }
 
     switch (frame->color_primaries) {
     case AVCOL_PRI_BT709:
@@ -96,17 +102,17 @@ inline pl_color_space colorSpaceFromAvFrame(const AVFrame* frame) {
 
     const pl_color_system system = colorSystemFromAvFrame(frame);
     if (color.primaries == PL_COLOR_PRIM_UNKNOWN) {
-        if (system == PL_COLOR_SYSTEM_BT_601)
+        if (system == PL_COLOR_SYSTEM_BT_601) {
             color.primaries = PL_COLOR_PRIM_BT_601_625;
-        else if (system == PL_COLOR_SYSTEM_BT_709)
+        } else if (system == PL_COLOR_SYSTEM_BT_709) {
             color.primaries = PL_COLOR_PRIM_BT_709;
-        else if (system == PL_COLOR_SYSTEM_BT_2020_NC
-                 || system == PL_COLOR_SYSTEM_BT_2020_C)
+        } else if (system == PL_COLOR_SYSTEM_BT_2020_NC || system == PL_COLOR_SYSTEM_BT_2020_C) {
             color.primaries = PL_COLOR_PRIM_BT_2020;
+        }
     }
-    if (color.transfer == PL_COLOR_TRC_UNKNOWN
-        && system != PL_COLOR_SYSTEM_RGB)
+    if (color.transfer == PL_COLOR_TRC_UNKNOWN && system != PL_COLOR_SYSTEM_RGB) {
         color.transfer = PL_COLOR_TRC_BT_1886;
+    }
 
     pl_color_space_infer(&color);
     return color;
@@ -114,24 +120,22 @@ inline pl_color_space colorSpaceFromAvFrame(const AVFrame* frame) {
 
 inline pl_color_repr colorReprFromAvFrame(const AVFrame* frame) {
     pl_color_repr repr{};
-    if (!frame) return repr;
+    if (!frame) {
+        return repr;
+    }
 
-    const auto* desc = av_pix_fmt_desc_get(
-        static_cast<AVPixelFormat>(frame->format));
+    const auto* desc = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(frame->format));
     if (desc) {
         repr.bits.sample_depth = desc->comp[0].depth;
         repr.bits.color_depth = desc->comp[0].depth;
-        for (int c = 1; c < desc->nb_components; ++c)
-            repr.bits.color_depth =
-                std::max(repr.bits.color_depth, desc->comp[c].depth);
+        for (int c = 1; c < desc->nb_components; ++c) {
+            repr.bits.color_depth = std::max(repr.bits.color_depth, desc->comp[c].depth);
+        }
     }
-    repr.levels = frame->color_range == AVCOL_RANGE_JPEG
-        ? PL_COLOR_LEVELS_PC : PL_COLOR_LEVELS_TV;
+    repr.levels = frame->color_range == AVCOL_RANGE_JPEG ? PL_COLOR_LEVELS_PC : PL_COLOR_LEVELS_TV;
     repr.sys = colorSystemFromAvFrame(frame);
-    if (frame->format == AV_PIX_FMT_RGBAF16 ||
-        frame->format == AV_PIX_FMT_RGBA ||
-        frame->format == AV_PIX_FMT_RGBAF32 ||
-        frame->format == AV_PIX_FMT_RGBA64) {
+    if (frame->format == AV_PIX_FMT_RGBAF16 || frame->format == AV_PIX_FMT_RGBA ||
+        frame->format == AV_PIX_FMT_RGBAF32 || frame->format == AV_PIX_FMT_RGBA64) {
         repr.sys = PL_COLOR_SYSTEM_RGB;
         repr.levels = PL_COLOR_LEVELS_PC;
         repr.alpha = PL_ALPHA_INDEPENDENT;

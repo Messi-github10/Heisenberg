@@ -1,7 +1,10 @@
 #pragma once
-#include "../OperatorDefinition/OperatorDefinition.hpp"
 
-namespace heisenberg::RenderHardwareInterface { struct DriverCapabilities; }
+#include <RenderEngine/ImageOperatorSystem/OperatorDefinition/OperatorDefinition.hpp>
+
+namespace heisenberg::RenderHardwareInterface {
+struct DriverCapabilities;
+}
 
 namespace heisenberg::ImageOperatorSystem {
 
@@ -37,12 +40,20 @@ struct PreparedOperator {
     const Quality quality;
     const std::string program;
     const FrameTime time;
-private:
+
+  private:
     friend class ImageOperator;
-    PreparedOperator(const OperatorDefinition& d, ParameterValues values, bool skip,
-                     Quality selectedQuality, std::string selectedProgram, FrameTime clock)
-        : id(d.id), version(d.version), parameters(std::move(values)), bypass(skip),
-          quality(selectedQuality), program(std::move(selectedProgram)), time(clock) {}
+
+    PreparedOperator(
+        const OperatorDefinition& d,
+        ParameterValues values,
+        bool skip,
+        Quality selectedQuality,
+        std::string selectedProgram,
+        FrameTime clock
+    )
+        : id(d.id), version(d.version), parameters(std::move(values)), bypass(skip), quality(selectedQuality),
+          program(std::move(selectedProgram)), time(clock) {}
 };
 
 ParameterValues normalizeParameters(const OperatorDefinition&, const ParameterValues& sampled);

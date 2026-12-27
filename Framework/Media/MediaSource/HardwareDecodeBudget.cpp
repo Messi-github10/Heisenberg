@@ -1,7 +1,11 @@
 #include "HardwareDecodeBudget.hpp"
+
 #include <Utiles/Logger/Logger.hpp>
+
 #include <array>
+
 #include <Resources/ResourceSystem.hpp>
+
 #include <mutex>
 #include <new>
 extern "C" {
@@ -21,6 +25,7 @@ struct Reservation {
     std::array<unsigned, maxSlices> references{};
     unsigned outstanding = 0;
 };
+
 struct Surface {
     Reservation* pool;
     unsigned slice;
@@ -47,7 +52,7 @@ void releaseSurface(void*, uint8_t* data) {
     av_buffer_unref(&surface->owner);
     delete surface;
 }
-}
+} // namespace
 
 HardwareDecodeBudget::Usage HardwareDecodeBudget::usage() {
     std::lock_guard lock(mutex);
@@ -56,27 +61,33 @@ HardwareDecodeBudget::Usage HardwareDecodeBudget::usage() {
 
 bool HardwareDecodeBudget::reserve(AVHWFramesContext& pool, uint64_t byteLimit, uint64_t adapter) {
     if (pool.width <= 0 || pool.height <= 0 || pool.width > 16384 || pool.height > 16384 ||
-        pool.initial_pool_size <= 0 || pool.initial_pool_size > maxSlices ||
-        pool.free || pool.user_opaque) return false;
+        pool.initial_pool_size <= 0 || pool.initial_pool_size > maxSlices || pool.free || pool.user_opaque) {
+        return false;
+    }
     // Conservative row alignment for admission. Driver allocation may differ.
     const uint64_t row = (pool.width * (pool.sw_format == AV_PIX_FMT_P010 ? 2 : 1) + 255) & ~255;
     const uint64_t bytes = row * ((pool.height + 31) & ~31) * 3 / 2 * pool.initial_pool_size;
-    resource::Domain gpu{resource::Kind::Local,adapter};
-    resource::Domain slotsDomain{resource::Kind::DecodeSlots,adapter};
+    resource::Domain gpu{resource::Kind::Local, adapter};
+    resource::Domain slotsDomain{resource::Kind::DecodeSlots, adapter};
     auto count = static_cast<uint64_t>(pool.initial_pool_size);
-    auto room = resource::applicationResources().reserve({{gpu,bytes},{slotsDomain,count}},{"D3D11VA"});
-    if (!room) return false;
-    auto charge = room.value.commit(gpu,bytes);
-    auto surfaces = room.value.commit(slotsDomain,count);
-    std::lock_guard lock(mutex);
-    if (used.pools >= 8 || used.reservedBytes + bytes > byteLimit) {
-        LOG_WARN("HardwareDecodeBudget: rejected {}x{} {}surface pool ({} bytes; limit {} bytes, pools {}, reserved {} bytes)",
-                 pool.width, pool.height, pool.initial_pool_size, bytes, byteLimit,
-                 used.pools, used.reservedBytes);
+    auto room = resource::applicationResources().reserve({{gpu, bytes}, {slotsDomain, count}}, {"D3D11VA"});
+    if (!room) {
         return false;
     }
-    auto* ticket = new (std::nothrow) Reservation{bytes,std::move(charge),std::move(surfaces)};
-    if (!ticket) return false;
+    auto charge = room.value.commit(gpu, bytes);
+    auto surfaces = room.value.commit(slotsDomain, count);
+    std::lock_guard lock(mutex);
+    if (used.pools >= 8 || used.reservedBytes + bytes > byteLimit) {
+        LOG_WARN(
+            "HardwareDecodeBudget: rejected {}x{} {}surface pool ({} bytes; limit {} bytes, pools {}, reserved {} bytes)",
+            pool.width, pool.height, pool.initial_pool_size, bytes, byteLimit, used.pools, used.reservedBytes
+        );
+        return false;
+    }
+    auto* ticket = new (std::nothrow) Reservation{bytes, std::move(charge), std::move(surfaces)};
+    if (!ticket) {
+        return false;
+    }
     ++used.pools;
     used.reservedBytes += bytes;
     pool.user_opaque = ticket;
@@ -88,20 +99,37 @@ bool HardwareDecodeBudget::retain(AVFrame& frame) {
     auto* frames = reinterpret_cast<AVHWFramesContext*>(frame.hw_frames_ctx->data);
     auto* pool = static_cast<Reservation*>(frames->user_opaque);
     const auto slice = reinterpret_cast<uintptr_t>(frame.data[1]);
-    if (frames->free != releasePool || !pool || slice >= maxSlices) return false;
+    if (frames->free != releasePool || !pool || slice >= maxSlices) {
+        return false;
+    }
     // An extra refcounted buffer follows av_frame_clone. Keep at least half
     // the pool available for reference pictures, reorder and decoder progress.
     for (auto& buffer : frame.buf) {
-        if (buffer) continue;
+        if (buffer) {
+            continue;
+        }
         std::lock_guard lock(mutex);
-        if (!pool->references[slice] && pool->outstanding >= frames->initial_pool_size / 2) return false;
+        if (!pool->references[slice] && pool->outstanding >= frames->initial_pool_size / 2) {
+            return false;
+        }
         auto* token = new (std::nothrow) Surface{pool, static_cast<unsigned>(slice)};
-        if (!token) return false;
+        if (!token) {
+            return false;
+        }
         token->owner = av_buffer_ref(frame.hw_frames_ctx);
-        if (!token->owner) { delete token; return false; }
-        buffer = av_buffer_create(reinterpret_cast<uint8_t*>(token), sizeof(Surface),
-                                  releaseSurface, nullptr, AV_BUFFER_FLAG_READONLY);
-        if (!buffer) { av_buffer_unref(&token->owner); delete token; return false; }
+        if (!token->owner) {
+            delete token;
+            return false;
+        }
+        buffer = av_buffer_create(
+            reinterpret_cast<uint8_t*>(token), sizeof(Surface), releaseSurface, nullptr,
+            AV_BUFFER_FLAG_READONLY
+        );
+        if (!buffer) {
+            av_buffer_unref(&token->owner);
+            delete token;
+            return false;
+        }
         if (pool->references[slice]++ == 0) {
             ++pool->outstanding;
             ++used.surfaces;
@@ -111,4 +139,4 @@ bool HardwareDecodeBudget::retain(AVFrame& frame) {
     return false;
 }
 
-}
+} // namespace heisenberg::media_source

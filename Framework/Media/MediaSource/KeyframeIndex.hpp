@@ -1,4 +1,5 @@
 #pragma once
+
 #include "PacketReader.hpp"
 
 namespace heisenberg::media_source {
@@ -9,4 +10,4 @@ struct KeyframeIndex {
     static KeyframeIndex query(const PacketReader&, const Stream&, MediaTime);
 };
 
-}
+} // namespace heisenberg::media_source

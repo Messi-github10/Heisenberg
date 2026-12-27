@@ -1,5 +1,6 @@
 #include "JobSystem.hpp"
 #include "JobAdmission.hpp"
+
 #include <stdexcept>
 
 namespace heisenberg {
@@ -9,7 +10,9 @@ JobSystem& JobSystem::application() {
     return system;
 }
 
-bool JobSystem::onWorker() { return executor_.this_worker() != nullptr; }
+bool JobSystem::onWorker() {
+    return executor_.this_worker() != nullptr;
+}
 
 JobSystem::JobSystem(JobSystemConfig config)
     : executor_(config.workers ? config.workers : throw std::invalid_argument("Zero workers")),
@@ -29,8 +32,9 @@ void JobSystem::stopAccepting() {
 }
 
 void JobSystem::drain() {
-    if (executor_.this_worker())
+    if (executor_.this_worker()) {
         throw std::logic_error("Cannot drain from a worker");
+    }
     admission_->drain();
     executor_.wait_for_all();
 }

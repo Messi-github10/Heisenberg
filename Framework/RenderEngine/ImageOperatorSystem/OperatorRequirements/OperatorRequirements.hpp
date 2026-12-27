@@ -1,8 +1,11 @@
 #pragma once
 
 #include <RenderEngine/RenderGraph/GraphResources/GraphResourceDesc.hpp>
+
 #include <cstdint>
+
 #include <Common/TemporalRequirements.hpp>
+
 #include <vector>
 
 namespace heisenberg::ImageOperatorSystem {
@@ -47,7 +50,7 @@ struct ImageRequirements {
 
 // Maps an output ROI to the input ROI needed by a spatial filter, clipped to
 // the image bounds. Negative or empty regions are rejected by returning empty.
-ImageRegion requiredInputRegion(ImageRegion output, RegionRequirements halo,
-                                uint32_t imageWidth, uint32_t imageHeight);
+ImageRegion
+requiredInputRegion(ImageRegion output, RegionRequirements halo, uint32_t imageWidth, uint32_t imageHeight);
 
 } // namespace heisenberg::ImageOperatorSystem

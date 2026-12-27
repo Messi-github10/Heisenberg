@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VideoSpec.hpp"
+
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -12,21 +13,22 @@ extern "C" {
 namespace heisenberg {
 
 class VideoFrame {
-public:
+  public:
     VideoFrame() = default;
-    explicit VideoFrame(std::shared_ptr<AVFrame> image,
-                        int64_t outputPosition = -1,
-                        Rational frameRate = {})
+
+    explicit VideoFrame(std::shared_ptr<AVFrame> image, int64_t outputPosition = -1, Rational frameRate = {})
         : image_(std::move(image)), position_(outputPosition) {
         spec_.frameRate = frameRate;
-        if (!image_) return;
+        if (!image_) {
+            return;
+        }
         const auto& frame = *image_;
         spec_.width = frame.width;
         spec_.height = frame.height;
         spec_.format = static_cast<AVPixelFormat>(frame.format);
-        spec_.sampleAspect = frame.sample_aspect_ratio.num > 0 &&
-            frame.sample_aspect_ratio.den > 0
-            ? Rational(frame.sample_aspect_ratio) : Rational(1, 1);
+        spec_.sampleAspect = frame.sample_aspect_ratio.num > 0 && frame.sample_aspect_ratio.den > 0
+                                 ? Rational(frame.sample_aspect_ratio)
+                                 : Rational(1, 1);
         spec_.timeBase = Rational(frame.time_base);
         spec_.colorPrimaries = frame.color_primaries;
         spec_.colorTransfer = frame.color_trc;
@@ -37,10 +39,11 @@ public:
         duration_ = frame.duration;
     }
 
-    static std::shared_ptr<VideoFrame> wrap(std::shared_ptr<AVFrame> image,
-                                           int64_t position = -1,
-                                           Rational frameRate = {}) {
-        if (!image) return {};
+    static std::shared_ptr<VideoFrame>
+    wrap(std::shared_ptr<AVFrame> image, int64_t position = -1, Rational frameRate = {}) {
+        if (!image) {
+            return {};
+        }
         return std::make_shared<VideoFrame>(std::move(image), position, frameRate);
     }
 
@@ -77,8 +80,7 @@ public:
     }
 
     bool hasTimestamp() const {
-        return pts_ != AV_NOPTS_VALUE && spec_.timeBase.numerator() > 0 &&
-               spec_.timeBase.denominator() > 0;
+        return pts_ != AV_NOPTS_VALUE && spec_.timeBase.numerator() > 0 && spec_.timeBase.denominator() > 0;
     }
 
     int64_t position() const {
@@ -96,17 +98,19 @@ public:
     }
 
     std::shared_ptr<VideoFrame> clone() const {
-        if (!image_) return {};
+        if (!image_) {
+            return {};
+        }
         AVFrame* copy = av_frame_clone(image_.get());
-        if (!copy) return {};
+        if (!copy) {
+            return {};
+        }
         auto result = std::make_shared<VideoFrame>(*this);
-        result->image_ = std::shared_ptr<AVFrame>(copy, [](AVFrame* frame) {
-            av_frame_free(&frame);
-        });
+        result->image_ = std::shared_ptr<AVFrame>(copy, [](AVFrame* frame) { av_frame_free(&frame); });
         return result;
     }
 
-private:
+  private:
     std::shared_ptr<AVFrame> image_;
     VideoSpec spec_;
     int64_t pts_ = AV_NOPTS_VALUE;

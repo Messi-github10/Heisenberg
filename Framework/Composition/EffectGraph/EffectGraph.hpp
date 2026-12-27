@@ -3,6 +3,7 @@
 #include <Common/ImageContract.hpp>
 #include <RenderEngine/ImageOperatorSystem/OperatorPreparation/OperatorPreparation.hpp>
 #include <Common/GpuProgram.hpp>
+
 #include <memory>
 #include <iosfwd>
 #include <optional>
@@ -42,7 +43,11 @@ struct EffectNodeDesc {
     std::shared_ptr<const EffectDefinition> extension;
     bool enabled = true;
     bool visible = true;
-    bool active() const { return enabled && visible; }
+
+    bool active() const {
+        return enabled && visible;
+    }
+
     std::string displayName() const;
     int32_t inputCount() const;
     int32_t outputCount() const;
@@ -66,7 +71,7 @@ struct GraphEdge {
 
 /// Editable graph data. Stores logical connectivity independently of execution.
 class EffectGraph {
-public:
+  public:
     EffectGraph() = default;
     // Empty stage has fixed endpoints but no edge; passthrough is runnable.
     static EffectGraph emptyStage(GraphImageContract contract = kWorkingImageContract);
@@ -75,15 +80,16 @@ public:
     // Definitions are immutable. Loading a new library never changes existing nodes.
     bool loadManifest(const std::string& path, std::string* error = nullptr);
     bool loadFromJson(std::istream&, std::string* error = nullptr);
-    bool loadFromJsonFile(const std::string& path,
-                          std::string* error = nullptr);
+    bool loadFromJsonFile(const std::string& path, std::string* error = nullptr);
 
     uint32_t version() const {
         return version_;
     }
+
     const std::vector<EffectNodeDesc>& nodes() const {
         return nodes_;
     }
+
     const std::vector<GraphEdge>& edges() const {
         return edges_;
     }
@@ -93,38 +99,57 @@ public:
         EffectParameter parameter = {},
         EffectPosition position = {},
         std::optional<GraphImageContract> inputContract = {},
-        std::optional<GraphImageContract> outputContract = {});
+        std::optional<GraphImageContract> outputContract = {}
+    );
     EffectNodeId addProgramNode(
         std::shared_ptr<const GpuProgram> program,
         GraphImageContract inputContract,
         GraphImageContract outputContract,
-        EffectPosition position = {});
+        EffectPosition position = {}
+    );
     bool setProgram(EffectNodeId nodeId, std::shared_ptr<const GpuProgram> program);
     bool removeNode(EffectNodeId nodeId);
     bool connect(NodePin output, NodePin input);
     bool disconnect(NodePin output, NodePin input);
-    bool updateParameter(EffectNodeId nodeId,
-                         EffectParameter parameter);
+    bool updateParameter(EffectNodeId nodeId, EffectParameter parameter);
     bool moveNode(EffectNodeId nodeId, EffectPosition position);
 
     bool validate(std::string* error = nullptr) const;
-    const EffectNodeDesc* node(EffectNodeId id) const { return findNode(id); }
+
+    const EffectNodeDesc* node(EffectNodeId id) const {
+        return findNode(id);
+    }
+
     const EffectNodeDesc* nodeAt(size_t index) const {
         return index < nodes_.size() ? &nodes_[index] : nullptr;
     }
+
     std::optional<size_t> indexOf(EffectNodeId id) const;
     bool setEnabled(EffectNodeId, bool);
     bool setVisible(EffectNodeId, bool);
-    void clearLines() { edges_.clear(); }
-    void clear() { nodes_.clear(); edges_.clear(); nextNodeId_ = 3; }
-    bool projectV1() const { return projectV1_; }
-    void setProjectV1(bool value) { projectV1_ = value; }
 
-private:
+    void clearLines() {
+        edges_.clear();
+    }
+
+    void clear() {
+        nodes_.clear();
+        edges_.clear();
+        nextNodeId_ = 3;
+    }
+
+    bool projectV1() const {
+        return projectV1_;
+    }
+
+    void setProjectV1(bool value) {
+        projectV1_ = value;
+    }
+
+  private:
     EffectNodeDesc* findNode(EffectNodeId nodeId);
     const EffectNodeDesc* findNode(EffectNodeId nodeId) const;
-    bool wouldCreateCycle(EffectNodeId fromNode,
-                          EffectNodeId toNode) const;
+    bool wouldCreateCycle(EffectNodeId fromNode, EffectNodeId toNode) const;
 
     std::shared_ptr<const EffectManifest> library_;
     bool projectV1_ = false;

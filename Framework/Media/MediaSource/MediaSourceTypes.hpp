@@ -3,6 +3,7 @@
 #include <Common/AudioFrame.hpp>
 #include <Common/AudioSelection.hpp>
 #include <Common/VideoFrame.hpp>
+
 #include <algorithm>
 #include <functional>
 #include <optional>
@@ -15,7 +16,18 @@ extern "C" {
 namespace heisenberg::media_source {
 
 enum class Status { Succeeded, Cancelled, End, Failure };
-enum class Reason { None, Open, MissingStream, Seek, Unreachable, Read, Decode, Timestamp, Resource, Backend };
+enum class Reason {
+    None,
+    Open,
+    MissingStream,
+    Seek,
+    Unreachable,
+    Read,
+    Decode,
+    Timestamp,
+    Resource,
+    Backend
+};
 enum class Backend { Pending, Software, D3D11VA };
 enum class Delivery { Pending, SystemMemory, D3D11Texture };
 enum class DurationSource { Unknown, Container, Stream };
@@ -26,25 +38,36 @@ struct Context {
     // In source seconds at the media boundary, timeline seconds at the executor.
     double scrubTolerance = 0;
     double earliestPicture = 0;
+
     bool stopped() const noexcept {
-        try { return cancelled && cancelled(); }
-        catch (...) { return true; }
+        try {
+            return cancelled && cancelled();
+        } catch (...) {
+            return true;
+        }
     }
 };
 
-template<class T> struct MediaResult {
+template <class T> struct MediaResult {
     Status status = Status::Succeeded;
     T value{};
     std::string error;
     Reason reason = Reason::None;
     int code = 0;
-    explicit operator bool() const { return status == Status::Succeeded; }
+
+    explicit operator bool() const {
+        return status == Status::Succeeded;
+    }
 };
 
 struct MediaTime {
     int64_t ticks = 0;
     Rational base{1, 1};
-    double seconds() const { return ticks * base.toDouble(); }
+
+    double seconds() const {
+        return ticks * base.toDouble();
+    }
+
     bool operator<(MediaTime other) const {
         return av_compare_ts(ticks, base.toAVRational(), other.ticks, other.base.toAVRational()) < 0;
     }
@@ -54,7 +77,10 @@ struct VideoSample {
     std::shared_ptr<VideoFrame> frame;
     MediaTime begin, end;
     bool approximate = false;
-    bool covers(MediaTime t) const { return frame && !(t < begin) && t < end; }
+
+    bool covers(MediaTime t) const {
+        return frame && !(t < begin) && t < end;
+    }
 };
 
 struct AudioSlice {
@@ -66,6 +92,7 @@ struct AudioSlice {
     uint64_t channelMask = 0;
     std::vector<std::pair<int64_t, int64_t>> gaps;
 };
+
 using AudioSamples = std::vector<AudioSlice>;
 
 struct SourceConfig {
@@ -90,11 +117,13 @@ struct SourceConfig {
 };
 
 inline bool sameVideoInput(const SourceConfig& a, const SourceConfig& b) {
-    if (!a.version || !b.version || a.sharedInput || b.sharedInput || a.forwardOnly || b.forwardOnly) return a == b;
-    return a.path == b.path && a.asset == b.asset && a.version == b.version && a.fileVersion == b.fileVersion &&
-        a.hardware == b.hardware && a.allowFallback == b.allowFallback &&
-        a.deviceGeneration == b.deviceGeneration && a.historyFrames == b.historyFrames &&
-        a.prefetch == b.prefetch && a.skipNonReference == b.skipNonReference;
+    if (!a.version || !b.version || a.sharedInput || b.sharedInput || a.forwardOnly || b.forwardOnly) {
+        return a == b;
+    }
+    return a.path == b.path && a.asset == b.asset && a.version == b.version &&
+           a.fileVersion == b.fileVersion && a.hardware == b.hardware && a.allowFallback == b.allowFallback &&
+           a.deviceGeneration == b.deviceGeneration && a.historyFrames == b.historyFrames &&
+           a.prefetch == b.prefetch && a.skipNonReference == b.skipNonReference;
 }
 
 struct SourceInfo {
@@ -136,6 +165,7 @@ struct Statistics {
     uint64_t prefetched = 0;
     uint64_t opens = 0, reopens = 0, seeks = 0, flushes = 0, reads = 0;
     uint64_t videoFrames = 0, audioFrames = 0, videoHits = 0, fallbacks = 0;
+
     Statistics& operator+=(const Statistics& s) {
         audioReusedSamples += s.audioReusedSamples;
         audioOriginReplays += s.audioOriginReplays;

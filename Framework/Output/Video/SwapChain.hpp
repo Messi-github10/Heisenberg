@@ -5,7 +5,9 @@
 #pragma once
 
 #include <memory>
+
 #include <Common/NonCopy.hpp>
+
 #include <vulkan/vulkan.hpp>
 
 extern "C" {
@@ -17,15 +19,14 @@ namespace heisenberg {
 namespace output {
 
 class SwapChain : public NonCopy {
-public:
+  public:
     SwapChain();
     ~SwapChain();
 
-    SwapChain(SwapChain&&)            = delete;
+    SwapChain(SwapChain&&) = delete;
     SwapChain& operator=(SwapChain&&) = delete;
 
-    bool initialize(pl_vulkan plVk, vk::Instance vkInst,
-                    void* hwnd, int width, int height);
+    bool initialize(pl_vulkan plVk, vk::Instance vkInst, void* hwnd, int width, int height);
     void shutdown();
 
     // Preserve the complete surface contract, including repr, colorspace and
@@ -42,10 +43,10 @@ public:
         return sw_ != nullptr;
     }
 
-private:
-    pl_swapchain  sw_      = nullptr;
-    VkSurfaceKHR  surface_ = VK_NULL_HANDLE;
-    vk::Instance  instance_;
+  private:
+    pl_swapchain sw_ = nullptr;
+    VkSurfaceKHR surface_ = VK_NULL_HANDLE;
+    vk::Instance instance_;
 };
 
 } // namespace output

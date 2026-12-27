@@ -1,5 +1,6 @@
 #pragma once
-#include "../RenderTaskGraph/RenderTaskContext.hpp"
+
+#include <RenderEngine/ParallelRendering/RenderTaskGraph/RenderTaskContext.hpp>
 
 namespace heisenberg::ParallelRendering {
 

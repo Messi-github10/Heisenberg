@@ -1,36 +1,51 @@
 #include <Resources/ResourceSystem.hpp>
+
 #include <condition_variable>
+
 #include "DXGIAdapterEnumerator.hpp"
+
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
+
 #include <dxgi1_4.h>
 #include <wrl/client.h>
+
 #include <algorithm>
 #include <cstring>
 
 namespace heisenberg::resource {
 using Microsoft::WRL::ComPtr;
+
 namespace {
 template <class F> void adapters(F visit) {
     ComPtr<IDXGIFactory1> factory;
-    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
+        return;
+    }
     for (UINT i = 0;; ++i) {
         ComPtr<IDXGIAdapter1> adapter;
-        if (FAILED(factory->EnumAdapters1(i, &adapter))) break;
+        if (FAILED(factory->EnumAdapters1(i, &adapter))) {
+            break;
+        }
         DXGI_ADAPTER_DESC1 d{};
-        if (FAILED(adapter->GetDesc1(&d))) continue;
+        if (FAILED(adapter->GetDesc1(&d))) {
+            continue;
+        }
         DeviceId id{};
         std::memcpy(&id, &d.AdapterLuid, sizeof(id));
         visit(adapter, d, id);
     }
 }
 } // namespace
+
 std::vector<DeviceInfo> enumerateAdapters(bool validation) {
     std::vector<DeviceInfo> items;
     adapters([&](auto&, auto& d, DeviceId id) {
         char name[512]{};
         WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof(name), nullptr, nullptr);
-        items.push_back({id, name, d.VendorId, d.DeviceId, d.DedicatedVideoMemory, d.SharedSystemMemory,
-                         bool(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE), true});
+        items.push_back(
+            {id, name, d.VendorId, d.DeviceId, d.DedicatedVideoMemory, d.SharedSystemMemory,
+             bool(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE), true}
+        );
     });
     try {
         auto owner = renderer::VulkanContext::shared();
@@ -57,8 +72,9 @@ std::vector<DeviceInfo> enumerateAdapters(bool validation) {
                          std::ranges::count(items, id, &DeviceInfo::id) == 1;
             if (!match) {
                 id = 14695981039346656037ull;
-                for (auto b : native.deviceUUID)
+                for (auto b : native.deviceUUID) {
                     id = (id ^ b) * 1099511628211ull;
+                }
                 items.push_back({id, props.deviceName.data(), props.vendorID, props.deviceID});
             }
             auto& item = match ? *std::ranges::find(items, id, &DeviceInfo::id) : items.back();
@@ -73,44 +89,63 @@ std::vector<DeviceInfo> enumerateAdapters(bool validation) {
     }
     return items;
 }
+
 std::vector<Observation> readMemory(const ResourceBudget& ledger) {
     std::vector<Observation> result;
     adapters([&](auto& adapter, auto& d, DeviceId id) {
         ComPtr<IDXGIAdapter3> gpu;
-        if (FAILED(adapter.As(&gpu)) || (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) return;
+        if (FAILED(adapter.As(&gpu)) || (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+            return;
+        }
         for (auto group : {DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL}) {
             Domain domain{group == DXGI_MEMORY_SEGMENT_GROUP_LOCAL ? Kind::Local : Kind::NonLocal, id};
             auto boundary = ledger.boundary(domain);
             DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-            if (SUCCEEDED(gpu->QueryVideoMemoryInfo(0, group, &info)))
-                result.push_back({domain, info.Budget, info.CurrentUsage, info.CurrentReservation,
-                                  info.AvailableForReservation, boundary});
+            if (SUCCEEDED(gpu->QueryVideoMemoryInfo(0, group, &info))) {
+                result.push_back(
+                    {domain, info.Budget, info.CurrentUsage, info.CurrentReservation,
+                     info.AvailableForReservation, boundary}
+                );
+            }
         }
     });
     return result;
 }
 
-void monitorAdapters(std::stop_token stop, std::chrono::milliseconds period,
-                     const std::function<bool(bool)>& onSample) {
+void monitorAdapters(
+    std::stop_token stop,
+    std::chrono::milliseconds period,
+    const std::function<bool(bool)>& onSample
+) {
     // Budget events are coalesced by a shared auto-reset event. A timeout
     // still covers adapters without notification support and process RAM.
     struct Wake {
         HANDLE handle = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+
         ~Wake() {
-            if (handle) CloseHandle(handle);
+            if (handle) {
+                CloseHandle(handle);
+            }
         }
     } wake;
+
     struct Registration {
         ComPtr<IDXGIAdapter3> adapter;
         DWORD cookie{};
         bool registered{};
+
         ~Registration() {
-            if (registered) adapter->UnregisterVideoMemoryBudgetChangeNotification(cookie);
+            if (registered) {
+                adapter->UnregisterVideoMemoryBudgetChangeNotification(cookie);
+            }
         }
     };
+
     const auto interval = std::clamp<int64_t>(period.count(), 1, INT32_MAX);
     std::stop_callback signal(stop, [&] {
-        if (wake.handle) SetEvent(wake.handle);
+        if (wake.handle) {
+            SetEvent(wake.handle);
+        }
     });
     ComPtr<IDXGIFactory1> topology;
     std::vector<std::unique_ptr<Registration>> registrations;
@@ -121,19 +156,31 @@ void monitorAdapters(std::stop_token stop, std::chrono::milliseconds period,
             topology.Reset();
             registrations.clear();
             CreateDXGIFactory1(IID_PPV_ARGS(&topology));
-            if (wake.handle)
+            if (wake.handle) {
                 adapters([&](auto& adapter, auto& desc, DeviceId) {
-                    if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) return;
+                    if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) {
+                        return;
+                    }
                     auto registration = std::make_unique<Registration>();
-                    if (FAILED(adapter.As(&registration->adapter))) return;
+                    if (FAILED(adapter.As(&registration->adapter))) {
+                        return;
+                    }
                     registration->registered =
                         SUCCEEDED(registration->adapter->RegisterVideoMemoryBudgetChangeNotificationEvent(
-                            wake.handle, &registration->cookie));
-                    if (registration->registered) registrations.push_back(std::move(registration));
+                            wake.handle, &registration->cookie
+                        ));
+                    if (registration->registered) {
+                        registrations.push_back(std::move(registration));
+                    }
                 });
+            }
         }
-        if (!onSample(changed)) break;
-        if (wake.handle && WaitForSingleObject(wake.handle, DWORD(interval)) != WAIT_FAILED) continue;
+        if (!onSample(changed)) {
+            break;
+        }
+        if (wake.handle && WaitForSingleObject(wake.handle, DWORD(interval)) != WAIT_FAILED) {
+            continue;
+        }
         std::mutex mutex;
         std::condition_variable_any tick;
         std::unique_lock lock(mutex);

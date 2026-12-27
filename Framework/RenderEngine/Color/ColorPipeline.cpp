@@ -20,8 +20,7 @@ namespace OCIO = OCIO_NAMESPACE;
 namespace heisenberg::renderer::color {
 namespace {
 
-template <class T>
-void put(std::vector<std::byte>& bytes, size_t offset, const T& value) {
+template <class T> void put(std::vector<std::byte>& bytes, size_t offset, const T& value) {
     if (offset > bytes.size() || sizeof(T) > bytes.size() - offset) {
         throw std::runtime_error("OCIO uniform offset exceeds its declared buffer size");
     }
@@ -94,52 +93,52 @@ std::shared_ptr<const GpuProgram> ColorProcessor::gpuProgramSnapshot() const {
                 const auto offset = data.m_bufferOffset;
 
                 switch (data.m_type) {
-                    case OCIO::UNIFORM_DOUBLE:
-                        put(bytes, offset, float(data.m_getDouble()));
-                        break;
+                case OCIO::UNIFORM_DOUBLE:
+                    put(bytes, offset, float(data.m_getDouble()));
+                    break;
 
-                    case OCIO::UNIFORM_BOOL:
-                        put(bytes, offset, int32_t(data.m_getBool() ? 1 : 0));
-                        break;
+                case OCIO::UNIFORM_BOOL:
+                    put(bytes, offset, int32_t(data.m_getBool() ? 1 : 0));
+                    break;
 
-                    case OCIO::UNIFORM_FLOAT3: {
-                        const auto& value = data.m_getFloat3();
-                        for (size_t j = 0; j < 3; ++j) {
-                            put(bytes, offset + j * 4, value[j]);
-                        }
-                        break;
+                case OCIO::UNIFORM_FLOAT3: {
+                    const auto& value = data.m_getFloat3();
+                    for (size_t j = 0; j < 3; ++j) {
+                        put(bytes, offset + j * 4, value[j]);
+                    }
+                    break;
+                }
+
+                case OCIO::UNIFORM_VECTOR_FLOAT: {
+                    const int size = data.m_vectorFloat.m_getSize();
+                    const float* values = data.m_vectorFloat.m_getVector();
+
+                    if (size < 0 || (size && !values)) {
+                        throw std::runtime_error("Invalid OCIO uniform array");
                     }
 
-                    case OCIO::UNIFORM_VECTOR_FLOAT: {
-                        const int size = data.m_vectorFloat.m_getSize();
-                        const float* values = data.m_vectorFloat.m_getVector();
+                    for (int j = 0; j < size; ++j) {
+                        put(bytes, offset + size_t(j) * 16, values[j]);
+                    }
+                    break;
+                }
 
-                        if (size < 0 || (size && !values)) {
-                            throw std::runtime_error("Invalid OCIO uniform array");
-                        }
+                case OCIO::UNIFORM_VECTOR_INT: {
+                    const int size = data.m_vectorInt.m_getSize();
+                    const int* values = data.m_vectorInt.m_getVector();
 
-                        for (int j = 0; j < size; ++j) {
-                            put(bytes, offset + size_t(j) * 16, values[j]);
-                        }
-                        break;
+                    if (size < 0 || (size && !values)) {
+                        throw std::runtime_error("Invalid OCIO uniform array");
                     }
 
-                    case OCIO::UNIFORM_VECTOR_INT: {
-                        const int size = data.m_vectorInt.m_getSize();
-                        const int* values = data.m_vectorInt.m_getVector();
-
-                        if (size < 0 || (size && !values)) {
-                            throw std::runtime_error("Invalid OCIO uniform array");
-                        }
-
-                        for (int j = 0; j < size; ++j) {
-                            put(bytes, offset + size_t(j) * 16, int32_t(values[j]));
-                        }
-                        break;
+                    for (int j = 0; j < size; ++j) {
+                        put(bytes, offset + size_t(j) * 16, int32_t(values[j]));
                     }
+                    break;
+                }
 
-                    default:
-                        throw std::runtime_error("Unsupported OCIO uniform type");
+                default:
+                    throw std::runtime_error("Unsupported OCIO uniform type");
                 }
             }
 

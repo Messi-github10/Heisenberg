@@ -26,16 +26,26 @@ void avframeDeleter(AVFrame* frame) {
 
 AVCodecID toAVCodecID(CodecParams::ID id) {
     switch (id) {
-    case CodecParams::H264:   return AV_CODEC_ID_H264;
-    case CodecParams::HEVC:   return AV_CODEC_ID_HEVC;
-    case CodecParams::VP9:    return AV_CODEC_ID_VP9;
-    case CodecParams::AV1:    return AV_CODEC_ID_AV1;
-    case CodecParams::AAC:    return AV_CODEC_ID_AAC;
-    case CodecParams::MP3:    return AV_CODEC_ID_MP3;
-    case CodecParams::OPUS:   return AV_CODEC_ID_OPUS;
-    case CodecParams::FLAC:   return AV_CODEC_ID_FLAC;
-    case CodecParams::VORBIS: return AV_CODEC_ID_VORBIS;
-    default:                  return AV_CODEC_ID_NONE;
+    case CodecParams::H264:
+        return AV_CODEC_ID_H264;
+    case CodecParams::HEVC:
+        return AV_CODEC_ID_HEVC;
+    case CodecParams::VP9:
+        return AV_CODEC_ID_VP9;
+    case CodecParams::AV1:
+        return AV_CODEC_ID_AV1;
+    case CodecParams::AAC:
+        return AV_CODEC_ID_AAC;
+    case CodecParams::MP3:
+        return AV_CODEC_ID_MP3;
+    case CodecParams::OPUS:
+        return AV_CODEC_ID_OPUS;
+    case CodecParams::FLAC:
+        return AV_CODEC_ID_FLAC;
+    case CodecParams::VORBIS:
+        return AV_CODEC_ID_VORBIS;
+    default:
+        return AV_CODEC_ID_NONE;
     }
 }
 } // namespace
@@ -51,8 +61,11 @@ struct SoftwareDecoder::Impl {
     bool skipping = false;
     bool drained = false;
     int lastError = 0;
+
     int record(int result) {
-        if (result < 0 && result != AVERROR(EAGAIN) && result != AVERROR_EOF) lastError = result;
+        if (result < 0 && result != AVERROR(EAGAIN) && result != AVERROR_EOF) {
+            lastError = result;
+        }
         return result;
     }
 
@@ -71,8 +84,7 @@ struct SoftwareDecoder::Impl {
     }
 };
 
-SoftwareDecoder::SoftwareDecoder()
-    : impl_(std::make_unique<Impl>()) {}
+SoftwareDecoder::SoftwareDecoder() : impl_(std::make_unique<Impl>()) {}
 
 SoftwareDecoder::~SoftwareDecoder() {
     impl_->close();
@@ -81,8 +93,8 @@ SoftwareDecoder::~SoftwareDecoder() {
 int SoftwareDecoder::open(const Stream& stream) {
     impl_->close();
 
-    AVCodecID avCodecId = stream.codec.nativeCodecId != 0
-        ? static_cast<AVCodecID>(stream.codec.nativeCodecId) : toAVCodecID(stream.codec.codecId);
+    AVCodecID avCodecId = stream.codec.nativeCodecId != 0 ? static_cast<AVCodecID>(stream.codec.nativeCodecId)
+                                                          : toAVCodecID(stream.codec.codecId);
     if (avCodecId == AV_CODEC_ID_NONE) {
         return -1;
     }
@@ -103,10 +115,11 @@ int SoftwareDecoder::open(const Stream& stream) {
     impl_->ctx->pix_fmt = AV_PIX_FMT_NONE;
     if (stream.isAudio()) {
         impl_->ctx->sample_rate = stream.codec.sampleRate();
-        if (stream.codec.audio.channelMask)
+        if (stream.codec.audio.channelMask) {
             av_channel_layout_from_mask(&impl_->ctx->ch_layout, stream.codec.audio.channelMask);
-        else if (stream.codec.channels() > 0)
+        } else if (stream.codec.channels() > 0) {
             av_channel_layout_default(&impl_->ctx->ch_layout, stream.codec.channels());
+        }
         impl_->ctx->sample_fmt = static_cast<AVSampleFormat>(stream.codec.audio.sampleFormat);
         impl_->ctx->block_align = stream.codec.audio.blockAlign;
         impl_->ctx->bits_per_coded_sample = stream.codec.audio.codedBitDepth;
@@ -121,14 +134,13 @@ int SoftwareDecoder::open(const Stream& stream) {
     impl_->startTime_ = stream.originKnown ? stream.originTime : stream.startTime;
 
     if (stream.codec.extradata() && stream.codec.extradataSize() > 0) {
-        impl_->ctx->extradata = static_cast<uint8_t*>(
-            av_mallocz(stream.codec.extradataSize() + AV_INPUT_BUFFER_PADDING_SIZE));
+        impl_->ctx->extradata =
+            static_cast<uint8_t*>(av_mallocz(stream.codec.extradataSize() + AV_INPUT_BUFFER_PADDING_SIZE));
         if (!impl_->ctx->extradata) {
             impl_->close();
             return -4;
         }
-        memcpy(impl_->ctx->extradata, stream.codec.extradata(),
-               stream.codec.extradataSize());
+        memcpy(impl_->ctx->extradata, stream.codec.extradata(), stream.codec.extradataSize());
         impl_->ctx->extradata_size = stream.codec.extradataSize();
     }
 
@@ -164,32 +176,23 @@ int SoftwareDecoder::sendPacket(std::shared_ptr<const Packet> packet) {
     avpkt.data = const_cast<uint8_t*>(packet->data());
     avpkt.size = packet->size();
 
-    AVRational packetTimeBase = {
-        packet->timeBaseNum,
-        packet->timeBaseDen
-    };
+    AVRational packetTimeBase = {packet->timeBaseNum, packet->timeBaseDen};
     if (packetTimeBase.num <= 0 || packetTimeBase.den <= 0) {
         packetTimeBase = impl_->ctx->pkt_timebase;
     }
 
     if (packet->hasPts) {
-        avpkt.pts = av_rescale_q(packet->pts,
-                                packetTimeBase,
-                                impl_->ctx->pkt_timebase);
+        avpkt.pts = av_rescale_q(packet->pts, packetTimeBase, impl_->ctx->pkt_timebase);
     } else {
         avpkt.pts = AV_NOPTS_VALUE;
     }
 
     if (packet->hasDts) {
-        avpkt.dts = av_rescale_q(packet->dts,
-                                packetTimeBase,
-                                impl_->ctx->pkt_timebase);
+        avpkt.dts = av_rescale_q(packet->dts, packetTimeBase, impl_->ctx->pkt_timebase);
     } else {
         avpkt.dts = AV_NOPTS_VALUE;
     }
-    avpkt.duration = av_rescale_q(packet->duration,
-                                  packetTimeBase,
-                                  impl_->ctx->pkt_timebase);
+    avpkt.duration = av_rescale_q(packet->duration, packetTimeBase, impl_->ctx->pkt_timebase);
     avpkt.pos = packet->filePos;
 
     if (packet->keyframe) {
@@ -199,9 +202,12 @@ int SoftwareDecoder::sendPacket(std::shared_ptr<const Packet> packet) {
     // FFmpeg consumes skip/discard sample side data itself (including MP3/AAC
     // encoder delay). Keep it attached on EAGAIN retries as well.
     for (const auto& data : packet->sideData) {
-        auto* copy = av_packet_new_side_data(&avpkt,
-            static_cast<AVPacketSideDataType>(data.type), data.data.size());
-        if (!copy) { av_packet_free_side_data(&avpkt); return impl_->record(AVERROR(ENOMEM)); }
+        auto* copy =
+            av_packet_new_side_data(&avpkt, static_cast<AVPacketSideDataType>(data.type), data.data.size());
+        if (!copy) {
+            av_packet_free_side_data(&avpkt);
+            return impl_->record(AVERROR(ENOMEM));
+        }
         std::memcpy(copy, data.data.data(), data.data.size());
     }
     const int result = avcodec_send_packet(impl_->ctx, &avpkt);
@@ -254,16 +260,22 @@ std::shared_ptr<AVFrame> SoftwareDecoder::receiveFrame() {
 
 bool SoftwareDecoder::discardNonReference(bool enabled) {
     auto* ctx = impl_->ctx;
-    if (!ctx || ctx->codec_id != AV_CODEC_ID_H264 || ctx->thread_count != 1) return false;
+    if (!ctx || ctx->codec_id != AV_CODEC_ID_H264 || ctx->thread_count != 1) {
+        return false;
+    }
     if (enabled && !impl_->skipping) {
         impl_->previous = ctx->skip_frame;
         ctx->skip_frame = AVDISCARD_NONREF;
-    } else if (!enabled && impl_->skipping) ctx->skip_frame = impl_->previous;
+    } else if (!enabled && impl_->skipping) {
+        ctx->skip_frame = impl_->previous;
+    }
     impl_->skipping = enabled;
     return true;
 }
 
-bool SoftwareDecoder::drained() const { return impl_->drained; }
+bool SoftwareDecoder::drained() const {
+    return impl_->drained;
+}
 
 int SoftwareDecoder::lastError() const {
     return impl_->lastError;

@@ -1,0 +1,3 @@
+BasedOnStyle: InheritParentConfig
+# Parse GLSL uniform blocks with instance names as declarations.
+Macros: ["uniform=struct"]

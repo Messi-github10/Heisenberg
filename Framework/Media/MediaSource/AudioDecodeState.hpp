@@ -1,5 +1,7 @@
 #pragma once
+
 #include "AudioSampleCache.hpp"
+
 #include <Media/Process/AudioResampler.hpp>
 #include <Media/Decoder/DecoderContext.hpp>
 
@@ -14,9 +16,11 @@ struct AudioDecodeState {
     AudioSpec output;
     std::optional<int64_t> phaseAnchor;
     std::optional<int64_t> knownEnd;
+
     bool needs(int64_t end) const {
         return !drained && cache.until < end && (!knownEnd || cache.until < *knownEnd);
     }
+
     bool drained = false;
 };
 

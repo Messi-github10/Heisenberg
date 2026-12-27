@@ -1,4 +1,5 @@
 #include "MediaResolver.hpp"
+
 #include <filesystem>
 
 namespace heisenberg {
@@ -10,7 +11,9 @@ std::string utf8FromPath(const std::filesystem::path& path) {
 }
 
 bool fileExists(const std::string& path) {
-    if (path.empty()) return false;
+    if (path.empty()) {
+        return false;
+    }
     std::error_code code;
     return std::filesystem::exists(std::filesystem::u8path(path), code);
 }
@@ -18,16 +21,20 @@ bool fileExists(const std::string& path) {
 } // namespace
 
 MediaResolver::MediaResolver(const MediaManifest& manifest, std::string projectDir)
-    : manifest_(&manifest)
-    , projectDir_(std::move(projectDir)) {}
+    : manifest_(&manifest), projectDir_(std::move(projectDir)) {}
 
 std::string MediaResolver::expectedPath(const std::string& assetId) const {
     const MediaManifestEntry* found = entry(assetId);
-    if (!found) return {};
-    if (found->source.kind == MediaSource::Kind::External) return found->source.path;
-    if (projectDir_.empty()) return {};
-    return utf8FromPath(std::filesystem::u8path(projectDir_) /
-                        std::filesystem::u8path(found->source.path));
+    if (!found) {
+        return {};
+    }
+    if (found->source.kind == MediaSource::Kind::External) {
+        return found->source.path;
+    }
+    if (projectDir_.empty()) {
+        return {};
+    }
+    return utf8FromPath(std::filesystem::u8path(projectDir_) / std::filesystem::u8path(found->source.path));
 }
 
 std::string MediaResolver::resolvePath(const std::string& assetId) const {
@@ -41,7 +48,9 @@ bool MediaResolver::isMissing(const std::string& assetId) const {
 
 std::string MediaResolver::displayName(const std::string& assetId) const {
     const MediaManifestEntry* found = entry(assetId);
-    if (!found) return "Offline";
+    if (!found) {
+        return "Offline";
+    }
     return found->name.empty() ? assetId : found->name;
 }
 

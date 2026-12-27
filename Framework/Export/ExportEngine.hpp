@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Project/VideoProject.hpp>
+
 #include "ExportSession.hpp"
+
 #include <functional>
 #include <memory>
 #include <optional>
@@ -27,7 +29,7 @@ struct ExportRequest {
 ExportSessionConfig freezeExport(ExportRequest request);
 
 class ExportEngine {
-public:
+  public:
     ExportEngine();
     ~ExportEngine();
     ExportEngine(const ExportEngine&) = delete;
@@ -47,7 +49,7 @@ public:
     std::function<void(const ExportProgress&)> onProgress;
     std::function<void(const ExportResult&)> onFinished;
 
-private:
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

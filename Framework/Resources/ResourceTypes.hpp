@@ -1,4 +1,5 @@
 #pragma once
+
 #include <chrono>
 #include <compare>
 #include <cstdint>
@@ -13,6 +14,7 @@ using Clock = std::chrono::steady_clock;
 using Deadline = Clock::time_point;
 using DeviceId = uint64_t;
 enum class Api { D3D11, Vulkan };
+
 struct DeviceKey {
     DeviceId id{};
     Api api{};
@@ -34,16 +36,21 @@ enum class Error {
     NoTransferPath,
     CreationFailed
 };
+
 struct Request {
     std::string task;
     Deadline deadline{}; // zero means nonblocking
     std::stop_token stop;
     bool optional = false;
 };
+
 template <class T> struct Result {
     T value{};
     Error error{};
     std::string detail;
-    explicit operator bool() const { return error == Error::None; }
+
+    explicit operator bool() const {
+        return error == Error::None;
+    }
 };
 } // namespace heisenberg::resource

@@ -1,10 +1,13 @@
 #pragma once
-#include "../DriverThread/FrameSubmission.hpp"
+
+#include <RenderEngine/MultithreadedRendering/DriverThread/FrameSubmission.hpp>
 #include <Resources/Lifetime/ResourcePointer.hpp>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/ResourceInfo.hpp>
 #include <Common/VideoFrame.hpp>
+
 #include <functional>
 #include <string>
+
 #include <RenderEngine/RenderGraph/GraphResources/GraphResources.hpp>
 
 namespace heisenberg::MultithreadedRendering {
@@ -28,6 +31,7 @@ struct FrameCompletion {
     FrameStatistics statistics;
     std::vector<FrameSubmission> batches;
 };
+
 using Receiver = std::function<void(FrameCompletion)>;
 
 } // namespace heisenberg::MultithreadedRendering

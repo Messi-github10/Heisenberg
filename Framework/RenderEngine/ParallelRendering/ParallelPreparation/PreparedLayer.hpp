@@ -1,7 +1,10 @@
 #pragma once
+
 #include "PassRequirements.hpp"
+
 #include <Models/BlendMode.hpp>
 #include <Models/LayerGeometry.hpp>
+
 #include <memory>
 
 namespace heisenberg::ParallelRendering {

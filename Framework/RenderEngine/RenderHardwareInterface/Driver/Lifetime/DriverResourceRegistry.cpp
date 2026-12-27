@@ -1,11 +1,14 @@
 #include "DriverResourceRegistry.hpp"
+
 #include <utility>
 
 namespace heisenberg::RenderHardwareInterface {
 
 DriverResourceRegistry::DriverResourceRegistry(std::function<void(ResourceId)> recycle)
     : recycle_(std::move(recycle)) {
-    if (!recycle_) throw std::invalid_argument("Missing handle recycler");
+    if (!recycle_) {
+        throw std::invalid_argument("Missing handle recycler");
+    }
 }
 
 void DriverResourceRegistry::retain(resource::gpu::ResourcePointer<void> resource) {
@@ -15,8 +18,10 @@ void DriverResourceRegistry::retain(resource::gpu::ResourcePointer<void> resourc
 void DriverResourceRegistry::retire(ResourceId id, uint64_t point) {
     auto& entry = live_.at(id);
     retain(entry.object);
-    deletions_.defer(point, [weak = std::weak_ptr(entry.object)] { return weak.expired(); },
-                     [recycle = recycle_, id] { recycle(id); });
+    deletions_.defer(
+        point, [weak = std::weak_ptr(entry.object)] { return weak.expired(); },
+        [recycle = recycle_, id] { recycle(id); }
+    );
     live_.erase(id);
 }
 

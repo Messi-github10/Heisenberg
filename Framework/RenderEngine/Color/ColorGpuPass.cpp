@@ -1,7 +1,9 @@
 #include "ColorPipeline.hpp"
+
 #include <RenderEngine/FrameGraph.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp>
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
+
 #include <mutex>
 
 namespace heisenberg::renderer::color {
@@ -41,14 +43,8 @@ ColorGpuCacheStats ColorGpuPass::cacheStats() const {
     std::lock_guard lock(impl_->mutex);
     auto stats = impl_->session.stats();
 
-    return {
-        stats.hits,
-        stats.compilations,
-        stats.compilations,
-        stats.lutUploads,
-        stats.evictions,
-        impl_->session.programCount()
-    };
+    return {stats.hits,       stats.compilations, stats.compilations,
+            stats.lutUploads, stats.evictions,    impl_->session.programCount()};
 }
 
 vulkan::VulkanSyncPoint ColorGpuPass::execute(
@@ -106,8 +102,7 @@ vulkan::VulkanSyncPoint ColorGpuPass::execute(
     impl_->checkCancellation();
 
     graph.renderTo(
-        result,
-        rhi::borrowSynchronous(output, target, true, [done](auto point) { *done = point; }),
+        result, rhi::borrowSynchronous(output, target, true, [done](auto point) { *done = point; }),
         impl_->cancellation
     );
 

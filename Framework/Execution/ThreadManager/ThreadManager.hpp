@@ -1,7 +1,9 @@
 #pragma once
+
 #include "ThreadRegistry.hpp"
-#include "../JobSystem/JobSystemConfig.hpp"
-#include "../ThreadConfig/ThreadConfig.hpp"
+
+#include <Execution/JobSystem/JobSystemConfig.hpp>
+#include <Execution/ThreadConfig/ThreadConfig.hpp>
 
 namespace heisenberg {
 
@@ -11,7 +13,7 @@ class JobSystem;
 // Workers and dedicated threads may submit via the shared jobs() reference
 // until they exit. snapshot() is safe from any thread.
 class ThreadManager {
-public:
+  public:
     ThreadManager();
     ~ThreadManager();
 
@@ -29,7 +31,7 @@ public:
     // Returns failures from threads still registered at shutdown.
     std::vector<ThreadSnapshot> shutdown(std::function<void()> cancelObsolete = {});
 
-private:
+  private:
     std::unique_ptr<JobSystem> ownedJobs_;
     JobSystem* jobs_ = nullptr;
     ThreadRegistry registry_;

@@ -10,6 +10,7 @@ extern "C" {
 
 #include <Common/MediaMath.hpp>
 #include <Common/AudioSpec.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -39,7 +40,9 @@ struct AudioDecoder::Impl {
     bool readAllFrames() {
         ma_uint64 totalPcmFrames = 0;
         ma_decoder_get_length_in_pcm_frames(&decoder_, &totalPcmFrames);
-        if (totalPcmFrames == 0) return false;
+        if (totalPcmFrames == 0) {
+            return false;
+        }
 
         const ma_uint32 channels = decoder_.outputChannels;
         const ma_uint64 totalFloats = totalPcmFrames * channels;
@@ -49,12 +52,8 @@ struct AudioDecoder::Impl {
         interleaved.resize(static_cast<size_t>(totalFloats));
 
         ma_uint64 framesRead = 0;
-        ma_result result = ma_decoder_read_pcm_frames(
-            &decoder_,
-            interleaved.data(),
-            totalPcmFrames,
-            &framesRead
-        );
+        ma_result result =
+            ma_decoder_read_pcm_frames(&decoder_, interleaved.data(), totalPcmFrames, &framesRead);
 
         if (result != MA_SUCCESS && result != MA_AT_END) {
             return false;
@@ -76,8 +75,7 @@ struct AudioDecoder::Impl {
     }
 };
 
-AudioDecoder::AudioDecoder()
-    : impl_(std::make_unique<Impl>()) {}
+AudioDecoder::AudioDecoder() : impl_(std::make_unique<Impl>()) {}
 
 AudioDecoder::~AudioDecoder() {
     impl_->close();
@@ -86,11 +84,7 @@ AudioDecoder::~AudioDecoder() {
 bool AudioDecoder::open(const std::string& filePath) {
     impl_->close();
 
-    ma_decoder_config config = ma_decoder_config_init(
-        ma_format_f32,
-        0,
-        0
-    );
+    ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
 
     ma_result result = ma_decoder_init_file(filePath.c_str(), &config, &impl_->decoder_);
     if (result != MA_SUCCESS) {
@@ -105,8 +99,8 @@ bool AudioDecoder::open(const std::string& filePath) {
     }
 
     impl_->spec_.sampleRate = static_cast<int>(impl_->decoder_.outputSampleRate);
-    impl_->spec_.channels   = static_cast<int>(impl_->decoder_.outputChannels);
-    impl_->spec_.layout     = defaultLayout(impl_->spec_.channels);
+    impl_->spec_.channels = static_cast<int>(impl_->decoder_.outputChannels);
+    impl_->spec_.layout = defaultLayout(impl_->spec_.channels);
 
     ma_decoder_uninit(&impl_->decoder_);
     impl_->isOpen_ = false;
@@ -127,14 +121,18 @@ AudioSpec AudioDecoder::spec() const {
 }
 
 int64_t AudioDecoder::totalFrames(double fps) const {
-    if (!isOpen() || fps <= 0.0) return 0;
+    if (!isOpen() || fps <= 0.0) {
+        return 0;
+    }
 
     int64_t frame = 0;
     int64_t accumulated = 0;
 
     while (accumulated < impl_->totalSamplesPerChannel) {
         int samples = heisenberg::samplesForFrame(fps, impl_->spec_.sampleRate, frame);
-        if (samples <= 0) break;
+        if (samples <= 0) {
+            break;
+        }
         accumulated += samples;
         ++frame;
     }
@@ -151,21 +149,27 @@ const float* AudioDecoder::planarData() const {
 }
 
 double AudioDecoder::duration() const {
-    if (!isOpen()) return 0.0;
+    if (!isOpen()) {
+        return 0.0;
+    }
 
-    return static_cast<double>(impl_->totalSamplesPerChannel)
-         / static_cast<double>(impl_->spec_.sampleRate);
+    return static_cast<double>(impl_->totalSamplesPerChannel) / static_cast<double>(impl_->spec_.sampleRate);
 }
 
 bool AudioDecoder::decode(AudioFrame& frame, int64_t position, double fps) {
-    if (!isOpen()) return false;
-    if (fps <= 0.0) return false;
+    if (!isOpen()) {
+        return false;
+    }
+    if (fps <= 0.0) {
+        return false;
+    }
 
     const int samples = heisenberg::samplesForFrame(fps, impl_->spec_.sampleRate, position);
-    if (samples <= 0) return false;
+    if (samples <= 0) {
+        return false;
+    }
 
-    const int64_t startSample = heisenberg::samplesToPosition(
-        fps, impl_->spec_.sampleRate, position);
+    const int64_t startSample = heisenberg::samplesToPosition(fps, impl_->spec_.sampleRate, position);
 
     const int64_t endSample = startSample + samples;
     const int64_t available = impl_->totalSamplesPerChannel;
@@ -186,9 +190,7 @@ bool AudioDecoder::decode(AudioFrame& frame, int64_t position, double fps) {
     frame.resize(static_cast<size_t>(actualSamples) * impl_->spec_.channels);
 
     for (int ch = 0; ch < impl_->spec_.channels; ++ch) {
-        const float* src = impl_->planarBuffer.data()
-                         + ch * impl_->totalSamplesPerChannel
-                         + startSample;
+        const float* src = impl_->planarBuffer.data() + ch * impl_->totalSamplesPerChannel + startSample;
         float* dst = frame.channelRw(ch);
         std::memcpy(dst, src, static_cast<size_t>(actualSamples) * sizeof(float));
     }
@@ -206,7 +208,9 @@ bool AudioDecoder::decode(AudioFrame& frame, int64_t position, double fps) {
 }
 
 bool AudioDecoder::seek(double timeSeconds) {
-    if (!isOpen()) return false;
+    if (!isOpen()) {
+        return false;
+    }
 
     // This predecoded adapter does not reposition a streaming decoder.
     // VideoEngine seeks through its independent demux/decoder sessions.

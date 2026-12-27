@@ -3,6 +3,7 @@
 #include <Models/TimelineSettings.hpp>
 #include <Common/TemporalRequirements.hpp>
 #include <Models/ColorSettings.hpp>
+
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -11,7 +12,9 @@
 #include <vector>
 
 namespace heisenberg {
-namespace grade { struct LutAsset; }
+namespace grade {
+struct LutAsset;
+}
 
 // Owned CPU-only snapshot. No project references, decoder, GPU objects or workers.
 // A plan may share immutable validated LUT assets; no mutable library is retained.
@@ -80,6 +83,7 @@ struct CompositionPlan {
     // Computed first-match conveniences, with no separate legacy storage.
     std::optional<CompositionSample> videoSampleAt(int64_t frame) const;
     std::optional<CompositionSample> audioSampleAt(int64_t frame) const;
+
     std::optional<CompositionSample> sampleAt(int64_t frame) const {
         return videoSampleAt(frame);
     }

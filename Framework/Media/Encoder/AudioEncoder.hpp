@@ -1,4 +1,5 @@
 #pragma once
+
 #include <Media/Encoder/Encoding.hpp>
 
 struct AVFrame;
@@ -7,7 +8,7 @@ namespace heisenberg {
 class AudioFrame;
 
 class AudioEncoder {
-public:
+  public:
     // AAC-LC, 192 kbps, 48 kHz default, stereo FLTP, global header enabled.
     explicit AudioEncoder(int sampleRate = 48000, int bitRate = 192000);
     ~AudioEncoder();
@@ -27,7 +28,8 @@ public:
     // successor/drain so final skip-samples and exact real duration survive.
     // Keeps negative initial AAC PTS; returns initial/tail SKIP_SAMPLES side data.
     EncodedPackets drain();
-private:
+
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

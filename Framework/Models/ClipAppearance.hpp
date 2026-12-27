@@ -2,6 +2,7 @@
 
 #include <Models/Clip.hpp>
 #include <Models/KeyframeSampling.hpp>
+
 #include <array>
 #include <optional>
 #include <string>
@@ -56,8 +57,11 @@ struct ClipAppearancePropertyState {
 bool validateConstantGeometry(const Clip& clip, std::string* error = nullptr);
 
 // Validate only supplied fields, using all merged sides when any crop changes.
-bool validateClipAppearancePatch(const Clip& clip, const ClipAppearancePatch& patch,
-                                 std::string* error = nullptr);
+bool validateClipAppearancePatch(
+    const Clip& clip,
+    const ClipAppearancePatch& patch,
+    std::string* error = nullptr
+);
 
 // Lightweight frame result. Edge rounding/softness remain clip constants.
 struct SampledClipAppearance {
@@ -70,11 +74,10 @@ struct SampledClipAppearance {
 // Owns only validated numeric data, never Clip or JSON. Re-prepare after edits.
 // Default construction samples the default Clip appearance.
 class PreparedClipAppearance {
-public:
-    bool sample(int64_t clipLocalFrame, SampledClipAppearance& output,
-                std::string* error = nullptr) const;
+  public:
+    bool sample(int64_t clipLocalFrame, SampledClipAppearance& output, std::string* error = nullptr) const;
 
-private:
+  private:
     friend bool prepareClipAppearance(const Clip&, PreparedClipAppearance&, std::string*);
     SampledClipAppearance base_;
     std::vector<keyframes::Key<double>> opacity_;
@@ -89,36 +92,59 @@ private:
 // Position, scale (width/height multipliers) and rotation replace constants.
 // Missing tracks and empty keyframes use the constants. {} is malformed.
 // All output arguments are changed only on success; payloads remain untouched.
-bool prepareClipAppearance(const Clip& clip, PreparedClipAppearance& output,
-                           std::string* error = nullptr);
+bool prepareClipAppearance(const Clip& clip, PreparedClipAppearance& output, std::string* error = nullptr);
 bool validateClipAppearanceTracks(const Clip& clip, std::string* error = nullptr);
-bool sampleClipAppearance(const Clip& clip, int64_t clipLocalFrame,
-                          SampledClipAppearance& output, std::string* error = nullptr);
-bool sampleClipAppearance(const Clip& clip, int64_t clipLocalFrame,
-                          Clip& output, std::string* error = nullptr);
+bool sampleClipAppearance(
+    const Clip& clip,
+    int64_t clipLocalFrame,
+    SampledClipAppearance& output,
+    std::string* error = nullptr
+);
+bool sampleClipAppearance(
+    const Clip& clip,
+    int64_t clipLocalFrame,
+    Clip& output,
+    std::string* error = nullptr
+);
 
 // Cached, target-only inspection. Owns numeric data, never Clip or opaque JSON.
 class PreparedAppearanceProperty {
-public:
-    bool sample(int64_t localFrame, ClipAppearancePropertyState& output,
-                std::string* error = nullptr) const;
-    const std::vector<int64_t>& keyframes() const { return frames_; }
-private:
-    friend bool prepareAppearanceProperty(const Clip&, AppearanceProperty,
-                                          PreparedAppearanceProperty&, std::string*);
+  public:
+    bool sample(int64_t localFrame, ClipAppearancePropertyState& output, std::string* error = nullptr) const;
+
+    const std::vector<int64_t>& keyframes() const {
+        return frames_;
+    }
+
+  private:
+    friend bool
+    prepareAppearanceProperty(const Clip&, AppearanceProperty, PreparedAppearanceProperty&, std::string*);
     AppearanceProperty property_ = AppearanceProperty::Opacity;
     PreparedClipAppearance prepared_;
     std::vector<int64_t> frames_;
     std::vector<Interpolation> interpolations_;
 };
 
-bool prepareAppearanceProperty(const Clip& clip, AppearanceProperty property,
-                               PreparedAppearanceProperty& output, std::string* error = nullptr);
-bool inspectClipAppearanceProperty(const Clip& clip, AppearanceProperty property, int64_t localFrame,
-                                   ClipAppearancePropertyState& output, std::string* error = nullptr);
+bool prepareAppearanceProperty(
+    const Clip& clip,
+    AppearanceProperty property,
+    PreparedAppearanceProperty& output,
+    std::string* error = nullptr
+);
+bool inspectClipAppearanceProperty(
+    const Clip& clip,
+    AppearanceProperty property,
+    int64_t localFrame,
+    ClipAppearancePropertyState& output,
+    std::string* error = nullptr
+);
 // Atomic target-only edit. Key writes require [0,duration); constants and inspection accept any frame.
 // Retains unknown track/key/value members and all untouched appearance properties.
-bool applyClipAppearanceEdit(const Clip& clip, const ClipAppearanceEdit& edit,
-                             Clip& output, std::string* error = nullptr);
+bool applyClipAppearanceEdit(
+    const Clip& clip,
+    const ClipAppearanceEdit& edit,
+    Clip& output,
+    std::string* error = nullptr
+);
 
 } // namespace heisenberg

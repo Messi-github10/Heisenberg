@@ -16,7 +16,9 @@ extern "C" {
 namespace heisenberg::renderer {
 namespace {
 void require(bool ok, const char* message) {
-    if (!ok) throw std::runtime_error(message);
+    if (!ok) {
+        throw std::runtime_error(message);
+    }
 }
 
 pl_frame rgbFrame(pl_tex texture) {
@@ -25,14 +27,16 @@ pl_frame rgbFrame(pl_tex texture) {
     auto& plane = frame.planes[0];
     plane.texture = texture;
     plane.components = 4;
-    for (int i = 0; i < 4; ++i) plane.component_mapping[i] = i;
+    for (int i = 0; i < 4; ++i) {
+        plane.component_mapping[i] = i;
+    }
     frame.repr.sys = PL_COLOR_SYSTEM_RGB;
     frame.repr.levels = PL_COLOR_LEVELS_FULL;
     frame.repr.alpha = PL_ALPHA_NONE;
     frame.color = pl_color_space_bt709;
     return frame;
 }
-}
+} // namespace
 
 struct PlaceboConverter::Impl {
     resource::DeviceLease lease = resource::applicationResources().videoDevice(resource::Api::Vulkan).value;
@@ -50,12 +54,16 @@ struct PlaceboConverter::Impl {
 
     ~Impl() {
         pl_tex_destroy(gpu, &upload);
-        for (auto& plane : planes) pl_tex_destroy(gpu, &plane);
+        for (auto& plane : planes) {
+            pl_tex_destroy(gpu, &plane);
+        }
     }
 
     pl_frame target(int width, int height, int format, bool cpu) {
-        require(lease && renderer && width > 0 && height > 0 && !(width & 1) && !(height & 1),
-                "Invalid libplacebo conversion session or size");
+        require(
+            lease && renderer && width > 0 && height > 0 && !(width & 1) && !(height & 1),
+            "Invalid libplacebo conversion session or size"
+        );
         require(format == AV_PIX_FMT_NV12 || format == AV_PIX_FMT_YUV420P, "Unsupported YUV target");
         pl_frame frame{};
         frame.num_planes = format == AV_PIX_FMT_NV12 ? 2 : 3;
@@ -68,7 +76,9 @@ struct PlaceboConverter::Impl {
             auto& plane = frame.planes[i];
             plane.components = i && format == AV_PIX_FMT_NV12 ? 2 : 1;
             plane.component_mapping[0] = i;
-            if (plane.components == 2) plane.component_mapping[1] = 2;
+            if (plane.components == 2) {
+                plane.component_mapping[1] = 2;
+            }
 
             pl_tex_params params{};
             params.w = i ? width / 2 : width;
@@ -105,8 +115,10 @@ struct PlaceboConverter::Impl {
     }
 
     void render(const RenderedFrame& input, const pl_frame& dst) {
-        require(input && FrameAccess::deviceContext(input).device == context->plVulkan()->device,
-                "Conversion input device mismatch");
+        require(
+            input && FrameAccess::deviceContext(input).device == context->plVulkan()->device,
+            "Conversion input device mismatch"
+        );
         const auto image = FrameAccess::image(input);
         pl_vulkan_wrap_params wrap{};
         wrap.image = image.image;
@@ -139,8 +151,10 @@ struct PlaceboConverter::Impl {
     void readPlanes(const pl_frame& src, AVFrame& dst) {
         require(av_frame_is_writable(&dst), "YUV download target is not writable");
         for (int i = 0; i < src.num_planes; ++i) {
-            require(dst.data[i] && dst.linesize[i] >= planes[i]->params.w * src.planes[i].components,
-                    "Invalid YUV plane stride");
+            require(
+                dst.data[i] && dst.linesize[i] >= planes[i]->params.w * src.planes[i].components,
+                "Invalid YUV plane stride"
+            );
             pl_tex_transfer_params transfer{};
             transfer.tex = planes[i];
             transfer.ptr = dst.data[i];
@@ -151,6 +165,7 @@ struct PlaceboConverter::Impl {
 };
 
 PlaceboConverter::PlaceboConverter() : impl_(std::make_unique<Impl>()) {}
+
 PlaceboConverter::~PlaceboConverter() = default;
 
 void PlaceboConverter::download(const RenderedFrame& input, AVFrame& dst) {
@@ -209,7 +224,8 @@ void PlaceboConverter::convert(const AVFrame& rgb, AVFrame& dst) {
     params.w = rgb.width;
     params.h = rgb.height;
     params.sampleable = params.host_writable = true;
-    params.format = pl_find_fmt(s.gpu, floating ? PL_FMT_FLOAT : PL_FMT_UNORM, 4, bits, bits, PL_FMT_CAP_SAMPLEABLE);
+    params.format =
+        pl_find_fmt(s.gpu, floating ? PL_FMT_FLOAT : PL_FMT_UNORM, 4, bits, bits, PL_FMT_CAP_SAMPLEABLE);
     require(params.format && pl_tex_recreate(s.gpu, &s.upload, &params), "Cannot allocate RGB upload");
 
     pl_tex_transfer_params transfer{};
@@ -224,14 +240,19 @@ void PlaceboConverter::convert(const AVFrame& rgb, AVFrame& dst) {
             auto* out = s.packed.data() + y * transfer.row_pitch;
             auto* in = rgb.data[0] + size_t(y) * rgb.linesize[0];
             if (rgb.format == AV_PIX_FMT_RGB24) {
-                for (int x = 0; x < rgb.width; ++x) std::memcpy(out + 4*x, in + 3*x, 3);
+                for (int x = 0; x < rgb.width; ++x) {
+                    std::memcpy(out + 4 * x, in + 3 * x, 3);
+                }
             } else {
                 std::memcpy(out, in, transfer.row_pitch);
             }
         }
         transfer.ptr = s.packed.data();
     }
-    require(pl_tex_upload(s.gpu, &transfer) && s.render(s.upload, target), "libplacebo RGB upload or conversion failed");
+    require(
+        pl_tex_upload(s.gpu, &transfer) && s.render(s.upload, target),
+        "libplacebo RGB upload or conversion failed"
+    );
     s.readPlanes(target, dst);
 }
-}
+} // namespace heisenberg::renderer

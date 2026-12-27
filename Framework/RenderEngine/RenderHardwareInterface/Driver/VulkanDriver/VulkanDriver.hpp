@@ -1,14 +1,15 @@
 #pragma once
-#include "../DriverBase.hpp"
+
+#include <RenderEngine/RenderHardwareInterface/Driver/DriverBase.hpp>
 #include <Resources/Device/DeviceManager.hpp>
+
 #include "VulkanDescriptors.hpp"
 #include "VulkanInterop.hpp"
-
 
 namespace heisenberg::RenderHardwareInterface {
 
 class VulkanDriver final : public DriverBase {
-public:
+  public:
     VulkanDriver(resource::DeviceLease, MemoryAllocator&, VkPhysicalDevice, VkDevice, VkQueue, uint32_t);
     ~VulkanDriver() override;
     const Dispatcher& dispatcher() const override;
@@ -18,12 +19,12 @@ public:
 #define RENDER_HARDWARE_INTERFACE_QUERY(name, result) result name() const override;
 #define RENDER_HARDWARE_INTERFACE_CREATE(name, handle, type) void name(handle, const type&) override;
 #define RENDER_HARDWARE_INTERFACE_OP(name, type) void name(const type&) override;
-#include "../../DriverApi/DriverAPI.inc"
+#include <RenderEngine/RenderHardwareInterface/DriverApi/DriverAPI.inc>
 #undef RENDER_HARDWARE_INTERFACE_QUERY
 #undef RENDER_HARDWARE_INTERFACE_CREATE
 #undef RENDER_HARDWARE_INTERFACE_OP
 
-private:
+  private:
     void abortBatch() noexcept override;
     void pixels(const PixelBufferDescriptor&, bool upload);
     resource::DeviceLease lease_;

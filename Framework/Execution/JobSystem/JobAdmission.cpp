@@ -1,4 +1,5 @@
 #include "JobAdmission.hpp"
+
 #include <algorithm>
 #include <stdexcept>
 
@@ -7,8 +8,9 @@ namespace heisenberg {
 JobAdmission::JobAdmission(tf::Executor& executor, JobSystemConfig config)
     : executor_(executor), config_(config),
       limits_{config.previewLimit, config.exportLimit, config.backgroundLimit} {
-    if (std::ranges::find(limits_, 0u) != limits_.end())
+    if (std::ranges::find(limits_, 0u) != limits_.end()) {
         throw std::invalid_argument("Job concurrency limits must be positive");
+    }
 }
 
 bool JobAdmission::available(JobCategory category) const {
@@ -18,8 +20,9 @@ bool JobAdmission::available(JobCategory category) const {
 
 JobHandle JobAdmission::submit(JobSubmission submission) {
     if (static_cast<unsigned>(submission.category) >= limits_.size() ||
-        bool(submission.post) != bool(submission.onComplete))
+        bool(submission.post) != bool(submission.onComplete)) {
         throw std::invalid_argument("Invalid job category or incomplete callback pair");
+    }
 
     auto batch = std::make_shared<Batch>(std::move(submission));
     batch->state->cancel = [owner = weak_from_this(), weak = std::weak_ptr(batch)] {
@@ -57,16 +60,18 @@ void JobAdmission::execute(const BatchPtr& batch) {
     std::exception_ptr error;
     try {
         // corun lets the worker execute ready nodes and propagates graph failures.
-        if (!batch->job.stopToken().stop_requested())
+        if (!batch->job.stopToken().stop_requested()) {
             executor_.corun(batch->job.graph);
+        }
     } catch (...) {
         error = std::current_exception();
     }
 
     {
         std::lock_guard lock(mutex_);
-        batch->state->status = error ? JobStatus::Failed :
-            batch->cancelling ? JobStatus::Cancelled : JobStatus::Succeeded;
+        batch->state->status = error               ? JobStatus::Failed
+                               : batch->cancelling ? JobStatus::Cancelled
+                                                   : JobStatus::Succeeded;
         --active_[static_cast<unsigned>(batch->job.category)];
         // Only this category gained a slot. Preserve FIFO within each category.
         auto next = std::ranges::find_if(waiting_, [&](const BatchPtr& other) {
@@ -86,8 +91,9 @@ bool JobAdmission::cancel(const BatchPtr& batch) {
         std::lock_guard lock(mutex_);
         const auto status = batch->state->status.load();
         queued = status == JobStatus::Queued;
-        if (batch->cancelling || (!queued && status != JobStatus::Running))
+        if (batch->cancelling || (!queued && status != JobStatus::Running)) {
             return false;
+        }
         batch->cancelling = true;
         if (queued) {
             std::erase(waiting_, batch);
@@ -95,8 +101,9 @@ bool JobAdmission::cancel(const BatchPtr& batch) {
         }
     }
     batch->job.stop_.request_stop();
-    if (queued)
+    if (queued) {
         publish(batch);
+    }
     return true;
 }
 
@@ -105,16 +112,15 @@ void JobAdmission::publish(const BatchPtr& batch, std::exception_ptr error) {
     batch->state->promise.set_value(result);
     if (batch->job.post) {
         try {
-            batch->job.post([callback = std::move(batch->job.onComplete), result] {
-                callback(result);
-            });
+            batch->job.post([callback = std::move(batch->job.onComplete), result] { callback(result); });
         } catch (...) {
             // A broken dispatcher cannot invalidate the result or strand drain().
         }
     }
     std::lock_guard lock(mutex_);
-    if (--outstanding_ == 0)
+    if (--outstanding_ == 0) {
         drained_.notify_all();
+    }
 }
 
 void JobAdmission::stopAccepting() {

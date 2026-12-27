@@ -1,5 +1,7 @@
 #pragma once
-#include "../GraphResources/GraphResourceHandle.hpp"
+
+#include <RenderEngine/RenderGraph/GraphResources/GraphResourceHandle.hpp>
+
 #include <vector>
 
 namespace heisenberg::RenderGraph {

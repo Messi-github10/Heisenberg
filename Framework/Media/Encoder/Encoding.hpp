@@ -34,12 +34,16 @@ enum class InputAcceptance {
 };
 
 class EncodingError : public std::runtime_error {
-public:
+  public:
     // The two-argument form remains source-compatible with existing callers.
-    explicit EncodingError(const std::string& message, int code = 0,
-                           NativeOperation operation = NativeOperation::Unknown,
-                           InputAcceptance inputAcceptance = InputAcceptance::NotApplicable)
+    explicit EncodingError(
+        const std::string& message,
+        int code = 0,
+        NativeOperation operation = NativeOperation::Unknown,
+        InputAcceptance inputAcceptance = InputAcceptance::NotApplicable
+    )
         : std::runtime_error(message), code(code), operation(operation), inputAcceptance(inputAcceptance) {}
+
     int code;
     NativeOperation operation;
     InputAcceptance inputAcceptance;
@@ -47,7 +51,7 @@ public:
 
 // Owns a complete AVPacket including side data. Timestamps remain in timeBase().
 class EncodedPacket {
-public:
+  public:
     EncodedPacket(const AVPacket& packet, AVRational timeBase);
     ~EncodedPacket();
     EncodedPacket(EncodedPacket&&) noexcept;
@@ -56,16 +60,18 @@ public:
     EncodedPacket& operator=(const EncodedPacket&) = delete;
     const AVPacket* native() const noexcept;
     AVRational timeBase() const noexcept;
-private:
+
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
 using EncodedPackets = std::vector<EncodedPacket>;
 
 // Deep copies extradata, channel layout and all coded side data; never maps via
 // Common/Codec.hpp. A snapshot is independent of the encoder's lifetime.
 class CodecParameters {
-public:
+  public:
     explicit CodecParameters(const AVCodecContext& context);
     explicit CodecParameters(const AVCodecParameters& parameters);
     ~CodecParameters();
@@ -74,7 +80,8 @@ public:
     CodecParameters(CodecParameters&&) noexcept;
     CodecParameters& operator=(CodecParameters&&) noexcept;
     const AVCodecParameters* native() const noexcept;
-private:
+
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

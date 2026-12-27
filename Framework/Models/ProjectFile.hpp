@@ -2,6 +2,7 @@
 
 #include "Timeline.hpp"
 #include "ColorSettings.hpp"
+
 #include <unordered_map>
 
 namespace heisenberg {

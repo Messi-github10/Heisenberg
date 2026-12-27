@@ -1,6 +1,7 @@
 #include "DecoderSessionPool.hpp"
 #include "MediaSourceFactory.hpp"
 #include "AudioStreamState.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cerrno>
@@ -8,34 +9,52 @@
 namespace heisenberg::media_source {
 
 MediaResult<SessionLease> DecoderSessionPool::borrow(
-    const SourceConfig& config, const Context& context, std::optional<MediaTime> target) {
-    if (context.stopped()) return {Status::Cancelled};
+    const SourceConfig& config,
+    const Context& context,
+    std::optional<MediaTime> target
+) {
+    if (context.stopped()) {
+        return {Status::Cancelled};
+    }
     for (const auto& failed : unavailable_) {
-        if (failed.config != config) continue;
+        if (failed.config != config) {
+            continue;
+        }
         const auto& error = failed.result;
         return {error.status, {}, error.error, error.reason, error.code};
     }
     const auto now = std::chrono::steady_clock::now();
     for (auto it = entries_.begin(); it != entries_.end();) {
         const bool expired = now - it->used > std::chrono::seconds(60);
-        const bool stale = it->config.hardware && config.hardware &&
-                           it->config.deviceGeneration != config.deviceGeneration;
+        const bool stale =
+            it->config.hardware && config.hardware && it->config.deviceGeneration != config.deviceGeneration;
         if ((expired || stale) && it->source.use_count() == 1 && it->source->info().seekable) {
             retired_ += it->source->statistics();
             it = entries_.erase(it);
-        } else ++it;
+        } else {
+            ++it;
+        }
     }
     auto best = entries_.end();
     double distance = 0;
     for (auto it = entries_.begin(); it != entries_.end(); ++it) {
-        const bool videoCompatible = target && !it->source->info().sharedInput && sameVideoInput(it->config, config);
+        const bool videoCompatible =
+            target && !it->source->info().sharedInput && sameVideoInput(it->config, config);
         if (!videoCompatible && it->config != config) {
-            if (it->config.path == config.path && !it->source->info().seekable)
-                return {Status::Failure, {}, "Cannot reopen a live input for a different stream", Reason::Unreachable};
+            if (it->config.path == config.path && !it->source->info().seekable) {
+                return {
+                    Status::Failure,
+                    {},
+                    "Cannot reopen a live input for a different stream",
+                    Reason::Unreachable
+                };
+            }
             continue;
         }
         if (it->source.use_count() != 1) {
-            if (!it->source->info().seekable) return {Status::Failure, {}, "Live input busy", Reason::Resource};
+            if (!it->source->info().seekable) {
+                return {Status::Failure, {}, "Live input busy", Reason::Resource};
+            }
             continue;
         }
         double cost = 0;
@@ -55,13 +74,17 @@ MediaResult<SessionLease> DecoderSessionPool::borrow(
             auto idle = std::find_if(entries_.rbegin(), entries_.rend(), [](const Entry& e) {
                 return e.source.use_count() == 1 && e.source->info().seekable;
             });
-            if (idle == entries_.rend()) return false;
+            if (idle == entries_.rend()) {
+                return false;
+            }
             retired_ += idle->source->statistics();
             entries_.erase(std::prev(idle.base()));
             return true;
         };
         while (entries_.size() >= capacity) {
-            if (!evictIdle()) return {Status::Failure, {}, "No idle decoder slot", Reason::Resource};
+            if (!evictIdle()) {
+                return {Status::Failure, {}, "No idle decoder slot", Reason::Resource};
+            }
         }
         auto source = createMediaSource();
         auto result = source->open(config, context);
@@ -78,7 +101,9 @@ MediaResult<SessionLease> DecoderSessionPool::borrow(
             if (result.status == Status::Failure &&
                 (result.reason == Reason::MissingStream || result.code == AVERROR(ENOENT))) {
                 unavailable_.push_front({config, result});
-                if (unavailable_.size() > 64) unavailable_.pop_back();
+                if (unavailable_.size() > 64) {
+                    unavailable_.pop_back();
+                }
             }
             return {result.status, {}, result.error, result.reason, result.code};
         }
@@ -96,29 +121,40 @@ void DecoderSessionPool::retain(const std::vector<SourceConfig>& compatible) {
     unavailable_.clear();
     for (auto it = entries_.begin(); it != entries_.end();) {
         const auto& key = it->config;
-        if (key.version && (!key.fileVersion || key.fileVersion == localVersion(key.path)) && std::any_of(compatible.begin(), compatible.end(), [&](const auto& candidate) {
-                return candidate == it->config || (!it->source->info().sharedInput &&
-                    sameVideoInput(it->config, candidate));
+        if (key.version && (!key.fileVersion || key.fileVersion == localVersion(key.path)) &&
+            std::any_of(compatible.begin(), compatible.end(), [&](const auto& candidate) {
+                return candidate == it->config ||
+                       (!it->source->info().sharedInput && sameVideoInput(it->config, candidate));
             })) {
             ++it;
             continue;
         }
-        if (it->source.use_count() == 1) retired_ += it->source->statistics();
+        if (it->source.use_count() == 1) {
+            retired_ += it->source->statistics();
+        }
         it = entries_.erase(it);
     }
     while (entries_.size() > capacity) {
-        if (entries_.back().source.use_count() == 1) retired_ += entries_.back().source->statistics();
+        if (entries_.back().source.use_count() == 1) {
+            retired_ += entries_.back().source->statistics();
+        }
         entries_.pop_back();
     }
 }
 
 void DecoderSessionPool::releasePictures() {
-    for (auto& entry : entries_) if (entry.source.use_count() == 1) entry.source->releasePicture();
+    for (auto& entry : entries_) {
+        if (entry.source.use_count() == 1) {
+            entry.source->releasePicture();
+        }
+    }
 }
 
 Statistics DecoderSessionPool::statistics() const {
     auto stats = retired_;
-    for (auto& entry : entries_) stats += entry.source->statistics();
+    for (auto& entry : entries_) {
+        stats += entry.source->statistics();
+    }
     return stats;
 }
 

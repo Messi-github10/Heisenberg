@@ -1,6 +1,9 @@
 #pragma once
+
 #include "CircularBuffer.hpp"
+
 #include <Resources/Interface/CallbackHandler.hpp>
+
 #include <mutex>
 #include <condition_variable>
 #include <deque>
@@ -10,22 +13,31 @@
 namespace heisenberg::RenderHardwareInterface {
 
 class CommandBufferQueue {
-public:
+  public:
     struct Batch {
         CommandRange range;
         uint64_t point;
         std::promise<void> promise;
         CallbackHandler callback;
     };
+
     explicit CommandBufferQueue(size_t capacity) : ring_(capacity) {}
+
     Completion publish(CommandStream&, CallbackHandler = {});
     std::optional<Batch> wait();
-    auto parts(const Batch& batch) { return ring_.split(batch.range); }
+
+    auto parts(const Batch& batch) {
+        return ring_.split(batch.range);
+    }
+
     void release(const Batch&);
     void close();
-    bool closed() const { return closed_.load(); }
 
-private:
+    bool closed() const {
+        return closed_.load();
+    }
+
+  private:
     CircularBuffer ring_;
     std::mutex mutex_;
     std::condition_variable changed_;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ColorConfiguration.hpp"
+
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImage.hpp>
 
 namespace heisenberg::renderer::color {
@@ -11,7 +12,7 @@ struct ColorGpuCacheStats {
 };
 
 class ColorGpuPass {
-public:
+  public:
     explicit ColorGpuPass(vulkan::VulkanImageContext context);
     ~ColorGpuPass();
     ColorGpuPass(const ColorGpuPass&) = delete;
@@ -19,33 +20,43 @@ public:
 
     void setCancellation(std::function<bool()> cancellation);
     ColorGpuCacheStats cacheStats() const;
-    vulkan::VulkanSyncPoint execute(const GpuProgram& program,
+    vulkan::VulkanSyncPoint execute(
+        const GpuProgram& program,
         const vulkan::VulkanImageRef& input,
-        const vulkan::VulkanImageRef& output);
+        const vulkan::VulkanImageRef& output
+    );
 
-private:
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
 
 class ColorPipeline final : public ColorConfiguration {
-public:
+  public:
     explicit ColorPipeline(vulkan::VulkanImageContext context, const std::string& configId = kConfigId);
     ColorPipeline();
     ~ColorPipeline();
     ColorPipeline(const ColorPipeline&) = delete;
     ColorPipeline& operator=(const ColorPipeline&) = delete;
-    
-    void setCancellation(std::function<bool()> cancellation);
-    vulkan::VulkanSyncPoint executeSpace(const vulkan::VulkanImageRef& input,
-        const vulkan::VulkanImageRef& output,
-        const std::string& source, const std::string& destination, std::string* error = nullptr);
-    vulkan::VulkanSyncPoint executeDisplay(const vulkan::VulkanImageRef& input,
-        const vulkan::VulkanImageRef& output, const std::string& source = kWorkingSpace,
-        const std::string& display = kPreviewDisplay, const std::string& view = kOutputView,
-        std::string* error = nullptr);
 
-private:
+    void setCancellation(std::function<bool()> cancellation);
+    vulkan::VulkanSyncPoint executeSpace(
+        const vulkan::VulkanImageRef& input,
+        const vulkan::VulkanImageRef& output,
+        const std::string& source,
+        const std::string& destination,
+        std::string* error = nullptr
+    );
+    vulkan::VulkanSyncPoint executeDisplay(
+        const vulkan::VulkanImageRef& input,
+        const vulkan::VulkanImageRef& output,
+        const std::string& source = kWorkingSpace,
+        const std::string& display = kPreviewDisplay,
+        const std::string& view = kOutputView,
+        std::string* error = nullptr
+    );
+
+  private:
     std::unique_ptr<ColorGpuPass> gpu_;
 };
 

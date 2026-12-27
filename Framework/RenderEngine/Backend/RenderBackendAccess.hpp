@@ -13,7 +13,8 @@ struct ID3D11DeviceContext;
 namespace heisenberg::renderer {
 
 struct RenderBackendAccess {
-    static bool initialize(RenderEngine&, pl_gpu, pl_vulkan, ID3D11Device*, ID3D11DeviceContext*, std::string*);
+    static bool
+    initialize(RenderEngine&, pl_gpu, pl_vulkan, ID3D11Device*, ID3D11DeviceContext*, std::string*);
 };
 
-}
+} // namespace heisenberg::renderer

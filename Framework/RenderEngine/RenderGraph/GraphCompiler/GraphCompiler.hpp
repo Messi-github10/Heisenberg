@@ -1,4 +1,5 @@
 #pragma once
+
 #include "CompiledRenderGraph.hpp"
 
 namespace heisenberg::RenderGraph {
@@ -8,6 +9,7 @@ struct GraphError : std::invalid_argument {
     PassId pass;
     NodeId resource;
 };
+
 struct GraphCompiler {
     static GraphPlan compile(const DependencyGraph&);
 };

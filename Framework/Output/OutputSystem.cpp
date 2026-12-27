@@ -10,4 +10,4 @@ std::unique_ptr<IAudioOutput> OutputSystem::createAudioOutput() {
 std::unique_ptr<IVideoOutput> OutputSystem::createVideoOutput() {
     return std::make_unique<VideoOutput>();
 }
-}
+} // namespace heisenberg::output

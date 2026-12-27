@@ -8,7 +8,9 @@ void DriverBase::consume(CommandBufferQueue& queue) {
         if (!failure) {
             try {
                 begin(batch->point);
-                for (auto part : queue.parts(*batch)) CommandStream::replay(*this, part);
+                for (auto part : queue.parts(*batch)) {
+                    CommandStream::replay(*this, part);
+                }
             } catch (...) {
                 failure = std::current_exception();
                 queue.close();
@@ -22,7 +24,10 @@ void DriverBase::consume(CommandBufferQueue& queue) {
             try {
                 submitBatch();
                 if (batch->callback.submitted) {
-                    try { batch->callback.submitted(); } catch (...) {}
+                    try {
+                        batch->callback.submitted();
+                    } catch (...) {
+                    }
                 }
                 finish();
             } catch (...) {
@@ -31,8 +36,11 @@ void DriverBase::consume(CommandBufferQueue& queue) {
                 abortBatch();
             }
         }
-        if (failure) batch->promise.set_exception(failure);
-        else batch->promise.set_value();
+        if (failure) {
+            batch->promise.set_exception(failure);
+        } else {
+            batch->promise.set_value();
+        }
         auto& callback = batch->callback;
         if (callback.post) {
             try {

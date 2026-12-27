@@ -1,11 +1,15 @@
 #pragma once
-#include "../Budget/ResourceBudget.hpp"
+
+#include <Resources/Budget/ResourceBudget.hpp>
+
 #include <span>
+
 namespace heisenberg::resource {
 struct CpuRequest {
     size_t bytes{}, alignment = 64, padding{};
     bool zero{}, direct{};
 };
+
 class CpuBuffer {
     friend class CpuBufferPool;
     std::shared_ptr<std::byte> data_;
@@ -19,6 +23,7 @@ class CpuBuffer {
     std::span<std::byte> writable();
     std::shared_ptr<const std::byte> slice(size_t offset, size_t length) const;
 };
+
 class CpuBufferPool {
     struct State;
     std::shared_ptr<State> state_;

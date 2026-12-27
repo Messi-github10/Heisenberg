@@ -7,11 +7,14 @@
 #include <Media/Decoder/IDecoder.hpp>
 
 namespace heisenberg {
-namespace resource { class DeviceLease; }
+namespace resource {
+class DeviceLease;
+}
+
 namespace decoder {
 
 class D3D11Decoder final : public IDecoder {
-public:
+  public:
     static bool supports(const Stream&);
     explicit D3D11Decoder(resource::DeviceLease);
     ~D3D11Decoder() override;
@@ -35,7 +38,7 @@ public:
     bool isHardware() const override;
     int outputPixelFormat() const override;
 
-private:
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

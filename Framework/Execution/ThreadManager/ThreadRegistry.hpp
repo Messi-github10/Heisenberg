@@ -1,5 +1,7 @@
 #pragma once
-#include "../DedicatedThread/DedicatedThread.hpp"
+
+#include <Execution/DedicatedThread/DedicatedThread.hpp>
+
 #include <compare>
 #include <cstdint>
 #include <map>
@@ -36,6 +38,7 @@ class ThreadRegistry {
         std::string name;
         std::unique_ptr<DedicatedThread> thread;
     };
+
     mutable std::mutex mutex_;
     std::map<ThreadKey, Record> records_;
 };

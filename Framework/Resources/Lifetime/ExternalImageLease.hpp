@@ -1,4 +1,5 @@
 #pragma once
+
 #include <cstdint>
 #include <mutex>
 #include <compare>
@@ -11,14 +12,21 @@ struct LoanId {
 };
 
 class ExternalImageLease {
-public:
+  public:
     ExternalImageLease(LoanId id, uint64_t ready);
     bool claim(LoanId id);
     void submitted(uint64_t point);
     bool release(LoanId id, uint64_t completed);
-    LoanId id() const { return id_; }
-    uint64_t ready() const { return ready_; }
-private:
+
+    LoanId id() const {
+        return id_;
+    }
+
+    uint64_t ready() const {
+        return ready_;
+    }
+
+  private:
     const LoanId id_;
     const uint64_t ready_;
     std::mutex mutex_;

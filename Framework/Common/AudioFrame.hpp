@@ -5,6 +5,7 @@
 #pragma once
 
 #include "AudioSpec.hpp"
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -13,13 +14,13 @@
 namespace heisenberg {
 
 class AudioFrame {
-public:
-    AudioFrame()  = default;
+  public:
+    AudioFrame() = default;
     ~AudioFrame() = default;
 
-    AudioFrame(const AudioFrame&)            = default;
+    AudioFrame(const AudioFrame&) = default;
     AudioFrame& operator=(const AudioFrame&) = default;
-    AudioFrame(AudioFrame&&) noexcept        = default;
+    AudioFrame(AudioFrame&&) noexcept = default;
     AudioFrame& operator=(AudioFrame&&) noexcept = default;
 
     const AudioSpec& spec() const {
@@ -34,6 +35,7 @@ public:
     int64_t position() const {
         return position_;
     }
+
     bool hasPosition() const {
         return positionKnown_;
     }
@@ -80,7 +82,9 @@ public:
     }
 
     // 缓冲区的字节总数
-    size_t capacityBytes() const { return data_.capacity() * sizeof(float); }
+    size_t capacityBytes() const {
+        return data_.capacity() * sizeof(float);
+    }
 
     int bytes() const {
         return totalFloats() * static_cast<int>(sizeof(float));
@@ -140,18 +144,20 @@ public:
     void reset() {
         data_.clear();
         data_.shrink_to_fit();
-        samples_  = 0;
+        samples_ = 0;
         position_ = -1;
         positionKnown_ = false;
     }
 
     /// 将另一帧的平面音频数据拷贝到当前帧
     void copyFrom(const AudioFrame& src, int count, int srcStart = 0, int dstStart = 0) {
-        if (src.spec_.channels != spec_.channels) return;
+        if (src.spec_.channels != spec_.channels) {
+            return;
+        }
 
         for (int c = 0; c < spec_.channels; ++c) {
             const float* srcPtr = src.channelRo(c) + srcStart;
-            float*       dstPtr = channelRw(c) + dstStart;
+            float* dstPtr = channelRw(c) + dstStart;
             std::memcpy(dstPtr, srcPtr, static_cast<size_t>(count) * sizeof(float));
         }
     }
@@ -165,7 +171,7 @@ public:
         }
     }
 
-private:
+  private:
     std::vector<float> data_;
     AudioSpec spec_;
     int samples_ = 0;

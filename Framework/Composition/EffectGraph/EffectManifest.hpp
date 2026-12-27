@@ -1,5 +1,7 @@
 #pragma once
+
 #include "EffectGraph.hpp"
+
 #include <filesystem>
 #include <array>
 
@@ -22,24 +24,29 @@ struct EffectDefinition {
     std::vector<ImageBinding> inputs, extras;
     int32_t outputs = 0;
     std::vector<EffectField> fields;
-    std::vector<std::array<int32_t,2>> directions;
+    std::vector<std::array<int32_t, 2>> directions;
     uint32_t uniformSize = 0, width = 0, height = 0;
     bool resize = false, identityLut = false, clear = false;
     uint32_t readbackSize = 0, readbackSlot = 0;
     std::string resources;
     EffectParameter defaults() const;
     bool accepts(const EffectParameter&) const;
-    std::vector<std::byte> pack(const EffectParameter&, std::array<int32_t,2>) const;
+    std::vector<std::byte> pack(const EffectParameter&, std::array<int32_t, 2>) const;
 };
 
 class EffectManifest {
-public:
+  public:
     explicit EffectManifest(const std::filesystem::path&);
     std::shared_ptr<const EffectDefinition> find(const std::string&) const;
-    const auto& definitions() const { return entries_; }
+
+    const auto& definitions() const {
+        return entries_;
+    }
+
     static std::filesystem::path installed();
-private:
-    std::unordered_map<std::string,std::shared_ptr<const EffectDefinition>> entries_;
+
+  private:
+    std::unordered_map<std::string, std::shared_ptr<const EffectDefinition>> entries_;
 };
 
 } // namespace heisenberg::effects

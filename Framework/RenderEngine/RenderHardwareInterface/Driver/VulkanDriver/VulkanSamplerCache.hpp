@@ -1,6 +1,9 @@
 #pragma once
+
 #include "VulkanSync.hpp"
-#include "../../DriverApi/SamplerDescriptor.hpp"
+
+#include <RenderEngine/RenderHardwareInterface/DriverApi/SamplerDescriptor.hpp>
+
 #include <memory>
 #include <map>
 
@@ -12,10 +15,12 @@ struct VulkanSampler {
     SamplerDescriptor desc;
     ~VulkanSampler();
 };
+
 class VulkanSamplerCache {
-public:
+  public:
     std::shared_ptr<VulkanSampler> get(VkDevice, SamplerDescriptor);
-private:
+
+  private:
     std::map<SamplerDescriptor, std::weak_ptr<VulkanSampler>> entries_;
 };
 

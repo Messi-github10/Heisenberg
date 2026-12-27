@@ -1,12 +1,14 @@
 #pragma once
+
 #include "ExportTypes.hpp"
 #include "Configuration/ExportPreflight.hpp"
+
 #include <future>
 
 namespace heisenberg {
 // Single use. The value snapshot and all callbacks are owned by this session.
 class ExportSession {
-public:
+  public:
     explicit ExportSession(ExportSessionConfig config, ExportCallbacks callbacks = {});
     ~ExportSession();
     ExportSession(const ExportSession&) = delete;
@@ -24,7 +26,7 @@ public:
     ExportResult result() const;
     bool onWorker() const;
 
-private:
+  private:
     struct Impl;
     std::shared_ptr<Impl> impl_;
 };

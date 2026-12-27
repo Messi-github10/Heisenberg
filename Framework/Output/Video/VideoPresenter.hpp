@@ -2,6 +2,7 @@
 
 #include <Common/NonCopy.hpp>
 #include <RenderEngine/RenderedFrame.hpp>
+
 #include <functional>
 #include <memory>
 
@@ -10,7 +11,10 @@ extern "C" {
 #include <libplacebo/vulkan.h>
 }
 
-namespace heisenberg::renderer { class PlaceboRenderer; }
+namespace heisenberg::renderer {
+class PlaceboRenderer;
+}
+
 namespace heisenberg::output {
 class SwapChain;
 
@@ -20,16 +24,20 @@ class SwapChain;
 // code values; Colorimetric keeps transfer adaptation. Target remains unmodified.
 // Only SDR sRGB UNORM targets are supported; unknown/HDR/scRGB/implicit-sRGB
 // attachments fail explicitly. No image ownership or synchronization is taken.
-bool blitPresentationFrame(pl_gpu gpu, renderer::PlaceboRenderer& blitter, pl_tex source,
-                           const renderer::ColorOutputRequest& selection,
-                           const pl_swapchain_frame& target,
-                           std::string* error = nullptr);
+bool blitPresentationFrame(
+    pl_gpu gpu,
+    renderer::PlaceboRenderer& blitter,
+    pl_tex source,
+    const renderer::ColorOutputRequest& selection,
+    const pl_swapchain_frame& target,
+    std::string* error = nullptr
+);
 
 // Presentation only. Never uploads decoded frames, executes a effect graph, or
 // reapplies an OCIO view. Transfer adaptation is only between the declared
 // encoded output and the actual supported SDR surface.
 class VideoPresenter : public NonCopy {
-public:
+  public:
     using ResizeCallback = std::function<void(int, int)>;
     using PresentCallback = std::function<void()>;
     VideoPresenter();
@@ -40,7 +48,8 @@ public:
     void setOnResize(ResizeCallback);
     void setOnPresent(PresentCallback);
     void shutdown();
-private:
+
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

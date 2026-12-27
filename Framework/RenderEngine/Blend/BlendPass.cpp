@@ -42,8 +42,13 @@ bool sameSize(const VulkanImageRef& a, const VulkanImageRef& b) {
     return a.extent.width == b.extent.width && a.extent.height == b.extent.height;
 }
 
-void validateImages(const VulkanImageRef& backdrop, const VulkanImageRef& source,
-                    const VulkanImageRef& output, uint32_t queueFamily, bool affine) {
+void validateImages(
+    const VulkanImageRef& backdrop,
+    const VulkanImageRef& source,
+    const VulkanImageRef& output,
+    uint32_t queueFamily,
+    bool affine
+) {
     validateImage(backdrop, queueFamily);
     validateImage(source, queueFamily);
     validateImage(output, queueFamily);
@@ -56,8 +61,8 @@ void validateImages(const VulkanImageRef& backdrop, const VulkanImageRef& source
         throw std::invalid_argument("Aliased blend inputs must use the same layout");
     }
 
-    if (!(output.usage & VK_IMAGE_USAGE_STORAGE_BIT) ||
-        output.image == backdrop.image || output.image == source.image) {
+    if (!(output.usage & VK_IMAGE_USAGE_STORAGE_BIT) || output.image == backdrop.image ||
+        output.image == source.image) {
         throw std::invalid_argument("Blend output must be a separate storage image");
     }
 
@@ -87,20 +92,18 @@ void validateParameters(const BlendParameters& parameters) {
     }
 
     const auto finite = [](float value) { return std::isfinite(value); };
-    if (!std::ranges::all_of(parameters.sourceX, finite) || !std::ranges::all_of(parameters.sourceY, finite)) {
+    if (!std::ranges::all_of(parameters.sourceX, finite) ||
+        !std::ranges::all_of(parameters.sourceY, finite)) {
         throw std::invalid_argument("Blend transform must contain finite values");
     }
 }
 
 Image importInput(FrameGraph& graph, const VulkanImageRef& image) {
     const rhi::TextureDescriptor texture{
-        {image.extent.width, image.extent.height, 1},
-        rhi::Format::RGBA16F,
-        rhi::Usage::Sampled
+        {image.extent.width, image.extent.height, 1}, rhi::Format::RGBA16F, rhi::Usage::Sampled
     };
-    const auto alpha = image.contract.alpha == AlphaMode::premultiplied
-        ? rg::AlphaMode::Premultiplied
-        : rg::AlphaMode::Straight;
+    const auto alpha = image.contract.alpha == AlphaMode::premultiplied ? rg::AlphaMode::Premultiplied
+                                                                        : rg::AlphaMode::Straight;
 
     return graph.input(rhi::borrowSynchronous(image, texture, false), {"ACEScg", alpha});
 }
@@ -130,8 +133,7 @@ struct BlendPass::Impl {
     BlendCacheStats stats;
 };
 
-BlendPass::BlendPass(vulkan::VulkanImageContext context)
-    : impl_(std::make_unique<Impl>(context)) {}
+BlendPass::BlendPass(vulkan::VulkanImageContext context) : impl_(std::make_unique<Impl>(context)) {}
 
 BlendPass::~BlendPass() = default;
 
@@ -149,7 +151,8 @@ vulkan::VulkanSyncPoint BlendPass::execute(
     const vulkan::VulkanImageRef& backdrop,
     const vulkan::VulkanImageRef& source,
     const vulkan::VulkanImageRef& output,
-    const BlendParameters& parameters) {
+    const BlendParameters& parameters
+) {
     std::lock_guard lock(impl_->mutex);
     impl_->checkCancellation();
 
@@ -175,9 +178,8 @@ vulkan::VulkanSyncPoint BlendPass::execute(
 
     impl_->checkCancellation();
     auto done = std::make_shared<vulkan::VulkanSyncPoint>();
-    auto destination = rhi::borrowSynchronous(output, target.texture, true, [done](auto point) {
-        *done = point;
-    });
+    auto destination =
+        rhi::borrowSynchronous(output, target.texture, true, [done](auto point) { *done = point; });
     graph.renderTo(result, std::move(destination));
 
     auto& stats = impl_->stats;

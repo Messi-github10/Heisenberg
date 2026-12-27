@@ -1,12 +1,15 @@
 #pragma once
+
 #include "RingBufferTracker.hpp"
+
 #include <Resources/Interface/IResourceBackend.hpp>
+
 #include <optional>
 
 namespace heisenberg::resource::gpu {
 
 class RingBuffer {
-public:
+  public:
     RingBuffer(IResourceBackend&, uint64_t capacity, hw::Usage usage);
     RingBuffer(const RingBuffer&) = delete;
     RingBuffer& operator=(const RingBuffer&) = delete;
@@ -16,7 +19,8 @@ public:
     void cancel(BufferSlice);
     void collect();
     void close();
-private:
+
+  private:
     IResourceBackend& api_;
     hw::Buffer buffer_;
     RingBufferTracker tracker_;

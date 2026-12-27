@@ -25,7 +25,7 @@ struct BlendCacheStats {
 };
 
 class BlendPass {
-public:
+  public:
     explicit BlendPass(vulkan::VulkanImageContext context);
     ~BlendPass();
 
@@ -39,9 +39,10 @@ public:
         const vulkan::VulkanImageRef& backdrop,
         const vulkan::VulkanImageRef& source,
         const vulkan::VulkanImageRef& output,
-        const BlendParameters& parameters = {});
+        const BlendParameters& parameters = {}
+    );
 
-private:
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

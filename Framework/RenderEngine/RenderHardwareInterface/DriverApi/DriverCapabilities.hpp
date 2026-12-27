@@ -1,11 +1,19 @@
 #pragma once
+
 #include <Resources/Interface/DriverTypes.hpp>
+
 #include <string>
+
 #include <Resources/Monitor/AllocationStats.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 
-struct FormatSupport { Format format; Usage usage; bool linearFilter; };
+struct FormatSupport {
+    Format format;
+    Usage usage;
+    bool linearFilter;
+};
+
 struct DriverCapabilities {
     std::string device;
     bool timelineSemaphore = false;

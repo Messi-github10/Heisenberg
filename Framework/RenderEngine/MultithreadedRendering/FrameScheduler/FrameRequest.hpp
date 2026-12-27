@@ -1,10 +1,12 @@
 #pragma once
-#include "../RenderSnapshot/RenderSnapshot.hpp"
-#include "../FramePipeline/FrameCompletion.hpp"
+
+#include <RenderEngine/MultithreadedRendering/RenderSnapshot/RenderSnapshot.hpp>
+#include <RenderEngine/MultithreadedRendering/FramePipeline/FrameCompletion.hpp>
 
 namespace heisenberg::MultithreadedRendering {
 
 using MediaTime = std::chrono::microseconds;
+
 struct FrameRequest {
     Snapshot snapshot;
     Receiver receive;

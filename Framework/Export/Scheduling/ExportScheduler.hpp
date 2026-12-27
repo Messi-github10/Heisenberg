@@ -40,7 +40,7 @@ struct ExportWork {
 };
 
 class ExportScheduler {
-public:
+  public:
     explicit ExportScheduler(ExportSchedulerConfig = {});
     ~ExportScheduler();
     ExportScheduler(const ExportScheduler&) = delete;
@@ -52,7 +52,7 @@ public:
     ExportSchedulerReport report() const;
     void shutdown();
 
-private:
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

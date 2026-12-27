@@ -1,5 +1,7 @@
 #pragma once
+
 #include "ThreadEntry.hpp"
+
 #include <exception>
 #include <mutex>
 #include <thread>
@@ -15,7 +17,7 @@ struct ThreadStatus {
 };
 
 class DedicatedThread {
-public:
+  public:
     explicit DedicatedThread(ThreadEntry entry);
     ~DedicatedThread();
 
@@ -27,7 +29,7 @@ public:
     bool isCurrentThread() const;
     ThreadStatus status() const;
 
-private:
+  private:
     void execute(std::stop_token token);
     void recordFailure();
 

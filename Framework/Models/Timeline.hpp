@@ -2,6 +2,7 @@
 
 #include "Clip.hpp"
 #include "TimelineSettings.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -72,6 +73,7 @@ struct Timeline {
 };
 
 enum class CompatibilityLevel { Supported, Warning, Unsupported };
+
 struct ProjectCompatibility {
     CompatibilityLevel level = CompatibilityLevel::Supported;
     std::vector<std::string> messages;

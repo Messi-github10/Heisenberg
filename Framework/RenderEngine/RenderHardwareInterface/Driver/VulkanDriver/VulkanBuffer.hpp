@@ -1,4 +1,5 @@
 #pragma once
+
 #include <Resources/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
 #include <Resources/Interface/BufferDescriptor.hpp>
 

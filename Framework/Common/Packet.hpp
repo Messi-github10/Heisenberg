@@ -21,23 +21,25 @@ struct PacketSideData {
 };
 
 class Packet {
-public:
+  public:
     Packet() = default;
     ~Packet() = default;
 
-    explicit Packet(size_t size) { resize(size); }
+    explicit Packet(size_t size) {
+        resize(size);
+    }
 
-    Packet(const Packet &) = default;
-    Packet &operator=(const Packet &) = default;
+    Packet(const Packet&) = default;
+    Packet& operator=(const Packet&) = default;
 
-    Packet(Packet &&) noexcept = default;
-    Packet &operator=(Packet &&) noexcept = default;
+    Packet(Packet&&) noexcept = default;
+    Packet& operator=(Packet&&) noexcept = default;
 
-    uint8_t *data() {
+    uint8_t* data() {
         return data_.data();
     }
 
-    const uint8_t *data() const {
+    const uint8_t* data() const {
         return data_.data();
     }
 
@@ -50,15 +52,21 @@ public:
     }
 
     void resize(size_t n) {
-        if (!n) return clear();
-        if (n > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) throw std::length_error("Packet too large");
+        if (!n) {
+            return clear();
+        }
+        if (n > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) {
+            throw std::length_error("Packet too large");
+        }
         data_.resize(n + AV_INPUT_BUFFER_PADDING_SIZE);
         // FFmpeg bitstream readers may read beyond the logical payload.
         std::fill_n(data_.data() + n, AV_INPUT_BUFFER_PADDING_SIZE, uint8_t{});
     }
 
     void reserve(size_t n) {
-        if (n > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) throw std::length_error("Packet too large");
+        if (n > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) {
+            throw std::length_error("Packet too large");
+        }
         data_.reserve(n + AV_INPUT_BUFFER_PADDING_SIZE);
     }
 
@@ -79,7 +87,7 @@ public:
     int64_t filePos = -1;
     std::vector<PacketSideData> sideData;
 
-private:
+  private:
     std::vector<uint8_t> data_;
 };
 

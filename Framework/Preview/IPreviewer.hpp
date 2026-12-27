@@ -2,6 +2,7 @@
 
 #include <Preview/VideoEngine.hpp>
 #include <Composition/EffectGraph/EffectGraph.hpp>
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -14,24 +15,34 @@ struct Timeline;
 class MediaManifest;
 
 class IPreviewer {
-public:
+  public:
     using State = VideoEngine::State;
     using Task = VideoEngine::Task;
     using TaskDispatcher = VideoEngine::TaskDispatcher;
 
     class Listener {
-    public:
+      public:
         virtual ~Listener() = default;
+
         virtual void onStateChanged(State /*state*/) {}
+
         virtual void onPositionChanged(double /*seconds*/) {}
+
         virtual void onFramePresented(double /*seconds*/) {}
+
         virtual void onDurationChanged(double /*seconds*/) {}
+
         virtual void onEndOfStream() {}
+
         virtual void onOpenFailed(const std::string& /*reason*/) {}
+
         virtual void onEffectGraphChanged(const std::string& /*path*/) {}
+
         virtual void onEffectGraphFailed(const std::string& /*message*/) {}
+
         // Diagnostics describe a usable frame, e.g. an assumed input color space.
         virtual void onRenderDiagnostic(const std::string& /*message*/) {}
+
         virtual void onRenderFailed(const std::string& /*message*/) {}
     };
 
@@ -47,11 +58,11 @@ public:
     virtual void detachWindow() = 0;
     virtual void resize(int w, int h) = 0;
     virtual void open(const std::string& path) = 0;
-    virtual void openSource(const std::string& path, const ColorSettings& colorSettings,
-                            const std::string& mediaRef) = 0;
+    virtual void
+    openSource(const std::string& path, const ColorSettings& colorSettings, const std::string& mediaRef) = 0;
     virtual void openPlaylist(const std::string& path) = 0;
-    virtual void openTimeline(const Timeline& timeline, const MediaManifest& manifest,
-                              const std::string& projectDir) = 0;
+    virtual void
+    openTimeline(const Timeline& timeline, const MediaManifest& manifest, const std::string& projectDir) = 0;
     // The first presented frame belongs to the requested timeline position.
     virtual void openComposition(const CompositionPlan& plan, int64_t initialFrame = 0) = 0;
     virtual void close() = 0;
@@ -68,15 +79,10 @@ public:
     virtual void goToEnd() = 0;
     virtual void setHardwareDecode(bool enabled) = 0;
     virtual void openEffectGraph(const std::string& path) = 0;
-    virtual bool setNodeParameter(uint64_t nodeId,
-                                  const std::string& name,
-                                  float value) = 0;
-    virtual bool setFilterParameter(const std::string& filterId,
-                                    const std::string& name,
-                                    float value) = 0;
-    virtual bool getFilterParameter(const std::string& filterId,
-                                    const std::string& name,
-                                    float& value) const = 0;
+    virtual bool setNodeParameter(uint64_t nodeId, const std::string& name, float value) = 0;
+    virtual bool setFilterParameter(const std::string& filterId, const std::string& name, float value) = 0;
+    virtual bool
+    getFilterParameter(const std::string& filterId, const std::string& name, float& value) const = 0;
     virtual uint64_t findNodeByFilterId(const std::string& filterId) const = 0;
     virtual void shutdown() = 0;
 

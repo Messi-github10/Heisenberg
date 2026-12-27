@@ -1,5 +1,7 @@
 #pragma once
+
 #include "IDecoder.hpp"
+
 #include <Resources/Device/DeviceManager.hpp>
 
 namespace heisenberg::decoder {

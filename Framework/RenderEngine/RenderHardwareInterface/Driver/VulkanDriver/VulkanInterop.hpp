@@ -1,6 +1,8 @@
 #pragma once
+
 #include "VulkanTexture.hpp"
 #include "VulkanCommands.hpp"
+
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImage.hpp>
 #include <Resources/Lifetime/ExternalImageLease.hpp>
 
@@ -18,13 +20,17 @@ struct VulkanImageLease final : ImageLease {
 
 // Synchronous callers retain their own images through completion. An omitted
 // ready point here means the producer has already finished.
-ExternalImage borrowSynchronous(vulkan::VulkanImageRef, TextureDescriptor, bool destination,
-                               std::function<void(vulkan::VulkanSyncPoint)> completed = {});
+ExternalImage borrowSynchronous(
+    vulkan::VulkanImageRef,
+    TextureDescriptor,
+    bool destination,
+    std::function<void(vulkan::VulkanSyncPoint)> completed = {}
+);
 // Caller-owned destination, undefined before the first full-image write.
 // The owner keeps the allocation alive until the returned completion fires.
 ExternalImage borrowDestination(vulkan::VulkanImageRef, TextureDescriptor);
-ExternalImage borrowImage(vulkan::VulkanImageRef, TextureDescriptor,
-                          std::function<void(vulkan::VulkanSyncPoint)> giveBack);
+ExternalImage
+borrowImage(vulkan::VulkanImageRef, TextureDescriptor, std::function<void(vulkan::VulkanSyncPoint)> giveBack);
 std::shared_ptr<VulkanTexture> acquireImage(VulkanCommands&, uint32_t family, const ExternalImage&);
 
 } // namespace heisenberg::RenderHardwareInterface

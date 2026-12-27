@@ -1,4 +1,5 @@
 #include "ProjectSettings.hpp"
+
 #include <Project/VideoProject.hpp>
 
 namespace heisenberg {

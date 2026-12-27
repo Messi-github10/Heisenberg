@@ -1,26 +1,55 @@
 #pragma once
+
 #include "PassNode.hpp"
 #include "ResourceNode.hpp"
 
 namespace heisenberg::RenderGraph {
 
 class DependencyGraph {
-public:
+  public:
     DependencyGraph();
     DependencyGraph(const DependencyGraph&) = delete;
     DependencyGraph(DependencyGraph&&) noexcept = default;
-    const auto& passes() const { return passes_; }
-    const auto& resources() const { return resources_; }
-    const auto& nodes() const { return nodes_; }
-    const auto& outputs() const { return outputs_; }
-    const PassNode& pass(PassId id) const { return passes_.at(id); }
-    const auto& predecessors(PassId id) const { return pass(id).predecessors; }
-    const auto& successors(PassId id) const { return pass(id).successors; }
-    NodeId index(GraphResourceHandle) const;
-    GraphResourceHandle base(uint32_t resource) const { return nodes_.at(versions_.at(resource).front()).handle; }
-    const GraphResourceDesc& desc(NodeId n) const { return resources_.at(nodes_.at(n).handle.id); }
 
-private:
+    const auto& passes() const {
+        return passes_;
+    }
+
+    const auto& resources() const {
+        return resources_;
+    }
+
+    const auto& nodes() const {
+        return nodes_;
+    }
+
+    const auto& outputs() const {
+        return outputs_;
+    }
+
+    const PassNode& pass(PassId id) const {
+        return passes_.at(id);
+    }
+
+    const auto& predecessors(PassId id) const {
+        return pass(id).predecessors;
+    }
+
+    const auto& successors(PassId id) const {
+        return pass(id).successors;
+    }
+
+    NodeId index(GraphResourceHandle) const;
+
+    GraphResourceHandle base(uint32_t resource) const {
+        return nodes_.at(versions_.at(resource).front()).handle;
+    }
+
+    const GraphResourceDesc& desc(NodeId n) const {
+        return resources_.at(nodes_.at(n).handle.id);
+    }
+
+  private:
     friend class GraphBuilder;
     friend class PassBuilder;
     GraphResourceHandle create(GraphResourceDesc);

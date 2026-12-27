@@ -1,4 +1,5 @@
 #include <RenderEngine/RenderHardwareInterface/DriverApi/ProgramLibrary.hpp>
+
 #include <stdexcept>
 #include <span>
 
@@ -49,9 +50,10 @@ struct Kernel {
     std::span<const uint32_t> code;
     uint32_t inputs, bytes;
 };
+
 constexpr Kernel kernels[] = {
-    {"image.copy16",copy16,1,0},
-    {"image.copy32",copy32,1,0},
+    {"image.copy16", copy16, 1, 0},
+    {"image.copy32", copy32, 1, 0},
     {"color.contrast", contrast, 1, 4},
     {"color.saturation", saturation, 1, 4},
     {"blend.layer", compositeKernel, 2, 48},
@@ -64,19 +66,24 @@ constexpr Kernel kernels[] = {
     {"temporal.denoise", denoise, 5, 0},
     {"temporal.denoise.preview", preview, 3, 0}
 };
-}
+} // namespace
 
-std::string_view operatorBackend() { return "Vulkan"; }
+std::string_view operatorBackend() {
+    return "Vulkan";
+}
 
 ProgramDescriptor imageOperatorProgram(std::string_view id) {
     for (const auto& kernel : kernels) {
-        if (kernel.id != id) continue;
+        if (kernel.id != id) {
+            continue;
+        }
         ProgramDescriptor program;
         program.code.assign(kernel.code.begin(), kernel.code.end());
         program.localSize = {8, 8, 1};
         program.pushConstantBytes = kernel.bytes;
-        for (uint32_t i = 0; i < kernel.inputs; ++i)
+        for (uint32_t i = 0; i < kernel.inputs; ++i) {
             program.bindings.push_back({i, BindingType::SampledImage});
+        }
         program.bindings.push_back({kernel.inputs, BindingType::StorageImage});
         validateOperatorProgram(program);
         return program;

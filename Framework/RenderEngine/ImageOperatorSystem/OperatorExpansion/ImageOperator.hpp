@@ -1,7 +1,9 @@
 #pragma once
-#include "../OperatorPreparation/OperatorPreparation.hpp"
-#include "../OperatorRequirements/OperatorRequirements.hpp"
+
+#include <RenderEngine/ImageOperatorSystem/OperatorPreparation/OperatorPreparation.hpp>
+#include <RenderEngine/ImageOperatorSystem/OperatorRequirements/OperatorRequirements.hpp>
 #include <RenderEngine/RenderGraph/GraphExecutor/PassContext.hpp>
+
 #include <span>
 
 namespace heisenberg::ImageOperatorSystem {
@@ -15,13 +17,17 @@ struct ExpansionContext {
     Images inputs; // Port order, then increasing frame offset within each port.
     std::vector<ImageSpec> outputs;
 
-    rg::GraphResourceHandle compute(std::string name, const std::string& program,
-                                    const Images& reads, const ImageSpec& target,
-                                    std::span<const std::byte> constants = {}) const;
+    rg::GraphResourceHandle compute(
+        std::string name,
+        const std::string& program,
+        const Images& reads,
+        const ImageSpec& target,
+        std::span<const std::byte> constants = {}
+    ) const;
 };
 
 class ImageOperator {
-public:
+  public:
     virtual ~ImageOperator() = default;
     virtual const OperatorDefinition& definition() const = 0;
     PreparedOperator prepare(const OperatorInstance&, PreparationContext = {}) const;
@@ -31,9 +37,15 @@ public:
     // The caller marks only final results with GraphBuilder::output.
     Images expand(const PreparedOperator&, const ExpansionContext&) const;
 
-protected:
-    virtual bool isBypass(const ParameterValues&) const { return false; }
-    virtual std::string program(const ParameterValues&, PreparationContext) const { return definition().id; }
+  protected:
+    virtual bool isBypass(const ParameterValues&) const {
+        return false;
+    }
+
+    virtual std::string program(const ParameterValues&, PreparationContext) const {
+        return definition().id;
+    }
+
     virtual Images build(const PreparedOperator&, const ExpansionContext&) const = 0;
 };
 

@@ -1,15 +1,21 @@
 #pragma once
-#include "../RenderCommand/RenderCommand.hpp"
+
+#include <RenderEngine/RenderCommandSystem/RenderCommand/RenderCommand.hpp>
+
 #include <span>
 
 namespace heisenberg::RenderCommandSystem {
 
 class CommandStorage {
-public:
-    std::span<const RenderCommand> commands() const { return commands_; }
+  public:
+    std::span<const RenderCommand> commands() const {
+        return commands_;
+    }
+
     std::span<const hw::Descriptor> bindings(ResourceBindings range) const;
     std::span<const std::byte> parameters(ParameterRange range) const;
-private:
+
+  private:
     friend class CommandList;
     void append(RenderCommand, std::span<const hw::Descriptor>, std::span<const std::byte>);
     void clear();

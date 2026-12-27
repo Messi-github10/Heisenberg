@@ -1,5 +1,7 @@
 #pragma once
-#include "../GraphBuilder/PassDescriptor.hpp"
+
+#include <RenderEngine/RenderGraph/GraphBuilder/PassDescriptor.hpp>
+
 #include <set>
 
 namespace heisenberg::RenderGraph {

@@ -1,4 +1,5 @@
 #pragma once
+
 #include <memory>
 extern "C" {
 #include <miniaudio.h>
@@ -10,4 +11,4 @@ struct AudioEndpoint {
     std::shared_ptr<ma_context> context;
     ma_device_id id;
 };
-}
+} // namespace heisenberg::output

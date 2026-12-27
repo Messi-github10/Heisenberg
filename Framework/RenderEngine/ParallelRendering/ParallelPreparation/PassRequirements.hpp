@@ -1,6 +1,8 @@
 #pragma once
+
 #include <RenderEngine/RenderHardwareInterface/DriverApi/Program.hpp>
 #include <Resources/Interface/Synchronization.hpp>
+
 #include <optional>
 
 namespace heisenberg::ParallelRendering {
@@ -13,11 +15,13 @@ struct ImagePort {
     std::optional<hw::Format> format;
     std::optional<hw::Extent> extent;
 };
+
 struct OperatorDescriptor {
     std::string pipeline;
     std::vector<hw::Binding> layout;
     std::vector<ImagePort> images;
 };
+
 struct ImageRequirement {
     uint32_t slot;
     hw::Format format;
@@ -25,13 +29,19 @@ struct ImageRequirement {
     hw::Access access;
     hw::Usage usage;
 };
+
 struct PassRequirements {
     std::string pipeline;
     std::vector<hw::Binding> layout;
     std::vector<ImageRequirement> images;
     size_t parameterBytes = 0;
-    static PassRequirements extract(const OperatorDescriptor&, hw::Extent input, hw::Extent output,
-                                    hw::Format workingFormat, size_t parameterBytes);
+    static PassRequirements extract(
+        const OperatorDescriptor&,
+        hw::Extent input,
+        hw::Extent output,
+        hw::Format workingFormat,
+        size_t parameterBytes
+    );
 };
 
 } // namespace heisenberg::ParallelRendering

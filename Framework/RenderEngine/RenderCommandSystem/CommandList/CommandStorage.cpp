@@ -1,22 +1,28 @@
 #include "CommandStorage.hpp"
+
 #include <stdexcept>
 
 namespace heisenberg::RenderCommandSystem {
 
 std::span<const hw::Descriptor> CommandStorage::bindings(ResourceBindings r) const {
-    if (r.first > bindings_.size() || r.count > bindings_.size() - r.first)
+    if (r.first > bindings_.size() || r.count > bindings_.size() - r.first) {
         throw std::out_of_range("Command binding table");
+    }
     return std::span(bindings_).subspan(r.first, r.count);
 }
 
 std::span<const std::byte> CommandStorage::parameters(ParameterRange r) const {
-    if (r.offset > parameters_.size() || r.length > parameters_.size() - r.offset)
+    if (r.offset > parameters_.size() || r.length > parameters_.size() - r.offset) {
         throw std::out_of_range("Command parameter snapshot");
+    }
     return std::span(parameters_).subspan(r.offset, r.length);
 }
 
-void CommandStorage::append(RenderCommand command, std::span<const hw::Descriptor> bindings,
-                            std::span<const std::byte> parameters) {
+void CommandStorage::append(
+    RenderCommand command,
+    std::span<const hw::Descriptor> bindings,
+    std::span<const std::byte> parameters
+) {
     auto oldBindings = bindings_.size();
     auto oldBytes = parameters_.size();
     try {

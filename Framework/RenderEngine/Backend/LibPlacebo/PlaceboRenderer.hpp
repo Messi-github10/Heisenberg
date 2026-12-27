@@ -5,6 +5,7 @@
 #pragma once
 
 #include <memory>
+
 #include <Common/NonCopy.hpp>
 
 extern "C" {
@@ -16,17 +17,16 @@ namespace heisenberg {
 namespace renderer {
 
 class PlaceboRenderer : public NonCopy {
-public:
+  public:
     explicit PlaceboRenderer(pl_gpu gpu);
     ~PlaceboRenderer();
 
-    PlaceboRenderer(PlaceboRenderer&&)                 = delete;
-    PlaceboRenderer& operator=(PlaceboRenderer&&)      = delete;
+    PlaceboRenderer(PlaceboRenderer&&) = delete;
+    PlaceboRenderer& operator=(PlaceboRenderer&&) = delete;
 
-    bool render(const pl_frame* image, const pl_frame* target,
-                const pl_render_params* params = nullptr);
+    bool render(const pl_frame* image, const pl_frame* target, const pl_render_params* params = nullptr);
 
-private:
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

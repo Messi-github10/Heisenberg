@@ -1,10 +1,12 @@
 #pragma once
+
 #include "IVideoOutput.hpp"
+
 #include <memory>
 
 namespace heisenberg::output {
 class VideoOutput final : public IVideoOutput {
-public:
+  public:
     VideoOutput();
     ~VideoOutput() override;
     bool attachSurface(void*, int, int, resource::DeviceKey, std::string* error = nullptr) override;
@@ -13,8 +15,8 @@ public:
     void resize(int, int) override;
     bool present(const renderer::RenderedFrame&) override;
 
-private:
+  private:
     struct Surface;
     std::unique_ptr<Surface> surface_;
 };
-}
+} // namespace heisenberg::output

@@ -1,5 +1,7 @@
 #pragma once
-#include "../../OperatorExpansion/ImageOperator.hpp"
+
+#include <RenderEngine/ImageOperatorSystem/OperatorExpansion/ImageOperator.hpp>
+
 #include <array>
 
 namespace heisenberg::ImageOperatorSystem {
@@ -17,10 +19,20 @@ struct LayerMask {
     float radius, feather;
 };
 
-rg::GraphResourceHandle prepareLayer(const ExpansionContext&, rg::GraphResourceHandle source,
-                                     ImageSpec spec, const LayerMask&, uint32_t width, uint32_t height);
-rg::GraphResourceHandle compositeLayer(const ExpansionContext&, rg::GraphResourceHandle canvas,
-                                       rg::GraphResourceHandle layer, const ImageSpec& target,
-                                       const LayerParameters&);
+rg::GraphResourceHandle prepareLayer(
+    const ExpansionContext&,
+    rg::GraphResourceHandle source,
+    ImageSpec spec,
+    const LayerMask&,
+    uint32_t width,
+    uint32_t height
+);
+rg::GraphResourceHandle compositeLayer(
+    const ExpansionContext&,
+    rg::GraphResourceHandle canvas,
+    rg::GraphResourceHandle layer,
+    const ImageSpec& target,
+    const LayerParameters&
+);
 
 } // namespace heisenberg::ImageOperatorSystem

@@ -1,10 +1,11 @@
 #pragma once
+
 #include "MediaSourceTypes.hpp"
 
 namespace heisenberg::media_source {
 
 class IMediaSource {
-public:
+  public:
     virtual ~IMediaSource() = default;
     virtual MediaResult<SourceInfo> open(const SourceConfig&, const Context& = {}) = 0;
     virtual const SourceInfo& info() const = 0;

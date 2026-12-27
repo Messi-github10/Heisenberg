@@ -1,7 +1,9 @@
 #pragma once
+
 #include "DeviceManager.hpp"
-#include "../Budget/ResourceBudget.hpp"
-#include "../Monitor/AllocationStats.hpp"
+
+#include <Resources/Budget/ResourceBudget.hpp>
+#include <Resources/Monitor/AllocationStats.hpp>
 
 namespace heisenberg::resource {
 struct Observation {
@@ -11,7 +13,7 @@ struct Observation {
 
 // One provider per resource service. DeviceManager owns generation leases.
 class IDeviceProvider {
-public:
+  public:
     virtual ~IDeviceProvider() = default;
     virtual std::vector<DeviceInfo> enumerate(bool validation) = 0;
     virtual Native create(const DeviceInfo&, DeviceKey, const ResourceBudget&) = 0;
@@ -21,7 +23,10 @@ public:
     virtual void shutdown() = 0;
     virtual std::optional<resource::gpu::AllocationStats> statistics(const DeviceLease&) const = 0;
     virtual std::vector<Observation> memory(const ResourceBudget&) const = 0;
-    virtual void monitor(std::stop_token, std::chrono::milliseconds,
-                         const std::function<bool(bool topologyChanged)>& tick) = 0;
+    virtual void monitor(
+        std::stop_token,
+        std::chrono::milliseconds,
+        const std::function<bool(bool topologyChanged)>& tick
+    ) = 0;
 };
 } // namespace heisenberg::resource

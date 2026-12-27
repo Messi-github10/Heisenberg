@@ -3,8 +3,11 @@
 #include <Models/ClipAppearance.hpp>
 #include <Models/MediaManifest.hpp>
 #include <Models/MediaResolver.hpp>
+
 #include "EditorViewModelTimelines.hpp"
+
 #include <Models/TimelineSettings.hpp>
+
 #include <functional>
 #include <cstdint>
 #include <memory>
@@ -35,7 +38,7 @@ struct ClipMoveRequest {
 };
 
 class EditorViewModel {
-public:
+  public:
     EditorViewModel();
     ~EditorViewModel();
     EditorViewModel(const EditorViewModel&) = delete;
@@ -48,15 +51,25 @@ public:
     uint64_t revision() const;
     bool importMedia(const std::string& path, std::string* error = nullptr);
 
-    EditResult placeClip(const std::string& mediaRef, int64_t startFrame,
-                         int64_t durationFrames = -1, int64_t trimStartFrame = 0,
-                         const std::string& targetTrackId = {}, bool createNewTrack = false);
-    EditResult insertClip(const std::string& mediaRef, int64_t startFrame,
-                          int64_t durationFrames = -1, int64_t trimStartFrame = 0,
-                          const std::string& targetTrackId = {}, bool createNewTrack = false);
+    EditResult placeClip(
+        const std::string& mediaRef,
+        int64_t startFrame,
+        int64_t durationFrames = -1,
+        int64_t trimStartFrame = 0,
+        const std::string& targetTrackId = {},
+        bool createNewTrack = false
+    );
+    EditResult insertClip(
+        const std::string& mediaRef,
+        int64_t startFrame,
+        int64_t durationFrames = -1,
+        int64_t trimStartFrame = 0,
+        const std::string& targetTrackId = {},
+        bool createNewTrack = false
+    );
     EditResult rippleDeleteClip(const std::string& clipId);
-    EditResult setClipAudio(const std::string& clipId, double volume,
-                            int64_t fadeInFrames, int64_t fadeOutFrames);
+    EditResult
+    setClipAudio(const std::string& clipId, double volume, int64_t fadeInFrames, int64_t fadeOutFrames);
     EditResult addTrack(ClipType type);
     EditResult removeTrack(const std::string& trackId);
     EditResult renameTrack(const std::string& trackId, const std::string& name);
@@ -82,8 +95,12 @@ public:
     EditResult updateClipEffectsTransaction(std::optional<JsonValue> effects);
     EditResult commitClipEffectsTransaction();
     EditResult cancelClipEffectsTransaction();
-    EditResult moveClip(const std::string& clipId, int64_t startFrame,
-                        const std::string& targetTrackId = {}, bool createNewTrack = false);
+    EditResult moveClip(
+        const std::string& clipId,
+        int64_t startFrame,
+        const std::string& targetTrackId = {},
+        bool createNewTrack = false
+    );
     // Atomically overwrite destination intervals; empty targets retain source tracks.
     // A new track requires video clips from one source and all empty targets.
     EditResult moveClips(const std::vector<ClipMoveRequest>& moves, bool createNewTrack = false);
@@ -94,8 +111,12 @@ public:
     bool undo();
     bool redo();
 
-    bool replaceDocument(ProjectFile project, MediaManifest manifest,
-                         std::string packageDir = {}, std::string* error = nullptr);
+    bool replaceDocument(
+        ProjectFile project,
+        MediaManifest manifest,
+        std::string packageDir = {},
+        std::string* error = nullptr
+    );
 
     const ProjectFile& project() const;
     const MediaManifest& manifest() const;
@@ -106,18 +127,24 @@ public:
     const std::string& projectDir() const;
     ProjectCompatibility compatibility() const;
 
-private:
+  private:
     friend class VideoProject;
     // Rendering revisions include previews; this checkpoint changes only for
     // committed edits and keeps cancellation from dirtying a saved document.
     uint64_t documentRevision() const;
     bool hasClipEffectsTransaction() const;
     void setProjectDir(std::string root);
-    EditResult placeClipInternal(const std::string& mediaRef, int64_t startFrame,
-                                 int64_t durationFrames, int64_t trimStartFrame,
-                                 const std::string& targetTrackId, bool insert, bool createNewTrack);
-    EditResult commitTimelineEdit(Timeline candidate, std::vector<std::string> affectedIds,
-                                  const std::string& name);
+    EditResult placeClipInternal(
+        const std::string& mediaRef,
+        int64_t startFrame,
+        int64_t durationFrames,
+        int64_t trimStartFrame,
+        const std::string& targetTrackId,
+        bool insert,
+        bool createNewTrack
+    );
+    EditResult
+    commitTimelineEdit(Timeline candidate, std::vector<std::string> affectedIds, const std::string& name);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

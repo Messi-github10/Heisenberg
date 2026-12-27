@@ -1,18 +1,20 @@
 #pragma once
+
 #include <Export/Consumer/IExportSource.hpp>
 #include <Export/Session/ExportSessionConfig.hpp>
 #include <Composition/CompositionExecutor.hpp>
 
 namespace heisenberg {
 class ExportPipeline final : public IExportSource {
-public:
+  public:
     ExportPipeline(const ExportSessionConfig&, CompositionExecutor::Cancel);
     ~ExportPipeline();
     renderer::RenderedFrame videoFrame(int64_t) override;
     void download(const renderer::RenderedFrame&, AVFrame& yuv) override;
-    std::shared_ptr<const AudioFrame> audioSamples(const std::string& bus, int64_t begin, int64_t end) override;
+    std::shared_ptr<const AudioFrame>
+    audioSamples(const std::string& bus, int64_t begin, int64_t end) override;
 
-private:
+  private:
     struct Video;
     CompositionExecutor::Context context_;
     CompositionExecutor executor_;

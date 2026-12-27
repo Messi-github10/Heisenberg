@@ -1,4 +1,5 @@
 #pragma once
+
 #include <Common/VideoDeviceIdentity.hpp>
 #include <Resources/Device/DeviceManager.hpp>
 
@@ -14,4 +15,4 @@ void configureDecodePool(AVHWFramesContext&);
 uint64_t decodeLimit(const resource::DeviceLease&, uint64_t reservedBytes);
 bool validateFrame(const resource::DeviceLease&, const AVFrame&);
 bool matchesAdapter(AVBufferRef*, uint64_t id);
-}
+} // namespace heisenberg::video_device

@@ -3,6 +3,7 @@
 #include <Common/VideoFrame.hpp>
 #include <Composition/CompositionExecutor.hpp>
 #include <Models/TimelineSettings.hpp>
+
 #include <cstdint>
 #include <memory>
 #include <string>

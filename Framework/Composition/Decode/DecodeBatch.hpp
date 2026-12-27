@@ -1,4 +1,5 @@
 #pragma once
+
 #include <Media/MediaSource/MediaSourceTypes.hpp>
 
 namespace heisenberg {
@@ -14,4 +15,4 @@ struct DecodeRequest {
 };
 
 using DecodeBatch = std::vector<DecodeRequest>;
-}
+} // namespace heisenberg

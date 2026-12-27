@@ -1,6 +1,9 @@
 #pragma once
+
 #include "VulkanProgram.hpp"
-#include "../../DriverApi/PipelineState.hpp"
+
+#include <RenderEngine/RenderHardwareInterface/DriverApi/PipelineState.hpp>
+
 #include <map>
 #include <memory>
 
@@ -12,10 +15,12 @@ struct VulkanPipeline {
     VkPipeline pipeline{};
     ~VulkanPipeline();
 };
+
 class VulkanPipelineCache {
-public:
+  public:
     std::shared_ptr<VulkanPipeline> get(PipelineState, std::shared_ptr<VulkanProgram>);
-private:
+
+  private:
     std::map<PipelineState, std::weak_ptr<VulkanPipeline>> entries_;
 };
 

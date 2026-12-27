@@ -1,4 +1,5 @@
 #pragma once
+
 #include "RenderSnapshot.hpp"
 
 namespace heisenberg::MultithreadedRendering {
@@ -6,7 +7,10 @@ namespace heisenberg::MultithreadedRendering {
 struct SnapshotResult {
     Snapshot snapshot;
     std::vector<std::string> diagnostics;
-    explicit operator bool() const { return bool(snapshot); }
+
+    explicit operator bool() const {
+        return bool(snapshot);
+    }
 };
 
 struct RenderSnapshotBuilder {

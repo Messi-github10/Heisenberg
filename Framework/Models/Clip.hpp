@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Common/AudioSelection.hpp>
+
 #include <nlohmann/json.hpp>
+
 #include <cstdint>
 #include <optional>
 #include <string>

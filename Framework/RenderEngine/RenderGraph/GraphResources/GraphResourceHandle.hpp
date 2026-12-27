@@ -1,4 +1,5 @@
 #pragma once
+
 #include <compare>
 #include <cstdint>
 
@@ -9,6 +10,7 @@ using NodeId = uint32_t;
 inline constexpr uint32_t invalid = UINT32_MAX;
 
 enum class ResourceType { Buffer, Image };
+
 struct GraphResourceHandle {
     uint64_t graph = 0;
     ResourceType type{};

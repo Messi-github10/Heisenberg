@@ -1,5 +1,6 @@
 #pragma once
-#include "../FrameScheduler/FrameRequest.hpp"
+
+#include <RenderEngine/MultithreadedRendering/FrameScheduler/FrameRequest.hpp>
 #include <RenderEngine/RenderCommandSystem/CommandList/CommandList.hpp>
 #include <Execution/JobSystem/JobHandle.hpp>
 #include <RenderEngine/RenderGraph/GraphExecutor/GraphExecutor.hpp>
@@ -28,7 +29,8 @@ struct RenderFrameContext {
     std::vector<BuiltBatch> commands;
     FrameOutput output;
     std::shared_ptr<heisenberg::RenderGraph::GraphResources> graphResources;
-    using GraphFactory = std::function<RenderGraph::GraphRequest(std::span<const ParallelRendering::PreparedLayer>)>;
+    using GraphFactory =
+        std::function<RenderGraph::GraphRequest(std::span<const ParallelRendering::PreparedLayer>)>;
     GraphFactory planGraph;
     ParallelRendering::PartitionPolicy graphPolicy;
     std::optional<JobHandle> job;

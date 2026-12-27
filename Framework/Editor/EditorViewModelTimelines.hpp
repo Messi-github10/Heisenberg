@@ -7,8 +7,9 @@ namespace heisenberg {
 class EditorViewModel;
 
 class EditorViewModelTimelines {
-public:
+  public:
     EditorViewModelTimelines();
+
     const ProjectFile& project() const {
         return project_;
     }
@@ -32,13 +33,18 @@ public:
         return !redo_.empty();
     }
 
-private:
+  private:
     friend class EditorViewModel;
+
     struct UndoEntry {
-        std::string timelineId; Timeline before; Timeline after; std::string name;
+        std::string timelineId;
+        Timeline before;
+        Timeline after;
+        std::string name;
         std::optional<ColorSettings> colorBefore;
         std::optional<ColorSettings> colorAfter;
     };
+
     void replace(ProjectFile project);
     bool undo();
     bool redo();

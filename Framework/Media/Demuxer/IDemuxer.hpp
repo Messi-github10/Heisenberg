@@ -27,6 +27,7 @@ struct KeyframeWindow {
 };
 
 enum class ReadStatus { Packet, Again, End, Cancelled, Failure };
+
 struct PacketReadResult {
     ReadStatus status = ReadStatus::Failure;
     std::shared_ptr<Packet> packet;
@@ -34,20 +35,22 @@ struct PacketReadResult {
 };
 
 class IDemuxer {
-public:
+  public:
     virtual ~IDemuxer() = default;
 
-    virtual int open(const std::string &url) = 0;
+    virtual int open(const std::string& url) = 0;
 
     virtual void close() = 0;
 
     virtual std::shared_ptr<Packet> readPacket() = 0;
+
     // Legacy implementations remain source-compatible; FFmpeg overrides this
     // to distinguish AVERROR_EOF from an actual read/interrupt failure.
     virtual PacketReadResult readPacketResult() {
         auto packet = readPacket();
         return {packet ? ReadStatus::Packet : ReadStatus::End, std::move(packet), 0};
     }
+
     virtual void setInterrupt(std::function<bool()> cancelled) {
         (void)cancelled;
     }
@@ -56,16 +59,19 @@ public:
     // the selected stream's native time base.
     virtual int seek(double seconds, int streamIndex = -1, int flags = 1 /* AVSEEK_FLAG_BACKWARD */) = 0;
 
-    virtual const std::vector<Stream> &streams() const = 0;
+    virtual const std::vector<Stream>& streams() const = 0;
 
     virtual double duration() const = 0;
 
-    virtual KeyframeWindow keyframes(int stream, int64_t ticks) const { return {}; }
+    virtual KeyframeWindow keyframes(int stream, int64_t ticks) const {
+        return {};
+    }
+
     virtual bool seekable() const = 0;
 
     virtual bool isOpen() const = 0;
 
-    virtual const std::string &url() const = 0;
+    virtual const std::string& url() const = 0;
 
     virtual double startTime() const = 0;
 

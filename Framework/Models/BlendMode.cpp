@@ -30,15 +30,23 @@ std::span<const BlendModeDescriptor> blendModes() {
 }
 
 std::optional<BlendMode> parseBlendMode(const std::optional<std::string>& name) {
-    if (!name) return BlendMode::Normal;
-    for (const auto& descriptor : modes)
-        if (descriptor.name == *name) return descriptor.mode;
+    if (!name) {
+        return BlendMode::Normal;
+    }
+    for (const auto& descriptor : modes) {
+        if (descriptor.name == *name) {
+            return descriptor.mode;
+        }
+    }
     return std::nullopt;
 }
 
 std::string_view blendModeName(BlendMode mode) {
-    for (const auto& descriptor : modes)
-        if (descriptor.mode == mode) return descriptor.name;
+    for (const auto& descriptor : modes) {
+        if (descriptor.mode == mode) {
+            return descriptor.name;
+        }
+    }
     return {};
 }
 

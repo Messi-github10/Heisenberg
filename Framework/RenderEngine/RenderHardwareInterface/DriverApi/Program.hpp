@@ -1,10 +1,16 @@
 #pragma once
+
 #include <Resources/Interface/DriverTypes.hpp>
+
 #include <string>
 
 namespace heisenberg::RenderHardwareInterface {
 
-struct Binding { uint32_t slot; BindingType type; };
+struct Binding {
+    uint32_t slot;
+    BindingType type;
+};
+
 struct ProgramDescriptor {
     std::vector<uint32_t> code;
     std::vector<Binding> bindings;

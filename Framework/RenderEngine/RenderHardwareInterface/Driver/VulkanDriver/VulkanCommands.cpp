@@ -1,10 +1,10 @@
 #include "VulkanCommands.hpp"
+
 #include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 
-VulkanCommands::VulkanCommands(VkDevice d, VkQueue q, uint32_t family)
-    : device(d), queue(q), sync(d) {
+VulkanCommands::VulkanCommands(VkDevice d, VkQueue q, uint32_t family) : device(d), queue(q), sync(d) {
     VkCommandPoolCreateInfo info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     info.queueFamilyIndex = family;
     checkVk(vkCreateCommandPool(device, &info, nullptr, &pool), "command pool");
@@ -12,11 +12,15 @@ VulkanCommands::VulkanCommands(VkDevice d, VkQueue q, uint32_t family)
     alloc.commandPool = pool;
     alloc.commandBufferCount = 1;
     auto result = vkAllocateCommandBuffers(device, &alloc, &cmd);
-    if (result != VK_SUCCESS) vkDestroyCommandPool(device, pool, nullptr);
+    if (result != VK_SUCCESS) {
+        vkDestroyCommandPool(device, pool, nullptr);
+    }
     checkVk(result, "command buffer");
 }
 
-VulkanCommands::~VulkanCommands() { vkDestroyCommandPool(device, pool, nullptr); }
+VulkanCommands::~VulkanCommands() {
+    vkDestroyCommandPool(device, pool, nullptr);
+}
 
 void VulkanCommands::begin() {
     waits.clear();
@@ -51,7 +55,6 @@ void VulkanCommands::submit(uint64_t point) {
     info.pSignalSemaphores = &sync.timeline;
     checkVk(renderer::synchronizedQueueSubmit(queue, 1, &info, VK_NULL_HANDLE), "queue submit");
     submitted = point;
-
 }
 
 } // namespace heisenberg::RenderHardwareInterface

@@ -4,11 +4,14 @@
 //
 
 #include "PlaceboGpuContext.hpp"
+
 #include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
+
 #include <libplacebo/vulkan.h>
 #include <volk.h>
 #include <Utiles/Logger/Logger.hpp>
+
 #include <stdexcept>
 #include <cstring>
 
@@ -19,14 +22,18 @@ struct PlaceboGpuContext::Impl {
     std::shared_ptr<VulkanContext> owner = VulkanContext::shared();
     pl_log pl_logger = nullptr;
     pl_vulkan pl_vk = nullptr;
+
     ~Impl() {
-        if (pl_vk) pl_vulkan_destroy(&pl_vk);
-        if (pl_logger) pl_log_destroy(&pl_logger);
+        if (pl_vk) {
+            pl_vulkan_destroy(&pl_vk);
+        }
+        if (pl_logger) {
+            pl_log_destroy(&pl_logger);
+        }
     }
 };
 
-PlaceboGpuContext::PlaceboGpuContext(const VulkanResources& vkRes)
-    : impl_(std::make_unique<Impl>()) {
+PlaceboGpuContext::PlaceboGpuContext(const VulkanResources& vkRes) : impl_(std::make_unique<Impl>()) {
     createLog();
     importVulkan(vkRes);
 }
@@ -48,26 +55,30 @@ void PlaceboGpuContext::importVulkan(const VulkanResources& vkRes) {
     if (!enabledFeatures) {
         auto nativeContext = VulkanContext::shared();
         auto& shared = *nativeContext;
-        if (vkRes.device != shared.device())
-            throw std::invalid_argument("PlaceboGpuContext import needs the actual enabled Vulkan feature contract");
+        if (vkRes.device != shared.device()) {
+            throw std::invalid_argument(
+                "PlaceboGpuContext import needs the actual enabled Vulkan feature contract"
+            );
+        }
         enabledFeatures = shared.enabledDeviceFeatures();
         extensions = shared.enabledDeviceExtensions();
     }
-    if (!enabledFeatures)
+    if (!enabledFeatures) {
         throw std::invalid_argument("PlaceboGpuContext cannot import an uninitialized Vulkan device");
+    }
 
     struct pl_vulkan_import_params vp = {};
-    vp.instance       = vkRes.instance;
-    vp.get_proc_addr  = vkRes.getProcAddr;
-    vp.phys_device    = vkRes.physDevice;
-    vp.device         = vkRes.device;
-    vp.extensions     = extensions.data();
+    vp.instance = vkRes.instance;
+    vp.get_proc_addr = vkRes.getProcAddr;
+    vp.phys_device = vkRes.physDevice;
+    vp.device = vkRes.device;
+    vp.extensions = extensions.data();
     vp.num_extensions = static_cast<int>(extensions.size());
-    vp.features       = enabledFeatures;
+    vp.features = enabledFeatures;
     vp.max_api_version = vkRes.apiVersion;
-    vp.queue_graphics = { vkRes.graphicsQF, 1 };
-    vp.queue_compute  = { 0 };
-    vp.queue_transfer = { 0 };
+    vp.queue_graphics = {vkRes.graphicsQF, 1};
+    vp.queue_compute = {0};
+    vp.queue_transfer = {0};
     vp.queue_ctx = &queueAccess(vkRes.graphicsQueue);
     vp.lock_queue = lockVulkanQueue;
     vp.unlock_queue = unlockVulkanQueue;
@@ -77,8 +88,10 @@ void PlaceboGpuContext::importVulkan(const VulkanResources& vkRes) {
         throw std::runtime_error("pl_vulkan_import() failed");
     }
 
-    LOG_INFO("libplacebo: pl_vulkan imported from external device — maxTex2D={}",
-             impl_->pl_vk->gpu->limits.max_tex_2d_dim);
+    LOG_INFO(
+        "libplacebo: pl_vulkan imported from external device — maxTex2D={}",
+        impl_->pl_vk->gpu->limits.max_tex_2d_dim
+    );
 }
 
 pl_gpu PlaceboGpuContext::plGpu() const {

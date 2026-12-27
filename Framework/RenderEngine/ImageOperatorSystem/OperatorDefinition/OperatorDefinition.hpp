@@ -12,7 +12,18 @@ namespace heisenberg::ImageOperatorSystem {
 using ParameterValue = std::variant<bool, int64_t, double, std::string>;
 using ParameterValues = std::map<std::string, ParameterValue, std::less<>>;
 
-enum class OperatorCategory { Color, Filter, Blend, Transform, Mask, Transition, Generator, Temporal, Text, Analysis };
+enum class OperatorCategory {
+    Color,
+    Filter,
+    Blend,
+    Transform,
+    Mask,
+    Transition,
+    Generator,
+    Temporal,
+    Text,
+    Analysis
+};
 enum class PortDirection { Input, Output };
 enum class ParameterType { Boolean, Integer, Number, String };
 

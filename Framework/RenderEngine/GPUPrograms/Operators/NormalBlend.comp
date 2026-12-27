@@ -1,14 +1,20 @@
 #version 450
 #extension GL_EXT_samplerless_texture_functions : require
-layout(local_size_x=8, local_size_y=8) in;
-layout(binding=0) uniform texture2D background;
-layout(binding=1) uniform texture2D foreground;
-layout(binding=2, rgba16f) writeonly uniform image2D dst;
-layout(push_constant) uniform Params { float opacity; };
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform texture2D background;
+layout(binding = 1) uniform texture2D foreground;
+layout(binding = 2, rgba16f) writeonly uniform image2D dst;
+
+layout(push_constant) uniform Params {
+    float opacity;
+};
 
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    if (any(greaterThanEqual(p, imageSize(dst)))) return;
+    if (any(greaterThanEqual(p, imageSize(dst)))) {
+        return;
+    }
     vec4 bg = texelFetch(background, p, 0);
     vec4 fg = texelFetch(foreground, p, 0);
     float front = fg.a * opacity;

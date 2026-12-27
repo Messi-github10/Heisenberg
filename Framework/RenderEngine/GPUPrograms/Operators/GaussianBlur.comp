@@ -1,14 +1,22 @@
 #version 450
 #extension GL_EXT_samplerless_texture_functions : require
-layout(local_size_x=8, local_size_y=8) in;
-layout(binding=0) uniform texture2D src;
-layout(binding=1, rgba16f) writeonly uniform image2D dst;
-layout(push_constant) uniform Params { ivec2 direction; int radius; float sigma; };
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform texture2D src;
+layout(binding = 1, rgba16f) writeonly uniform image2D dst;
+
+layout(push_constant) uniform Params {
+    ivec2 direction;
+    int radius;
+    float sigma;
+};
 
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = imageSize(dst);
-    if (any(greaterThanEqual(p, size))) return;
+    if (any(greaterThanEqual(p, size))) {
+        return;
+    }
     float s = sigma > 0.0 ? sigma : (float(radius) - 1.0) * 0.3 + 0.8;
     vec4 sum = vec4(0);
     float weights = 0.0;

@@ -1,4 +1,5 @@
 #pragma once
+
 #include <cstdint>
 #include <vector>
 #include <functional>
@@ -17,6 +18,7 @@ struct AllocationStats {
     bool deviceBudget = false; // Otherwise usage and budget are VMA estimates.
     bool detailed = false;
 };
+
 using StatsReader = std::function<AllocationStats(bool detailed)>;
 
 } // namespace heisenberg::resource::gpu

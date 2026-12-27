@@ -6,25 +6,27 @@
 
 #include <cstdint>
 #include <string>
+
 #include "Codec.hpp"
 
 namespace heisenberg {
 
 class Stream {
-public:
-    enum Type {
-        VIDEO, AUDIO
-    };
+  public:
+    enum Type { VIDEO, AUDIO };
 
     // INT64_MIN is FFmpeg's missing timestamp sentinel.
     static bool canNormalize(int64_t timestamp, int64_t origin) {
-        if (timestamp == INT64_MIN || origin == INT64_MIN) return false;
+        if (timestamp == INT64_MIN || origin == INT64_MIN) {
+            return false;
+        }
         return origin >= 0 ? timestamp > INT64_MIN + origin : timestamp <= INT64_MAX + origin;
     }
 
     bool isVideo() const {
         return type == VIDEO;
     }
+
     bool isAudio() const {
         return type == AUDIO;
     }

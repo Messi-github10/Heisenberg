@@ -6,7 +6,9 @@ namespace heisenberg::RenderHardwareInterface {
 std::unique_ptr<DriverBase> createBackendDriver(bool validation);
 
 std::unique_ptr<DriverBase> createDriver(const DriverConfig& config) {
-    if (!config.commandCapacity) throw std::invalid_argument("Invalid RenderHardwareInterface command capacity");
+    if (!config.commandCapacity) {
+        throw std::invalid_argument("Invalid RenderHardwareInterface command capacity");
+    }
     return createBackendDriver(config.enableValidation);
 }
 

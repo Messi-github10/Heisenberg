@@ -2,6 +2,7 @@
 
 #include <Common/MediaFrame.hpp>
 #include <Media/Decoder/DecoderFactory.hpp>
+
 #include <memory>
 #include <deque>
 
@@ -16,12 +17,11 @@ namespace decoder {
 class IDecoder;
 
 class DecoderContext {
-public:
+  public:
     DecoderContext();
     ~DecoderContext();
 
-    int open(const Stream& stream,
-             const DecoderConfig& config = {});
+    int open(const Stream& stream, const DecoderConfig& config = {});
     void close();
     void flush();
 
@@ -29,11 +29,12 @@ public:
     MediaFrame pull(uint64_t generation);
 
     bool isOpen() const;
+
     int lastError() const {
         return lastError_;
     }
 
-private:
+  private:
     struct AudioConverter;
 
     std::unique_ptr<IDecoder> decoder_;

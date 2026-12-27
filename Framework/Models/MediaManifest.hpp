@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Clip.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -51,7 +52,7 @@ struct MediaAsset {
 };
 
 class MediaManifest {
-public:
+  public:
     bool loadFromJson(const std::string& text, std::string* error = nullptr);
     std::string toJson() const;
     bool validate(std::string* error = nullptr) const;
@@ -69,10 +70,10 @@ public:
     std::vector<MediaFolder>& folders() {
         return folders_;
     }
-    
+
     bool operator==(const MediaManifest&) const = default;
 
-private:
+  private:
     int version_ = 2;
     std::vector<MediaManifestEntry> entries_;
     std::vector<MediaFolder> folders_;

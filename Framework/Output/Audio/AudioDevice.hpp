@@ -1,9 +1,10 @@
 #pragma once
+
 #include "IAudioOutput.hpp"
 
 namespace heisenberg::output {
 class AudioDevice final : public IAudioOutput {
-public:
+  public:
     AudioDevice();
     ~AudioDevice() override;
     bool initialize(const AudioSpec&, AudioCallback, std::shared_ptr<const AudioEndpoint> = {}) override;
@@ -12,8 +13,8 @@ public:
     bool isPlaying() const override;
     void setVolume(float) override;
 
-private:
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
-}
+} // namespace heisenberg::output

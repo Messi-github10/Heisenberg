@@ -1,10 +1,14 @@
 #pragma once
+
 #include "IExecutionPolicy.hpp"
 
 namespace heisenberg {
 class PreviewExecutionPolicy final : public IExecutionPolicy {
-public:
+  public:
     double sourceTolerance(double timelineSeconds, double speed) const override;
-    bool allowSubstitution() const override { return true; }
+
+    bool allowSubstitution() const override {
+        return true;
+    }
 };
-}
+} // namespace heisenberg

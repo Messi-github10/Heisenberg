@@ -5,6 +5,7 @@
 #include <Output/Audio/AudioDevice.hpp>
 
 #include <Output/Device/AudioEndpoint.hpp>
+
 #include <cstring>
 
 namespace heisenberg {
@@ -18,8 +19,7 @@ struct AudioDevice::Impl {
     bool initialized = false;
     bool playing = false;
 
-    static void onAudioData(ma_device* pDevice, void* pOutput, const void* /*pInput*/,
-                            ma_uint32 frameCount) {
+    static void onAudioData(ma_device* pDevice, void* pOutput, const void* /*pInput*/, ma_uint32 frameCount) {
         auto* impl = static_cast<Impl*>(pDevice->pUserData);
 
         if (impl->callback) {
@@ -47,55 +47,69 @@ struct AudioDevice::Impl {
     }
 };
 
-AudioDevice::AudioDevice()
-    : impl_(std::make_unique<Impl>()) {}
+AudioDevice::AudioDevice() : impl_(std::make_unique<Impl>()) {}
 
 AudioDevice::~AudioDevice() {
     impl_->close();
 }
 
-bool AudioDevice::initialize(const AudioSpec& spec, AudioCallback callback,
-                             std::shared_ptr<const AudioEndpoint> endpoint) {
+bool AudioDevice::initialize(
+    const AudioSpec& spec,
+    AudioCallback callback,
+    std::shared_ptr<const AudioEndpoint> endpoint
+) {
     impl_->close();
 
-    if (!spec.valid()) return false;
-    if (!callback) return false;
+    if (!spec.valid()) {
+        return false;
+    }
+    if (!callback) {
+        return false;
+    }
 
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
 
-    config.playback.format   = ma_format_f32;
+    config.playback.format = ma_format_f32;
     config.playback.channels = static_cast<ma_uint32>(spec.channels);
-    config.sampleRate        = static_cast<ma_uint32>(spec.sampleRate);
-    config.dataCallback      = Impl::onAudioData;
-    config.pUserData         = impl_.get();
+    config.sampleRate = static_cast<ma_uint32>(spec.sampleRate);
+    config.dataCallback = Impl::onAudioData;
+    config.pUserData = impl_.get();
 
-    if (endpoint) config.playback.pDeviceID = &endpoint->id;
+    if (endpoint) {
+        config.playback.pDeviceID = &endpoint->id;
+    }
     ma_result result = ma_device_init(endpoint ? endpoint->context.get() : nullptr, &config, &impl_->device);
     if (result != MA_SUCCESS) {
         return false;
     }
 
     impl_->endpoint = std::move(endpoint);
-    impl_->spec        = spec;
-    impl_->callback    = std::move(callback);
+    impl_->spec = spec;
+    impl_->callback = std::move(callback);
     impl_->initialized = true;
-    impl_->playing     = false;
+    impl_->playing = false;
 
     return true;
 }
 
 bool AudioDevice::start() {
-    if (!impl_->initialized) return false;
+    if (!impl_->initialized) {
+        return false;
+    }
 
     ma_result result = ma_device_start(&impl_->device);
-    if (result != MA_SUCCESS) return false;
+    if (result != MA_SUCCESS) {
+        return false;
+    }
 
     impl_->playing = true;
     return true;
 }
 
 bool AudioDevice::stop() {
-    if (!impl_->initialized || !impl_->playing) return false;
+    if (!impl_->initialized || !impl_->playing) {
+        return false;
+    }
 
     ma_result result = ma_device_stop(&impl_->device);
     impl_->playing = false;

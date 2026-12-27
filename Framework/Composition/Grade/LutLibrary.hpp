@@ -39,7 +39,7 @@ struct LutAsset {
 };
 
 class LutLibrary {
-public:
+  public:
     using Snapshot = std::shared_ptr<const LutAsset>;
     static constexpr uint32_t MinSize = 2;
     static constexpr uint32_t MaxSize = 128;
@@ -75,7 +75,7 @@ public:
 
     // Projects persist only id, name, explicit domain and intensity. Neither
     // resourcePath, cubeText nor samples belongs in a project or project copy.
-private:
+  private:
     struct Impl;
     std::shared_ptr<Impl> impl_;
 };

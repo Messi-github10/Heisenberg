@@ -1,4 +1,5 @@
 #pragma once
+
 #include "IMediaSource.hpp"
 
 namespace heisenberg::media_source {

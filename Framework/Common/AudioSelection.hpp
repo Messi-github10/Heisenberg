@@ -1,4 +1,5 @@
 #pragma once
+
 #include <vector>
 #include <string>
 #include <cstdint>
@@ -30,4 +31,4 @@ struct AudioSelection {
     bool operator==(const AudioSelection&) const = default;
 };
 
-}
+} // namespace heisenberg

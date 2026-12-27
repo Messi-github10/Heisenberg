@@ -1,5 +1,7 @@
 #pragma once
+
 #include <Common/Rational.hpp>
+
 #include <map>
 #include <optional>
 #include <vector>
@@ -28,10 +30,12 @@ struct ExportSubtitleCue {
     int64_t begin = 0, end = 0; // project frames
     std::string text;
 };
+
 struct ExportSubtitleStream {
     std::string id, language = "und", title;
     std::vector<ExportSubtitleCue> cues;
 };
+
 struct ExportTarget {
     std::string outputPath;
     bool overwrite = false;

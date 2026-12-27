@@ -15,13 +15,10 @@ class Stream;
 
 namespace decoder {
 
-enum class DecoderBackend {
-    Software,
-    D3D11
-};
+enum class DecoderBackend { Software, D3D11 };
 
 class IDecoder {
-public:
+  public:
     virtual ~IDecoder() = default;
 
     virtual int open(const Stream& stream) = 0;
@@ -35,7 +32,10 @@ public:
     virtual std::shared_ptr<AVFrame> receiveFrame() = 0;
 
     // Optional, scoped to a packet including any EAGAIN resubmissions.
-    virtual bool discardNonReference(bool enabled) { return false; }
+    virtual bool discardNonReference(bool enabled) {
+        return false;
+    }
+
     virtual bool drained() const = 0;
     virtual void flush() = 0;
 

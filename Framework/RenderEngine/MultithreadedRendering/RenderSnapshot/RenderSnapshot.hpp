@@ -1,4 +1,5 @@
 #pragma once
+
 #include <RenderEngine/RenderRequest.hpp>
 
 namespace heisenberg::MultithreadedRendering {
@@ -21,6 +22,7 @@ struct RenderSnapshot {
     std::string clipId, inputColorSpace, sourceId;
     bool sourceMode, blank, strict;
 };
+
 using Snapshot = std::shared_ptr<const RenderSnapshot>;
 
 } // namespace heisenberg::MultithreadedRendering

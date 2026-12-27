@@ -7,6 +7,7 @@
 #include "AudioSpec.hpp"
 #include "Rational.hpp"
 #include "VideoSpec.hpp"
+
 #include <cstdint>
 #include <vector>
 
@@ -27,16 +28,10 @@ struct AudioCodecParams {
 };
 
 class CodecParams {
-public:
-    enum Type {
-        VIDEO, AUDIO
-    };
+  public:
+    enum Type { VIDEO, AUDIO };
 
-    enum ID {
-        H264, HEVC, VP9, AV1,
-        AAC, MP3, OPUS, FLAC, VORBIS,
-        UNKNOWN
-    };
+    enum ID { H264, HEVC, VP9, AV1, AAC, MP3, OPUS, FLAC, VORBIS, UNKNOWN };
 
     Type type = VIDEO;
     ID codecId = UNKNOWN;
@@ -48,7 +43,7 @@ public:
     VideoCodecParams video;
     AudioCodecParams audio;
 
-    const uint8_t *extradata() const {
+    const uint8_t* extradata() const {
         return extradata_.data();
     }
 
@@ -56,7 +51,7 @@ public:
         return static_cast<int>(extradata_.size());
     }
 
-    void setExtradata(const uint8_t *data, size_t n) {
+    void setExtradata(const uint8_t* data, size_t n) {
         extradata_.assign(data, data + n);
     }
 
@@ -124,12 +119,12 @@ public:
     bool isVideo() const {
         return type == VIDEO;
     }
-    
+
     bool isAudio() const {
         return type == AUDIO;
     }
 
-private:
+  private:
     std::vector<uint8_t> extradata_;
 };
 

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <memory>
+
 #include <Common/NonCopy.hpp>
 
 extern "C" {
@@ -18,11 +19,11 @@ namespace heisenberg {
 namespace renderer {
 
 class SoftwareFrameUploader : public NonCopy {
-public:
+  public:
     explicit SoftwareFrameUploader(pl_gpu gpu);
     ~SoftwareFrameUploader();
 
-    SoftwareFrameUploader(SoftwareFrameUploader&&)            = delete;
+    SoftwareFrameUploader(SoftwareFrameUploader&&) = delete;
     SoftwareFrameUploader& operator=(SoftwareFrameUploader&&) = delete;
 
     /// 将 FFmpeg AVFrame 上传为 GPU pl_frame。
@@ -32,7 +33,7 @@ public:
     /// 释放所有 GPU 资源
     void shutdown();
 
-private:
+  private:
     void releaseUploadTextures();
 
     struct Impl;

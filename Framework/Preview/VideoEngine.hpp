@@ -3,6 +3,7 @@
 #include <Common/VideoFrame.hpp>
 #include <Common/AudioFrame.hpp>
 #include <Composition/CompositionExecutor.hpp>
+
 #include <functional>
 #include <memory>
 
@@ -16,10 +17,11 @@ struct ColorSettings;
 using DecodedFrame = CompositionVideoSample;
 
 class VideoEngine {
-public:
+  public:
     enum class State { Idle, Loading, Playing, Paused, Scrubbing, Ended };
     using Task = std::function<void()>;
     using TaskDispatcher = std::function<void(Task)>;
+
     struct Snapshot {
         State state = State::Idle;
         double currentTime = 0.0;
@@ -42,10 +44,13 @@ public:
     void setTaskDispatcher(TaskDispatcher dispatcher);
     bool open(const std::string& path);
     bool openPlaylist(const std::string& path);
-    bool openTimeline(const Timeline& timeline, const MediaManifest& manifest,
-                      const std::string& projectDir);
-    bool openTimeline(const Timeline& timeline, const MediaManifest& manifest,
-                      const std::string& projectDir, const ColorSettings& colorSettings);
+    bool openTimeline(const Timeline& timeline, const MediaManifest& manifest, const std::string& projectDir);
+    bool openTimeline(
+        const Timeline& timeline,
+        const MediaManifest& manifest,
+        const std::string& projectDir,
+        const ColorSettings& colorSettings
+    );
     bool openComposition(const CompositionPlan& plan, int64_t initialFrame = 0);
     bool openSnapshot(const ProjectSnapshot& snapshot);
     void close();
@@ -76,7 +81,8 @@ public:
     std::function<void(double)> onDurationChanged;
     std::function<void()> onEndOfStream;
     std::function<void(const std::string&)> onOpenFailed;
-private:
+
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     void requestFrame(int64_t frame, bool scrub, bool resume);

@@ -1,6 +1,7 @@
 #pragma once
-#include "../WorkPartitioner/WorkPartitioner.hpp"
-#include "../ParallelCommandBuilder/CommandBuildContext.hpp"
+
+#include <RenderEngine/ParallelRendering/WorkPartitioner/WorkPartitioner.hpp>
+#include <RenderEngine/ParallelRendering/ParallelCommandBuilder/CommandBuildContext.hpp>
 #include <RenderEngine/MultithreadedRendering/DriverThread/FrameSubmission.hpp>
 
 namespace heisenberg::ParallelRendering {

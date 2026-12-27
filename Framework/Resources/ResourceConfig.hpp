@@ -1,4 +1,5 @@
 #pragma once
+
 #include "Device/DeviceSelector.hpp"
 
 namespace heisenberg::resource {

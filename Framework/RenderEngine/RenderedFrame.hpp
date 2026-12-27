@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Color/ColorOutput.hpp"
+
 #include <string>
 #include <cstdint>
 #include <memory>
@@ -12,16 +13,20 @@ extern "C" {
 namespace heisenberg::renderer {
 
 class RenderedFrame {
-public:
+  public:
     RenderedFrame() = default;
     explicit operator bool() const;
-    struct Extent { uint32_t width, height; };
+
+    struct Extent {
+        uint32_t width, height;
+    };
+
     Extent extent() const;
     int64_t position() const;
     bool encoded() const;
     const ColorOutputRequest& outputSelectionMetadata() const;
 
-private:
+  private:
     struct Metadata {
         AVRational timeBase{1, 24};
         ColorOutputRequest outputSelection;
@@ -29,6 +34,7 @@ private:
         bool encoded = false;
         bool finishedRec709 = false;
     };
+
     void publish();
     void complete();
     Metadata& metadata();

@@ -1,9 +1,13 @@
 #pragma once
+
 #include "RenderTaskContext.hpp"
+
 #include <Execution/JobSystem/JobHandle.hpp>
 #include <Execution/JobSystem/JobSystemConfig.hpp>
 
-namespace heisenberg { class JobSystem; }
+namespace heisenberg {
+class JobSystem;
+}
 
 namespace heisenberg::ParallelRendering {
 
@@ -12,8 +16,8 @@ using Completion = std::function<void(JobResult)>;
 
 struct RenderTaskGraph {
     static void runInline(RenderTaskContext&, Stage);
-    static JobHandle submit(JobSystem&, std::shared_ptr<RenderTaskContext>, Stage,
-                            JobCategory, Post, Completion);
+    static JobHandle
+    submit(JobSystem&, std::shared_ptr<RenderTaskContext>, Stage, JobCategory, Post, Completion);
 };
 
 } // namespace heisenberg::ParallelRendering

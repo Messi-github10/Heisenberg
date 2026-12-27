@@ -2,6 +2,7 @@
 
 #include <Common/AudioSpec.hpp>
 #include <Common/VideoSpec.hpp>
+
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -12,7 +13,7 @@ namespace heisenberg {
 using Fraction = Rational;
 
 class TimelineSettings {
-public:
+  public:
     static constexpr int kVersion = 1;
     static constexpr int kMinDimension = 1;
     static constexpr int kMaxDimension = 16384;
@@ -69,7 +70,7 @@ public:
     Rational timeBase() const {
         return video_.timeBase;
     }
-    
+
     WorkingFormat workingFormat() const;
     void setWorkingFormat(WorkingFormat format);
 
@@ -80,7 +81,7 @@ public:
     int channels() const {
         return audio_.channels;
     }
-    
+
     ColorPrimaries primaries() const;
     ColorTransfer transfer() const;
     ColorRange range() const;
@@ -96,9 +97,9 @@ public:
     bool valid(std::string* error = nullptr) const;
     bool operator==(const TimelineSettings& other) const;
 
-private:
-    static TimelineSettings makePreset(const char* id, const char* description,
-                                       int width, int height, int num, int den);
+  private:
+    static TimelineSettings
+    makePreset(const char* id, const char* description, int width, int height, int num, int den);
     VideoSpec video_;
     AudioSpec audio_;
     std::string id_ = "hd_1080p_24";

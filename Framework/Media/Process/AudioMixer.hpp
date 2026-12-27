@@ -1,5 +1,7 @@
 #pragma once
+
 #include <Common/AudioFrame.hpp>
+
 #include <memory>
 #include <vector>
 
@@ -9,7 +11,7 @@ namespace heisenberg {
 // silence; speed changes resample time (including pitch). All inputs are summed
 // before the single output clamp, so opposite-polarity signals cancel correctly.
 class AudioMixer {
-public:
+  public:
     struct Input {
         const std::vector<std::shared_ptr<AudioFrame>>* source = nullptr;
         double sourceSeconds = 0.0;
@@ -24,11 +26,23 @@ public:
         double fadeInSeconds = 0.0;
         double fadeOutSeconds = 0.0;
     };
-    static std::shared_ptr<AudioFrame> render(const AudioSpec& spec, int samples,
-        int64_t targetSamplePosition, const std::vector<Input>& inputs);
-    static std::shared_ptr<AudioFrame> render(const AudioSpec& spec, int samples,
-        int64_t targetSamplePosition, const std::vector<std::shared_ptr<AudioFrame>>& source,
-        double sourceSeconds, double speed = 1.0, double gain = 1.0, bool muted = false);
+
+    static std::shared_ptr<AudioFrame> render(
+        const AudioSpec& spec,
+        int samples,
+        int64_t targetSamplePosition,
+        const std::vector<Input>& inputs
+    );
+    static std::shared_ptr<AudioFrame> render(
+        const AudioSpec& spec,
+        int samples,
+        int64_t targetSamplePosition,
+        const std::vector<std::shared_ptr<AudioFrame>>& source,
+        double sourceSeconds,
+        double speed = 1.0,
+        double gain = 1.0,
+        bool muted = false
+    );
 };
 
 } // namespace heisenberg

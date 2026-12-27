@@ -1,4 +1,5 @@
 #pragma once
+
 #include <Composition/CompositionPlan.hpp>
 #include <Composition/EffectGraph/EffectGraph.hpp>
 #include <Export/Configuration/ExportConfiguration.hpp>

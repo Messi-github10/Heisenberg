@@ -3,8 +3,11 @@
 //
 
 #include <Resources/Runtime/LibPlacebo/PlaceboSession.hpp>
+
 #include "PlaceboRenderer.hpp"
+
 #include <libplacebo/renderer.h>
+
 #include <stdexcept>
 
 namespace heisenberg {
@@ -14,8 +17,7 @@ struct PlaceboRenderer::Impl {
     resource::RendererLease renderer;
 };
 
-PlaceboRenderer::PlaceboRenderer(pl_gpu gpu)
-    : impl_(std::make_unique<Impl>()) {
+PlaceboRenderer::PlaceboRenderer(pl_gpu gpu) : impl_(std::make_unique<Impl>()) {
     impl_->renderer = resource::borrowRenderer(gpu);
     if (!impl_->renderer) {
         throw std::runtime_error("pl_renderer_create() failed");
@@ -24,8 +26,7 @@ PlaceboRenderer::PlaceboRenderer(pl_gpu gpu)
 
 PlaceboRenderer::~PlaceboRenderer() = default;
 
-bool PlaceboRenderer::render(const pl_frame* image, const pl_frame* target,
-                          const pl_render_params* params) {
+bool PlaceboRenderer::render(const pl_frame* image, const pl_frame* target, const pl_render_params* params) {
     if (!params) {
         params = &pl_render_default_params;
     }

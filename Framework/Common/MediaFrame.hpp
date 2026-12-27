@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VideoFrame.hpp"
+
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -79,8 +80,7 @@ struct MediaFrame {
     }
 
     bool isData() const {
-        return type == MediaFrameType::Packet ||
-               type == MediaFrameType::Video ||
+        return type == MediaFrameType::Packet || type == MediaFrameType::Video ||
                type == MediaFrameType::Audio;
     }
 
@@ -89,7 +89,9 @@ struct MediaFrame {
     }
 
     VideoFramePtr videoFrame() const {
-        if (type != MediaFrameType::Video) return {};
+        if (type != MediaFrameType::Video) {
+            return {};
+        }
         const auto* frame = std::get_if<VideoFramePtr>(&payload);
         return frame ? *frame : VideoFramePtr{};
     }
@@ -100,7 +102,9 @@ struct MediaFrame {
     }
 
     AudioFramePtr audioFrame() const {
-        if (type != MediaFrameType::Audio) return {};
+        if (type != MediaFrameType::Audio) {
+            return {};
+        }
         return std::get<AudioFramePtr>(payload);
     }
 };

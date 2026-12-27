@@ -2,6 +2,7 @@
 
 #include "AudioFrame.hpp"
 #include "Rational.hpp"
+
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -25,7 +26,7 @@ inline bool hasFrameTimestamp(const AVFrame& frame) {
 
 inline double frameTimeSeconds(const AVFrame& frame) {
     return hasFrameTimestamp(frame) ? static_cast<double>(frame.pts) * av_q2d(frame.time_base)
-        : std::numeric_limits<double>::quiet_NaN();
+                                    : std::numeric_limits<double>::quiet_NaN();
 }
 
 inline double frameTimeMilliseconds(const AVFrame& frame) {
@@ -37,20 +38,23 @@ inline int64_t rescaleTimestamp(int64_t value, AVRational from, AVRational to) {
         throw std::invalid_argument("Invalid media rescale time base");
     }
     const int64_t result = av_rescale_q_rnd(value, from, to, AV_ROUND_NEAR_INF);
-    if (result == std::numeric_limits<int64_t>::min() &&
-        !(value == result && av_cmp_q(from, to) == 0)) {
+    if (result == std::numeric_limits<int64_t>::min() && !(value == result && av_cmp_q(from, to) == 0)) {
         throw std::overflow_error("Media position rescale overflow");
     }
     return result;
 }
 
 inline int64_t frameIndexFromTimestamp(const AVFrame& frame, AVRational frameRate) {
-    if (!hasFrameTimestamp(frame) || !isValidTimeBase(frameRate)) return AV_NOPTS_VALUE;
+    if (!hasFrameTimestamp(frame) || !isValidTimeBase(frameRate)) {
+        return AV_NOPTS_VALUE;
+    }
     return rescaleTimestamp(frame.pts, frame.time_base, av_inv_q(frameRate));
 }
 
 inline int64_t timestampFromSeconds(double seconds, AVRational timeBase) {
-    if (!std::isfinite(seconds) || !isValidTimeBase(timeBase)) return AV_NOPTS_VALUE;
+    if (!std::isfinite(seconds) || !isValidTimeBase(timeBase)) {
+        return AV_NOPTS_VALUE;
+    }
     const long double ticks = static_cast<long double>(seconds) * timeBase.den / timeBase.num;
     const long double rounded = std::round(ticks);
     if (rounded <= static_cast<long double>(std::numeric_limits<int64_t>::min()) ||
@@ -61,8 +65,10 @@ inline int64_t timestampFromSeconds(double seconds, AVRational timeBase) {
 }
 
 inline int64_t samplesToPosition(const Rational& frameRate, int sampleRate, int64_t position) {
-    if (frameRate.numerator() <= 0 || frameRate.denominator() <= 0 || sampleRate <= 0) return 0;
-    
+    if (frameRate.numerator() <= 0 || frameRate.denominator() <= 0 || sampleRate <= 0) {
+        return 0;
+    }
+
     return rescaleTimestamp(position, av_inv_q(frameRate.toAVRational()), {1, sampleRate});
 }
 
@@ -79,8 +85,8 @@ inline int samplesForFrame(const Rational& fps, int sampleRate, int64_t position
 
     const auto begin = samplesToPosition(fps, sampleRate, position);
     const auto end = samplesToPosition(fps, sampleRate, position + 1);
-    if (end < begin || (begin <= std::numeric_limits<int64_t>::max() -
-        std::numeric_limits<int>::max() && end > begin + std::numeric_limits<int>::max())) {
+    if (end < begin || (begin <= std::numeric_limits<int64_t>::max() - std::numeric_limits<int>::max() &&
+                        end > begin + std::numeric_limits<int>::max())) {
         throw std::overflow_error("Audio samples per frame overflow");
     }
     return static_cast<int>(end - begin);

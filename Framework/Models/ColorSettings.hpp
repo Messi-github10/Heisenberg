@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Clip.hpp"
+
 #include <map>
 
 namespace heisenberg {

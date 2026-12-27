@@ -1,4 +1,5 @@
 #pragma once
+
 #include "DriverTypes.hpp"
 
 namespace heisenberg::RenderHardwareInterface {
@@ -10,6 +11,10 @@ struct TextureDescriptor {
     uint32_t levels = 1;
     bool dedicated = false;
 };
-struct ViewDescriptor { Texture texture; uint32_t baseMip = 0, levels = 1; };
+
+struct ViewDescriptor {
+    Texture texture;
+    uint32_t baseMip = 0, levels = 1;
+};
 
 } // namespace heisenberg::RenderHardwareInterface

@@ -1,5 +1,7 @@
 #pragma once
+
 #include "MediaSourceTypes.hpp"
+
 #include <Common/Stream.hpp>
 
 namespace heisenberg::media_source {
@@ -10,4 +12,4 @@ MediaResult<StreamList> resolveAudio(const StreamList&, const AudioSelection&, i
 std::optional<StreamList> probeAudio(const std::string& path);
 uint64_t localVersion(const std::string& path);
 
-}
+} // namespace heisenberg::media_source

@@ -13,7 +13,7 @@ namespace heisenberg {
 namespace decoder {
 
 class IAudioDecoder {
-public:
+  public:
     virtual ~IAudioDecoder() = default;
 
     virtual bool open(const std::string& filePath) = 0;

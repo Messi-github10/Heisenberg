@@ -1,6 +1,9 @@
 #pragma once
+
 #include "GraphResourceHandle.hpp"
+
 #include <RenderEngine/RenderGraph/TransientAllocator/TransientResource.hpp>
+
 #include <string>
 
 namespace heisenberg::RenderGraph {
@@ -26,12 +29,17 @@ struct GraphResourceDesc {
     bool allowAlias = true;
 
     ResourceType type() const {
-        return std::holds_alternative<hw::BufferDescriptor>(spec) ? ResourceType::Buffer : ResourceType::Image;
+        return std::holds_alternative<hw::BufferDescriptor>(spec) ? ResourceType::Buffer
+                                                                  : ResourceType::Image;
     }
+
     uint64_t length() const {
-        if (auto* b = std::get_if<hw::BufferDescriptor>(&spec)) return b->size;
+        if (auto* b = std::get_if<hw::BufferDescriptor>(&spec)) {
+            return b->size;
+        }
         return std::get<hw::TextureDescriptor>(spec).levels;
     }
+
     hw::Usage usage() const {
         return std::visit([](const auto& d) { return d.usage; }, spec);
     }

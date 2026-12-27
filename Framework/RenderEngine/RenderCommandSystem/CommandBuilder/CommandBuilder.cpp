@@ -1,17 +1,27 @@
 #include "CommandBuilder.hpp"
+
 #include <algorithm>
 
 namespace heisenberg::RenderCommandSystem {
 
-CommandBuilder::CommandBuilder(CommandList& list, std::shared_ptr<const hw::HandleAllocator> resources,
-                               const hw::DriverCapabilities& caps)
+CommandBuilder::CommandBuilder(
+    CommandList& list,
+    std::shared_ptr<const hw::HandleAllocator> resources,
+    const hw::DriverCapabilities& caps
+)
     : list_(list), resources_(std::move(resources)), caps_(caps) {
-    if (!resources_) throw std::invalid_argument("Missing resource table");
+    if (!resources_) {
+        throw std::invalid_argument("Missing resource table");
+    }
     list_.requireRecording();
 }
 
-void CommandBuilder::dispatch(hw::Pipeline pipeline, hw::Extent work, hw::DescriptorSet bindings,
-                              std::span<const std::byte> constants) {
+void CommandBuilder::dispatch(
+    hw::Pipeline pipeline,
+    hw::Extent work,
+    hw::DescriptorSet bindings,
+    std::span<const std::byte> constants
+) {
     list_.requireRecording();
     std::ranges::sort(bindings, {}, &hw::Descriptor::slot);
     CommandValidator validator(list_.size(), *resources_, caps_);

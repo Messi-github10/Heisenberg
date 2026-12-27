@@ -1,5 +1,7 @@
 #pragma once
+
 #include "ResourceBindings.hpp"
+
 #include <optional>
 
 namespace heisenberg::RenderCommandSystem {

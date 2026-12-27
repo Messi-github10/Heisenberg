@@ -1,5 +1,7 @@
 #pragma once
+
 #include "VulkanSync.hpp"
+
 #include <map>
 
 namespace heisenberg::RenderHardwareInterface {

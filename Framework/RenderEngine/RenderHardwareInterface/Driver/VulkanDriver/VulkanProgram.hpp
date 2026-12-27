@@ -1,12 +1,16 @@
 #pragma once
+
 #include "VulkanSync.hpp"
-#include "../../DriverApi/Program.hpp"
+
+#include <RenderEngine/RenderHardwareInterface/DriverApi/Program.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 
 VkDescriptorType descriptorType(BindingType);
+
 struct VulkanProgram {
     explicit VulkanProgram(VkDevice d) : device(d) {}
+
     ~VulkanProgram();
     void create(const ProgramDescriptor&);
     VkDevice device;
