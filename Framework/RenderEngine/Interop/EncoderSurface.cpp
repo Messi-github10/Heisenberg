@@ -2,7 +2,6 @@
 #include "FrameAccess.hpp"
 #include "NativeSurface.hpp"
 #include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
-#include <Nv12Shader.hpp>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -113,6 +112,9 @@ struct EncoderSurface::Impl {
         li.pPushConstantRanges = &range;
         check(vkCreatePipelineLayout(device, &li, nullptr, &layout), "NV12 layout");
         VkShaderModuleCreateInfo shader{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        static constexpr uint32_t nv12Shader[] = {
+#include "Nv12.inc"
+        };
         shader.codeSize = sizeof(nv12Shader);
         shader.pCode = nv12Shader;
         VkShaderModule module{};

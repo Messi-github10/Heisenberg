@@ -44,6 +44,7 @@ find_program(SPIRV_VAL
     HINTS "$ENV{VULKAN_SDK}/Bin" "${VULKAN_SDK_PATH}/Bin"
     REQUIRED
 )
+include("${CMAKE_SOURCE_DIR}/CMake/CompileGPUProgram.cmake")
 add_subdirectory(RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/OperatorPrograms OperatorPrograms)
 
 # These sources must compile without the native API include directories or
@@ -83,14 +84,8 @@ endif()
 set(native_render_sources ${FRAMEWORK_SOURCES})
 list(FILTER native_render_sources INCLUDE REGEX "/RenderEngine/")
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/RenderEngine/")
-set(nv12_shader "${CMAKE_CURRENT_SOURCE_DIR}/RenderEngine/Interop/Nv12.comp")
-set(nv12_header "${CMAKE_CURRENT_BINARY_DIR}/Nv12Shader.hpp")
-add_custom_command(OUTPUT "${nv12_header}"
-    COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2 "${nv12_shader}" -o Nv12.spv
-    COMMAND "${SPIRV_VAL}" --target-env vulkan1.2 Nv12.spv
-    COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2 --vn nv12Shader "${nv12_shader}" -o "${nv12_header}"
-    DEPENDS "${nv12_shader}" VERBATIM)
-add_library(HeisenbergRenderEngine OBJECT "${nv12_header}" RenderEngine/Interop/PlaceboImage.cpp ${native_render_sources})
+add_library(HeisenbergRenderEngine OBJECT RenderEngine/Interop/PlaceboImage.cpp ${native_render_sources})
+heisenberg_embed_shader(HeisenbergRenderEngine Nv12 Interop/Nv12)
 target_include_directories(HeisenbergRenderEngine PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/Dependence/GpuInterop/include")
 target_link_libraries(HeisenbergRenderEngine PRIVATE

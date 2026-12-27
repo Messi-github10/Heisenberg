@@ -27,12 +27,9 @@ target_link_libraries(HeisenbergMultithreadedRenderingTests PRIVATE
 heisenberg_deploy_runtime(HeisenbergMultithreadedRenderingTests)
 gtest_discover_tests(HeisenbergMultithreadedRenderingTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
 
+include("${CMAKE_SOURCE_DIR}/CMake/CompileGPUProgram.cmake")
 set(command_test_spv "${CMAKE_CURRENT_BINARY_DIR}/command_compute.spv")
-add_custom_command(OUTPUT "${command_test_spv}"
-    COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2
-            "${CMAKE_CURRENT_SOURCE_DIR}/RenderCommandSystem/compute.comp" -o "${command_test_spv}"
-    COMMAND "${SPIRV_VAL}" --target-env vulkan1.2 "${command_test_spv}"
-    DEPENDS RenderCommandSystem/compute.comp VERBATIM)
+heisenberg_compile_shader(Tests/RenderCommandSystem "${command_test_spv}")
 add_custom_target(HeisenbergCommandTestShader DEPENDS "${command_test_spv}")
 
 add_executable(HeisenbergParallelRenderingTests ParallelRendering/ParallelRenderingTests.cpp)
@@ -65,10 +62,7 @@ heisenberg_deploy_runtime(HeisenbergGpuResourceManagementTests)
 gtest_discover_tests(HeisenbergGpuResourceManagementTests PROPERTIES TIMEOUT 30 FAIL_REGULAR_EXPRESSION "Vulkan validation:")
 
 set(render_hardware_interface_test_spv "${CMAKE_CURRENT_BINARY_DIR}/render_hardware_interface_compute.spv")
-add_custom_command(OUTPUT "${render_hardware_interface_test_spv}"
-    COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2
-            "${CMAKE_CURRENT_SOURCE_DIR}/RenderHardwareInterface/compute.comp" -o "${render_hardware_interface_test_spv}"
-    DEPENDS RenderHardwareInterface/compute.comp VERBATIM)
+heisenberg_compile_shader(Tests/RenderHardwareInterface "${render_hardware_interface_test_spv}")
 add_executable(HeisenbergRenderHardwareInterfaceInteropTests RenderHardwareInterface/VulkanDriver/InteropTests.cpp)
 target_link_libraries(HeisenbergRenderHardwareInterfaceInteropTests PRIVATE HeisenbergFramework GTest::gtest_main)
 heisenberg_deploy_runtime(HeisenbergRenderHardwareInterfaceInteropTests)
@@ -319,11 +313,7 @@ set(effect_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/effects")
 configure_file(fixtures/effects.json "${effect_fixture_dir}/effects.json" COPYONLY)
 foreach(shader EffectPass EffectBins EffectLookup EffectSize)
     set(binary "${effect_fixture_dir}/${shader}.spv")
-    add_custom_command(OUTPUT "${binary}"
-        COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2
-                "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/${shader}.comp" -o "${binary}"
-        COMMAND "${SPIRV_VAL}" --target-env vulkan1.2 "${binary}"
-        DEPENDS "fixtures/${shader}.comp" VERBATIM)
+    heisenberg_compile_shader("Tests/${shader}" "${binary}")
     target_sources(HeisenbergFrameworkTests PRIVATE "${binary}")
 endforeach()
 set_property(SOURCE gpu_program_graph_test.cpp multitrack_renderer_test.cpp APPEND PROPERTY

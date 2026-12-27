@@ -8,15 +8,7 @@ target_link_libraries(HeisenbergImageOperatorPrograms PRIVATE heisenberg_shaderc
 target_include_directories(HeisenbergImageOperatorPrograms PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/Framework")
 
 function(compile_operator name source)
-    set(binary "${CMAKE_CURRENT_BINARY_DIR}/${name}.spv")
-    set(header "${CMAKE_CURRENT_BINARY_DIR}/${name}.inc")
-    add_custom_command(OUTPUT "${header}" BYPRODUCTS "${binary}"
-        COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2 ${ARGN}
-            "${CMAKE_CURRENT_SOURCE_DIR}/${source}.comp" -o "${binary}"
-        COMMAND "${SPIRV_VAL}" --target-env vulkan1.2 "${binary}"
-        COMMAND "${CMAKE_COMMAND}" "-DBINARY=${binary}" "-DHEADER=${header}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Embed.cmake"
-        DEPENDS "${source}.comp" Embed.cmake VERBATIM)
-    target_sources(HeisenbergImageOperatorPrograms PRIVATE "${header}")
+    heisenberg_embed_shader(HeisenbergImageOperatorPrograms "${name}" "Operators/${source}" ${ARGN})
 endfunction()
 
 compile_operator(compositeKernel Composite)
