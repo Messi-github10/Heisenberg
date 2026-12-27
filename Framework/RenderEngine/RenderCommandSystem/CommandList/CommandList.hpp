@@ -1,6 +1,6 @@
 #pragma once
 #include "CommandStorage.hpp"
-#include <ResourceSystem/Lifetime/ResourcePointer.hpp>
+#include <Resources/Lifetime/ResourcePointer.hpp>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/ResourceInfo.hpp>
 
 namespace heisenberg::RenderCommandSystem {

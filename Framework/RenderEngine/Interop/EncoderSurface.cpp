@@ -1,7 +1,7 @@
 #include "EncoderSurface.hpp"
 #include "FrameAccess.hpp"
 #include "NativeSurface.hpp"
-#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
+#include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <algorithm>
 #include <array>
 #include <cstring>

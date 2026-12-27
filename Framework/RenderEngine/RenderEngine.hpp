@@ -1,7 +1,7 @@
 #pragma once
 
 #include "RenderRequest.hpp"
-#include <ResourceSystem/ResourceTypes.hpp>
+#include <Resources/ResourceTypes.hpp>
 #include "RenderedFrame.hpp"
 #include <functional>
 #include <memory>
@@ -32,13 +32,7 @@ public:
     bool initialize(std::string* error = nullptr);
     resource::DeviceKey deviceKey() const;
     void shutdown();
-    // Surface lifetime is independent of the offscreen renderer.
-    bool attachSurface(void* nativeSurface, int width, int height, std::string* error = nullptr);
     void prepareColorWheels(const std::function<void(std::function<void()>)>& postToRenderThread);
-    void detachSurface();
-    bool hasSurface() const;
-    void resize(int width, int height);
-    bool present(const RenderedFrame& frame);
 
     void setCancellation(std::function<bool()> cancelled);
     RenderedFrame render(const RenderRequest&, std::string* error = nullptr);

@@ -3,7 +3,7 @@
 #include <Common/AudioFrame.hpp>
 #include <Common/VideoFrame.hpp>
 #include <Composition/CompositionPlan.hpp>
-#include <MultiMedia/MediaSource/MediaSourceTypes.hpp>
+#include <Media/MediaSource/MediaSourceTypes.hpp>
 #include <functional>
 #include <memory>
 #include <utility>

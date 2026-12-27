@@ -3,12 +3,12 @@
 #include <Composition/Grade/GradeCompiler.hpp>
 #include <Models/ClipAppearance.hpp>
 #include <Models/BlendMode.hpp>
-#include <MultiMedia/MediaSource/AudioStreamState.hpp>
+#include <Media/MediaSource/AudioStreamState.hpp>
 #include <RenderEngine/Color/ColorConfiguration.hpp>
 #include <algorithm>
 #include <set>
-#include <MultiMedia/Video/Encoder/Backend/EncoderDevice.hpp>
-#include <MultiMedia/Video/Encoder/EncoderInternal.hpp>
+#include <Media/Encoder/Backend/EncoderDevice.hpp>
+#include <Media/Encoder/EncoderInternal.hpp>
 #include <stdexcept>
 extern "C" {
 #include <libavformat/avformat.h>

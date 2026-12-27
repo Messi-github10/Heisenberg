@@ -1,7 +1,7 @@
 #pragma once
-#include <ResourceSystem/Interface/DriverTypes.hpp>
+#include <Resources/Interface/DriverTypes.hpp>
 #include <string>
-#include <ResourceSystem/Monitor/AllocationStats.hpp>
+#include <Resources/Monitor/AllocationStats.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 

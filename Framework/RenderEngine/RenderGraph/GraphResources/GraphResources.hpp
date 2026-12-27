@@ -2,7 +2,7 @@
 #include <RenderEngine/RenderHardwareInterface/DriverApi/DriverApi.hpp>
 #include "../GraphCompiler/CompiledRenderGraph.hpp"
 #include "../GraphBuilder/GraphBuilder.hpp"
-#include <ResourceSystem/Pool/ResourcePool.hpp>
+#include <Resources/Pool/ResourcePool.hpp>
 #include <map>
 
 namespace heisenberg::RenderGraph {

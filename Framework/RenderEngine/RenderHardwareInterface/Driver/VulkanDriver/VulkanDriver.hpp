@@ -1,6 +1,6 @@
 #pragma once
 #include "../DriverBase.hpp"
-#include <ResourceSystem/Device/DeviceManager.hpp>
+#include <Resources/Device/DeviceManager.hpp>
 #include "VulkanDescriptors.hpp"
 #include "VulkanInterop.hpp"
 

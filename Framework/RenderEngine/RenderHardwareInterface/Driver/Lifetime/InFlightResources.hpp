@@ -1,5 +1,5 @@
 #pragma once
-#include <ResourceSystem/Lifetime/ResourcePointer.hpp>
+#include <Resources/Lifetime/ResourcePointer.hpp>
 #include <map>
 #include <vector>
 

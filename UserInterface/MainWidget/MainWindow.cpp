@@ -37,7 +37,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
-#include <ResourceSystem/ResourceSystem.hpp>
+#include <Resources/ResourceSystem.hpp>
 #include <QHBoxLayout>
 #include <QGridLayout>
 #include <QSlider>

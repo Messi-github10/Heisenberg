@@ -1,12 +1,13 @@
 #include "IPreviewer.hpp"
-#include <ResourceSystem/ResourceSystem.hpp>
+#include <Output/OutputSystem.hpp>
+#include <Resources/ResourceSystem.hpp>
 #include "VideoEngine.hpp"
 #include <Composition/CompositionBuilder.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <atomic>
 #include <mutex>
 #include "RenderEngine/MultithreadedRendering/RenderThread/RenderThread.hpp"
-#include <ResourceSystem/Runtime/GpuRuntime.hpp>
+#include <Resources/Runtime/GpuRuntime.hpp>
 #include <Utiles/Logger/Logger.hpp>
 #include <chrono>
 #include <cstdint>
@@ -111,8 +112,8 @@ public:
 
     void resize(int w, int h) override {
         render_.post([this, w, h] {
-            if (!renderEngine_ || !renderEngine_->hasSurface()) return;
-            renderEngine_->resize(w, h);
+            if (!renderEngine_ || !videoOutput_->hasSurface()) return;
+            videoOutput_->resize(w, h);
             videoWidth_ = w;
             videoHeight_ = h;
             presentCurrentFrame();
@@ -562,7 +563,7 @@ private:
     }
 
     void renderPacket() {
-        if (!lastPacket_ || !renderEngine_ || !renderEngine_->hasSurface()
+        if (!lastPacket_ || !renderEngine_ || !videoOutput_->hasSurface()
             || !playback_->isCurrentFrame(*lastPacket_)) return;
         const auto totalStart = Clock::now();
         const auto& packet = *lastPacket_;
@@ -648,7 +649,7 @@ private:
         // Rendering may have overlapped a plan refresh or another scrub.
         if (!playback_->isCurrentFrame(packet)) return;
         const auto presentStart = Clock::now();
-        const bool presented = renderEngine_->present(lastRendered_);
+        const bool presented = videoOutput_->present(lastRendered_);
         const double presentMs = elapsedMs(presentStart);
         recordPlaybackTiming(packet, renderMs, outputMs, presentMs, elapsedMs(totalStart), fallback, presented);
         if (!presented || !playback_->isCurrentFrame(packet)) return;
@@ -663,7 +664,7 @@ private:
             if (error) *error = "Effect graph path is empty";
             return false;
         }
-        if (!renderEngine_ || !renderEngine_->hasSurface()) {
+        if (!renderEngine_ || !videoOutput_->hasSurface()) {
             if (error) *error = "GPU previewer is not initialized";
             return false;
         }
@@ -726,7 +727,7 @@ private:
                 LOG_WARN("IPreviewer: deferred color wheel preparation: {}", e.what());
             }
         }
-        if (!renderEngine_->attachSurface(nativeSurface, width, height, &error)) {
+        if (!videoOutput_->attachSurface(nativeSurface, width, height, renderKey_, &error)) {
             LOG_ERROR("IPreviewer: surface initialization failed: {}", error);
             return;
         }
@@ -741,7 +742,7 @@ private:
     void detachWindowOnRenderThread() {
         events_->waitingForDevice = false;
         surface_ = nullptr;
-        if (renderEngine_) renderEngine_->detachSurface();
+        videoOutput_->detachSurface();
         lastRendered_ = {};
         videoWidth_ = 0;
         videoHeight_ = 0;
@@ -751,6 +752,7 @@ private:
     std::shared_ptr<Events> events_ = std::make_shared<Events>();
     std::unique_ptr<VideoEngine> playback_;
     std::unique_ptr<renderer::RenderEngine> renderEngine_;
+    std::unique_ptr<output::IVideoOutput> videoOutput_ = output::OutputSystem::createVideoOutput();
     resource::Subscription deviceEvents_;
     resource::DeviceKey renderKey_;
     void* surface_ = nullptr;

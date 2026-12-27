@@ -4,9 +4,9 @@
 #include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp>
 #include <RenderEngine/Color/ColorSpaceUtils.hpp>
-#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
-#include <ResourceSystem/ResourceSystem.hpp>
-#include <MultiMedia/Video/PooledFrame.hpp>
+#include <Resources/Runtime/D3D11/D3D11Context.hpp>
+#include <Resources/ResourceSystem.hpp>
+#include <Media/Frame/PooledFrame.hpp>
 #include <Utiles/Performance/IPerformance.hpp>
 #include <wrl/client.h>
 #include <d3d11.h>

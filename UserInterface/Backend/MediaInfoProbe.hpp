@@ -1,6 +1,6 @@
 #pragma once
 
-#include <MultiMedia/MediaInfo/MediaInfoProbe.hpp>
+#include <Media/MediaInfo/MediaInfoProbe.hpp>
 #include <QList>
 #include <QMetaType>
 #include <QString>

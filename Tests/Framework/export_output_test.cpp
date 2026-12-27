@@ -1,7 +1,7 @@
 #include <Export/Output/StagedOutput.hpp>
-#include <MultiMedia/Audio/Encoder/AudioEncoder.hpp>
-#include <MultiMedia/Muxer/Muxer.hpp>
-#include <MultiMedia/Video/Encoder/VideoEncoder.hpp>
+#include <Media/Encoder/AudioEncoder.hpp>
+#include <Media/Muxer/Muxer.hpp>
+#include <Media/Encoder/VideoEncoder.hpp>
 #include <gtest/gtest.h>
 #include <windows.h>
 #include <filesystem>

@@ -1,17 +1,17 @@
 # Keep the application source list independent of retired renderer directories.
 file(GLOB_RECURSE FRAMEWORK_SOURCES CONFIGURE_DEPENDS
     Common/*.cpp Composition/*.cpp Editor/*.cpp Export/*.cpp Models/*.cpp
-    MultiMedia/*.cpp Preview/*.cpp Project/*.cpp
+    Media/*.cpp Preview/*.cpp Project/*.cpp
     RenderEngine/Interop/TextureInput.cpp RenderEngine/Interop/CpuDownload.cpp RenderEngine/Interop/EncoderSurface.cpp
     RenderEngine/Interop/CudaSurface.cpp RenderEngine/Interop/AmfSurface.cpp
-    RenderEngine/Blend/*.cpp RenderEngine/Color/*.cpp RenderEngine/Presentation/*.cpp)
+    RenderEngine/Blend/*.cpp RenderEngine/Color/*.cpp)
 file(GLOB render_frontend CONFIGURE_DEPENDS RenderEngine/*.cpp)
 list(APPEND FRAMEWORK_SOURCES ${render_frontend})
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Test/")
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Composition/EffectGraph/")
-add_subdirectory(ThreadSystem)
-add_subdirectory(ResourceSystem)
-add_subdirectory(ResourceSystem/Runtime)
+add_subdirectory(Execution)
+add_subdirectory(Resources)
+add_subdirectory(Resources/Runtime)
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/(Models/(TimelineSettings|ClipAppearance|BlendMode|Interpolation))\\.cpp$")
 add_library(HeisenbergClipAppearance STATIC Models/ClipAppearance.cpp Models/BlendMode.cpp Models/Interpolation.cpp)
 target_include_directories(HeisenbergClipAppearance PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -100,6 +100,8 @@ if(MSVC)
     target_compile_options(HeisenbergRenderEngine PRIVATE /utf-8 /bigobj)
 endif()
 
+add_subdirectory(Output)
+
 add_library(HeisenbergFramework STATIC
     ${FRAMEWORK_SOURCES}
 )
@@ -116,7 +118,7 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
     file(SHA256 "${clip_header}" clip_hash)
     file(SHA256 "${selection_header}" selection_hash)
     string(SHA256 clip_layout "${clip_hash}${selection_hash}")
-    foreach(target HeisenbergClipAppearance HeisenbergRenderFrontend HeisenbergRenderEngine HeisenbergFramework)
+    foreach(target HeisenbergClipAppearance HeisenbergRenderFrontend HeisenbergRenderEngine HeisenbergOutputSystem HeisenbergFramework)
         target_compile_definitions(${target} PUBLIC HEISENBERG_CLIP_LAYOUT="${clip_layout}")
     endforeach()
 endif()
@@ -140,7 +142,7 @@ target_link_libraries(HeisenbergFramework PUBLIC
     miniaudio
     nlohmann_json
     OpenColorIO::OpenColorIO
-    PRIVATE HeisenbergRenderEngine HeisenbergGpuRuntime
+    PRIVATE HeisenbergRenderEngine HeisenbergOutputSystem HeisenbergGpuRuntime
     Performance HeisenbergRenderFrontend HeisenbergRenderBackend HeisenbergVulkanDriver HeisenbergImageOperatorPrograms
 )
 

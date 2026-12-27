@@ -1,7 +1,7 @@
 #pragma once
 #include <RenderEngine/RenderedFrame.hpp>
 #include <functional>
-#include <ResourceSystem/Pool/ReadbackPool.hpp>
+#include <Resources/Pool/ReadbackPool.hpp>
 
 struct AVFrame;
 namespace heisenberg::renderer {

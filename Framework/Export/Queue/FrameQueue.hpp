@@ -1,7 +1,7 @@
 #pragma once
 #include <optional>
 #include <stop_token>
-#include <ThreadSystem/JobSystem/JobSystem.hpp>
+#include <Execution/JobSystem/JobSystem.hpp>
 #include <deque>
 #include <stdexcept>
 

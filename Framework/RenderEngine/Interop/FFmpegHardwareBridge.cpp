@@ -1,10 +1,10 @@
 #include "FFmpegHardwareBridge.hpp"
-#include <ResourceSystem/ResourceSystem.hpp>
+#include <Resources/ResourceSystem.hpp>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <cstring>
-#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
+#include <Resources/Runtime/D3D11/D3D11Context.hpp>
 #include <d3d11.h>
 extern "C" {
 #include <libavutil/frame.h>

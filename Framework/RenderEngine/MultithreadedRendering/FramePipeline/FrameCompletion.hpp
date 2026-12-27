@@ -1,6 +1,6 @@
 #pragma once
 #include "../DriverThread/FrameSubmission.hpp"
-#include <ResourceSystem/Lifetime/ResourcePointer.hpp>
+#include <Resources/Lifetime/ResourcePointer.hpp>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/ResourceInfo.hpp>
 #include <Common/VideoFrame.hpp>
 #include <functional>

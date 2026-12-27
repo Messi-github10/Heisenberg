@@ -1,4 +1,4 @@
-#include <ResourceSystem/Device/DeviceManager.hpp>
+#include <Resources/Device/DeviceManager.hpp>
 #include <gtest/gtest.h>
 #include <future>
 #include <latch>

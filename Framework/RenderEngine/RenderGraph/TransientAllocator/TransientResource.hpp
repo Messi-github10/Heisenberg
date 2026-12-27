@@ -1,6 +1,6 @@
 #pragma once
-#include <ResourceSystem/Pool/TexturePool.hpp>
-#include <ResourceSystem/Pool/BufferPool.hpp>
+#include <Resources/Pool/TexturePool.hpp>
+#include <Resources/Pool/BufferPool.hpp>
 #include <variant>
 #include <vector>
 

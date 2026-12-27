@@ -1,8 +1,8 @@
 #include <Composition/CompositionExecutor.hpp>
 #include <Models/BlendMode.hpp>
 #include <Preview/VideoEngine.hpp>
-#include <MultiMedia/DemuxContext.hpp>
-#include <MultiMedia/DecoderContext.hpp>
+#include <Media/Demuxer/DemuxContext.hpp>
+#include <Media/Decoder/DecoderContext.hpp>
 #include <Common/Packet.hpp>
 #include <Common/Stream.hpp>
 #include <Common/MediaMath.hpp>

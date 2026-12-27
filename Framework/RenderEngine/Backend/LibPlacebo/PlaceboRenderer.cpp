@@ -1,4 +1,4 @@
-#include <ResourceSystem/Runtime/LibPlacebo/PlaceboSession.hpp>
+#include <Resources/Runtime/LibPlacebo/PlaceboSession.hpp>
 //
 // Created by NiceFold on 2026/6/30.
 //

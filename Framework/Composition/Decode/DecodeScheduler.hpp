@@ -1,6 +1,6 @@
 #pragma once
 #include "DecodeBatch.hpp"
-#include <MultiMedia/MediaSource/DecoderSessionPool.hpp>
+#include <Media/MediaSource/DecoderSessionPool.hpp>
 
 namespace heisenberg {
 

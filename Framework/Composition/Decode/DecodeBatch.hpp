@@ -1,5 +1,5 @@
 #pragma once
-#include <MultiMedia/MediaSource/MediaSourceTypes.hpp>
+#include <Media/MediaSource/MediaSourceTypes.hpp>
 
 namespace heisenberg {
 

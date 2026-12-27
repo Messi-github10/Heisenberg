@@ -2,10 +2,10 @@
 #include <Models/TimelineSettings.hpp>
 #include <Export/ExportTypes.hpp>
 #include <Export/Consumer/IExportSource.hpp>
-#include <MultiMedia/Audio/Encoder/AudioEncoder.hpp>
-#include <MultiMedia/Audio/AudioResampler.hpp>
-#include <MultiMedia/Video/Encoder/VideoEncoder.hpp>
-#include <MultiMedia/Muxer/Muxer.hpp>
+#include <Media/Encoder/AudioEncoder.hpp>
+#include <Media/Process/AudioResampler.hpp>
+#include <Media/Encoder/VideoEncoder.hpp>
+#include <Media/Muxer/Muxer.hpp>
 
 namespace heisenberg {
 struct Conversion {

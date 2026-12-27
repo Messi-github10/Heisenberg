@@ -1,5 +1,5 @@
-#include <MultiMedia/Audio/AudioMixer.hpp>
-#include <MultiMedia/Audio/AudioResampler.hpp>
+#include <Media/Process/AudioMixer.hpp>
+#include <Media/Process/AudioResampler.hpp>
 #include <gtest/gtest.h>
 #include <limits>
 

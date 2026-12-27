@@ -1,6 +1,6 @@
-#include <ResourceSystem/Runtime/LibPlacebo/PlaceboSession.hpp>
-#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
-#include <ResourceSystem/ResourceSystem.hpp>
+#include <Resources/Runtime/LibPlacebo/PlaceboSession.hpp>
+#include <Resources/Runtime/D3D11/D3D11Context.hpp>
+#include <Resources/ResourceSystem.hpp>
 #include "D3D11VulkanInterop.hpp"
 #include <Utiles/Logger/Logger.hpp>
 #include <RenderEngine/Color/ColorSpaceUtils.hpp>
@@ -10,7 +10,7 @@
 #include <d3d11_4.h>
 #include <dxgi1_2.h>
 #include <volk.h>
-#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
+#include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
 
 extern "C" {
 #include <libplacebo/d3d11.h>

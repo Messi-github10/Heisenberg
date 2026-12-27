@@ -1,5 +1,5 @@
 #pragma once
-#include <ResourceSystem/Interface/DriverEnums.hpp>
+#include <Resources/Interface/DriverEnums.hpp>
 
 namespace heisenberg::effects {
 

@@ -1,8 +1,8 @@
 #include <volk.h>
-#include <RenderEngine/Presentation/VideoPresenter.hpp>
+#include <Output/Video/VideoPresenter.hpp>
 #include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
-#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 #include <array>
 #include <cmath>
@@ -12,6 +12,7 @@
 
 namespace {
 using namespace heisenberg::renderer;
+using heisenberg::output::blitPresentationFrame;
 
 // Analytic IEC sRGB function, independent of OCIO/libplacebo CPU helpers.
 float encodeSrgb(float linear) {

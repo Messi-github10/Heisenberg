@@ -1,5 +1,5 @@
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
-#include <ResourceSystem/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
 #include "VulkanImageResource.hpp"
 #include <Utiles/Logger/Logger.hpp>
 #include <volk.h>

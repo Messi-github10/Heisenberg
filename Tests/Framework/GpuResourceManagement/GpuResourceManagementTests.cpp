@@ -1,11 +1,11 @@
-#include <ResourceSystem/Pool/ReadbackPool.hpp>
+#include <Resources/Pool/ReadbackPool.hpp>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/DriverApi.hpp>
-#include <ResourceSystem/Streaming/ResourceStreaming.hpp>
+#include <Resources/Streaming/ResourceStreaming.hpp>
 #include <RenderEngine/RenderGraph/TransientAllocator/TransientAllocator.hpp>
-#include <ResourceSystem/Lifetime/ExternalImageLease.hpp>
+#include <Resources/Lifetime/ExternalImageLease.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/Lifetime/DriverResourceRegistry.hpp>
-#include <ResourceSystem/Budget/MemoryBudget.hpp>
-#include <ResourceSystem/Memory/RingBuffer.hpp>
+#include <Resources/Budget/MemoryBudget.hpp>
+#include <Resources/Memory/RingBuffer.hpp>
 #include <gtest/gtest.h>
 #include <array>
 #include <numeric>

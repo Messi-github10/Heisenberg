@@ -1,7 +1,7 @@
 #include "ColorPipeline.hpp"
 #include "../FrameGraph.hpp"
 #include "../RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp"
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <mutex>
 
 namespace heisenberg::renderer::color {

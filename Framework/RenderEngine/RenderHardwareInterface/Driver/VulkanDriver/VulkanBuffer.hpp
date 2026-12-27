@@ -1,6 +1,6 @@
 #pragma once
-#include <ResourceSystem/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
-#include <ResourceSystem/Interface/BufferDescriptor.hpp>
+#include <Resources/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
+#include <Resources/Interface/BufferDescriptor.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 

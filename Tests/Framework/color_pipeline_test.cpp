@@ -1,7 +1,7 @@
 #include <volk.h>
 #include <RenderEngine/Color/ColorPipeline.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImage.hpp>
 #include <gtest/gtest.h>
 #include <array>

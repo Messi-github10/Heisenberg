@@ -1,5 +1,5 @@
 #include <thread>
-#include <ResourceSystem/ResourceSystem.hpp>
+#include <Resources/ResourceSystem.hpp>
 #include <gtest/gtest.h>
 #include <future>
 using namespace heisenberg::resource;

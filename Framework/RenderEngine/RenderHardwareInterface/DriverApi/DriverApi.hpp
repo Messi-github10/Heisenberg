@@ -1,7 +1,7 @@
 #pragma once
 #include "../Driver/DriverFactory.hpp"
-#include <ResourceSystem/Interface/IResourceBackend.hpp>
-#include <ThreadSystem/ThreadManager/ThreadManager.hpp>
+#include <Resources/Interface/IResourceBackend.hpp>
+#include <Execution/ThreadManager/ThreadManager.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 

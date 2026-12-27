@@ -1,4 +1,4 @@
-#include <ResourceSystem/Runtime/GpuRuntime.hpp>
+#include <Resources/Runtime/GpuRuntime.hpp>
 #include <Composition/CompositionBuilder.hpp>
 #include <Composition/CompositionExecutor.hpp>
 #include <Export/ExportSession.hpp>
@@ -9,7 +9,7 @@
 #include <iostream>
 #include <thread>
 #ifndef RESOURCE_BASELINE
-#include <ResourceSystem/ResourceSystem.hpp>
+#include <Resources/ResourceSystem.hpp>
 #include <windows.h>
 #endif
 

@@ -1,6 +1,6 @@
 #include "MultiOutputConsumer.hpp"
 #include <Export/Queue/FrameQueue.hpp>
-#include <ResourceSystem/ResourceSystem.hpp>
+#include <Resources/ResourceSystem.hpp>
 #include <algorithm>
 #include <numeric>
 #include <set>

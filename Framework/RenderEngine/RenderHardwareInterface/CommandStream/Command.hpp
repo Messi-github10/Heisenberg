@@ -1,12 +1,12 @@
 #pragma once
-#include <ResourceSystem/Interface/BufferDescriptor.hpp>
+#include <Resources/Interface/BufferDescriptor.hpp>
 #include "../DriverApi/DescriptorSet.hpp"
 #include "../DriverApi/ExternalImage.hpp"
 #include "../DriverApi/PipelineState.hpp"
 #include "../DriverApi/PixelBufferDescriptor.hpp"
 #include "../DriverApi/Program.hpp"
 #include "../DriverApi/SamplerDescriptor.hpp"
-#include <ResourceSystem/Interface/Synchronization.hpp>
+#include <Resources/Interface/Synchronization.hpp>
 #include <functional>
 
 namespace heisenberg::RenderHardwareInterface {

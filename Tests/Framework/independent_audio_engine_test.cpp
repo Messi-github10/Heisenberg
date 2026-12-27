@@ -1,9 +1,9 @@
 #include <Preview/VideoEngine.hpp>
 #include <Models/Timeline.hpp>
 #include <Models/MediaManifest.hpp>
-#include <MultiMedia/Audio/AudioResampler.hpp>
-#include <MultiMedia/DecoderContext.hpp>
-#include <MultiMedia/DemuxContext.hpp>
+#include <Media/Process/AudioResampler.hpp>
+#include <Media/Decoder/DecoderContext.hpp>
+#include <Media/Demuxer/DemuxContext.hpp>
 #include <Common/Stream.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>

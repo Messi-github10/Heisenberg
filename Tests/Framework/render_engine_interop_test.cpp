@@ -2,12 +2,13 @@
 #include <RenderEngine/Interop/FrameAccess.hpp>
 #include <Composition/CompositionPlan.hpp>
 #include <RenderEngine/RenderEngine.hpp>
-#include <RenderEngine/Presentation/VideoPresenter.hpp>
+#include <Output/Video/VideoPresenter.hpp>
+#include <Output/OutputSystem.hpp>
 #include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
-#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
-#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <Resources/Runtime/D3D11/D3D11Context.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 #include <Utiles/Logger/Logger.hpp>
 #include <spdlog/sinks/base_sink.h>
@@ -24,6 +25,7 @@
 namespace {
 using namespace heisenberg;
 using namespace heisenberg::renderer;
+using heisenberg::output::blitPresentationFrame;
 struct GpuFixture {
     std::unique_ptr<PlaceboGpuContext> gpu;
     std::string error;
@@ -586,10 +588,11 @@ TEST(RenderEngineInteropTest, OwnedContextSupportsOffscreenRenderingAndRestart) 
     RenderEngine engine;
     std::string error;
     ASSERT_TRUE(engine.initialize(&error)) << error;
-    EXPECT_FALSE(engine.hasSurface());
-    EXPECT_FALSE(engine.attachSurface(nullptr, 32, 24, &error));
-    EXPECT_FALSE(engine.hasSurface());
-    engine.detachSurface();
+    auto video = output::OutputSystem::createVideoOutput();
+    EXPECT_FALSE(video->hasSurface());
+    EXPECT_FALSE(video->attachSurface(nullptr, 32, 24, engine.deviceKey(), &error));
+    EXPECT_FALSE(video->hasSurface());
+    video->detachSurface();
 
     RenderRequest blank;
     blank.blank = true;
@@ -597,7 +600,7 @@ TEST(RenderEngineInteropTest, OwnedContextSupportsOffscreenRenderingAndRestart) 
     blank.targetFrame = 17;
     auto frame = engine.render(blank, &error);
     ASSERT_TRUE(frame) << error;
-    EXPECT_FALSE(engine.present(frame));
+    EXPECT_FALSE(video->present(frame));
     engine.shutdown();
     EXPECT_TRUE(heisenberg::renderer::FrameAccess::image(frame).ready.valid());
 

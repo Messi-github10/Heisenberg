@@ -9,7 +9,7 @@ enable_testing()
 
 option(HEISENBERG_IMAGE_OPERATORS_ONLY "Build the device-independent image operators and CPU tests" OFF)
 if(HEISENBERG_IMAGE_OPERATORS_ONLY)
-    add_subdirectory(Framework/ResourceSystem/Pool)
+    add_subdirectory(Framework/Resources/Pool)
     foreach(module RenderHardwareInterface RenderCommandSystem RenderGraph ImageOperatorSystem)
         add_subdirectory(Framework/RenderEngine/${module})
     endforeach()

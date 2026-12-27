@@ -1,9 +1,9 @@
-#include <ResourceSystem/Runtime/GpuRuntime.hpp>
+#include <Resources/Runtime/GpuRuntime.hpp>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QMessageBox>
-#include <ResourceSystem/ResourceSystem.hpp>
-#include <ThreadSystem/ThreadManager/ThreadManager.hpp>
+#include <Resources/ResourceSystem.hpp>
+#include <Execution/ThreadManager/ThreadManager.hpp>
 #include <QFileInfo>
 #include <QString>
 #include <Backend/MediaInfoProbe.hpp>

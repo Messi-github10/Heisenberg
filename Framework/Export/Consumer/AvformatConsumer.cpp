@@ -1,7 +1,7 @@
 #include "AvformatConsumer.hpp"
 #include <algorithm>
 #include <chrono>
-#include <ResourceSystem/Runtime/GpuRuntime.hpp>
+#include <Resources/Runtime/GpuRuntime.hpp>
 #include <cstring>
 #include <stdexcept>
 extern "C" {

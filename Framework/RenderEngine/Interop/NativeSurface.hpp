@@ -1,6 +1,6 @@
 #pragma once
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
-#include <ResourceSystem/ResourceSystem.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/ResourceSystem.hpp>
 #include <volk.h>
 extern "C" {
 #include <libavcodec/avcodec.h>

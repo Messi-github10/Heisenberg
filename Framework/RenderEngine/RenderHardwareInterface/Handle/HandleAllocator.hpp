@@ -1,6 +1,6 @@
 #pragma once
 #include "HandleDebug.hpp"
-#include <ResourceSystem/Interface/HandleTypes.hpp>
+#include <Resources/Interface/HandleTypes.hpp>
 #include "../DriverApi/ResourceInfo.hpp"
 #include <vector>
 #include <mutex>

@@ -1,6 +1,6 @@
 #pragma once
 #include "InFlightResources.hpp"
-#include <ResourceSystem/Lifetime/DeferredDeletionQueue.hpp>
+#include <Resources/Lifetime/DeferredDeletionQueue.hpp>
 #include <typeindex>
 #include <stdexcept>
 

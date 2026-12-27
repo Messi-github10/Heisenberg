@@ -5,8 +5,8 @@
 #include <RenderEngine/Color/ColorPipeline.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <RenderEngine/FrameGraph.hpp>
-#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>

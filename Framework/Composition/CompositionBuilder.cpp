@@ -5,7 +5,7 @@
 #include <Models/ClipAppearance.hpp>
 #include <Project/VideoProject.hpp>
 #include <algorithm>
-#include <MultiMedia/MediaSource/AudioStreamState.hpp>
+#include <Media/MediaSource/AudioStreamState.hpp>
 #include <unordered_map>
 
 namespace heisenberg {

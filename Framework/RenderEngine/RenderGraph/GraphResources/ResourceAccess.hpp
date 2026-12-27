@@ -1,6 +1,6 @@
 #pragma once
 #include "GraphResourceDesc.hpp"
-#include <ResourceSystem/Interface/Synchronization.hpp>
+#include <Resources/Interface/Synchronization.hpp>
 #include <algorithm>
 #include <stdexcept>
 

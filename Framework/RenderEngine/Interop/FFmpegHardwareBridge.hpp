@@ -1,6 +1,6 @@
 #pragma once
 #include <Common/VideoDeviceIdentity.hpp>
-#include <ResourceSystem/Device/DeviceManager.hpp>
+#include <Resources/Device/DeviceManager.hpp>
 
 struct AVBufferRef;
 struct AVFrame;

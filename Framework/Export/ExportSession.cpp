@@ -5,8 +5,8 @@
 #include "Consumer/IExportConsumer.hpp"
 #include "Progress/ExportProgressTracker.hpp"
 #include "Session/VideoPassState.hpp"
-#include <MultiMedia/Video/Encoder/Encoding.hpp>
-#include <MultiMedia/MediaSource/AudioStreamState.hpp>
+#include <Media/Encoder/Encoding.hpp>
+#include <Media/MediaSource/AudioStreamState.hpp>
 #include <atomic>
 #include <condition_variable>
 #include <mutex>

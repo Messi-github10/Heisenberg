@@ -2,7 +2,7 @@
 #include <RenderEngine/RenderCommandSystem/CommandBuilder/CommandBuilder.hpp>
 #include <RenderEngine/RenderCommandSystem/CommandExecutor/CommandExecutor.hpp>
 #include <RenderEngine/RenderCommandSystem/CommandExecutor/BindingState.hpp>
-#include <ResourceSystem/Pool/ResourcePool.hpp>
+#include <Resources/Pool/ResourcePool.hpp>
 #include <gtest/gtest.h>
 #include <array>
 #include <cstring>

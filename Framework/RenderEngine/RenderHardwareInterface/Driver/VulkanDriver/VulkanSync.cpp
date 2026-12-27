@@ -1,5 +1,5 @@
 #include "VulkanSync.hpp"
-#include <ResourceSystem/ResourceSystem.hpp>
+#include <Resources/ResourceSystem.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 

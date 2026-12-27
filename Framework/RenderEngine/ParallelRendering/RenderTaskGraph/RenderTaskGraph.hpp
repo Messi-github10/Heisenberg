@@ -1,7 +1,7 @@
 #pragma once
 #include "RenderTaskContext.hpp"
-#include <ThreadSystem/JobSystem/JobHandle.hpp>
-#include <ThreadSystem/JobSystem/JobSystemConfig.hpp>
+#include <Execution/JobSystem/JobHandle.hpp>
+#include <Execution/JobSystem/JobSystemConfig.hpp>
 
 namespace heisenberg { class JobSystem; }
 

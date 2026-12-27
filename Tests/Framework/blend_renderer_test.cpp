@@ -7,8 +7,8 @@
 #include <RenderEngine/RenderEngine.hpp>
 #include <RenderEngine/Blend/VulkanBlendPass.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImageResource.hpp>
-#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 
 #include <algorithm>

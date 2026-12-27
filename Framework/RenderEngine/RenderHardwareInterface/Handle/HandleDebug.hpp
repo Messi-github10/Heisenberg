@@ -1,5 +1,5 @@
 #pragma once
-#include <ResourceSystem/Interface/Handle.hpp>
+#include <Resources/Interface/Handle.hpp>
 #include <map>
 #include <string>
 

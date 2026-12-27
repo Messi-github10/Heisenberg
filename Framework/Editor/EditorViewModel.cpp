@@ -1,6 +1,6 @@
 #include "EditorViewModel.hpp"
 #include <Common/Stream.hpp>
-#include <MultiMedia/Demuxer/DemuxerFactory.hpp>
+#include <Media/Demuxer/DemuxerFactory.hpp>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>

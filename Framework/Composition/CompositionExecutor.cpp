@@ -1,6 +1,6 @@
 #include "CompositionExecutor.hpp"
-#include <MultiMedia/MediaSource/AudioStreamState.hpp>
-#include <MultiMedia/Audio/AudioResampler.hpp>
+#include <Media/MediaSource/AudioStreamState.hpp>
+#include <Media/Process/AudioResampler.hpp>
 #include "Decode/DecodeScheduler.hpp"
 #include "ExecutionPolicy/ExportExecutionPolicy.hpp"
 #include "ExecutionPolicy/PreviewExecutionPolicy.hpp"

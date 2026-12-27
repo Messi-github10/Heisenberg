@@ -1,9 +1,9 @@
 #include <volk.h>
 #include <Composition/Grade/ColorGrade.hpp>
 #include <Composition/Grade/GradeGpuPrograms.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <RenderEngine/Color/ColorPipeline.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
+#include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>

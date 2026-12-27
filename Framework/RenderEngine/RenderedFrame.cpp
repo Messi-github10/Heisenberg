@@ -1,8 +1,8 @@
 #include "Interop/FrameAccess.hpp"
-#include <ResourceSystem/ResourceSystem.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/ResourceSystem.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImageResource.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
+#include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <algorithm>
 #include <mutex>
 #include <stdexcept>

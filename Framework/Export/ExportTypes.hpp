@@ -1,6 +1,6 @@
 #pragma once
 #include <Export/Configuration/ResolvedExportConfiguration.hpp>
-#include <MultiMedia/Video/Encoder/Encoding.hpp>
+#include <Media/Encoder/Encoding.hpp>
 #include <functional>
 
 namespace heisenberg {

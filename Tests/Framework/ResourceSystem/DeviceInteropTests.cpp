@@ -1,11 +1,12 @@
-#include <ResourceSystem/Runtime/GpuRuntime.hpp>
+#include <Resources/Runtime/GpuRuntime.hpp>
 #include <Preview/IPreviewer.hpp>
+#include <Output/OutputSystem.hpp>
 #include <Composition/CompositionBuilder.hpp>
 #include <Export/ExportSession.hpp>
 #include <filesystem>
 #include <future>
-#include <ResourceSystem/ResourceSystem.hpp>
-#include <MultiMedia/MediaSource/MediaSourceFactory.hpp>
+#include <Resources/ResourceSystem.hpp>
+#include <Media/MediaSource/MediaSourceFactory.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <gtest/gtest.h>
 
@@ -257,6 +258,66 @@ INSTANTIATE_TEST_SUITE_P(Policy, ResourceExport,
 
 #include <windows.h>
 namespace {
+TEST(OutputSystemTest, EnumeratesEndpointsWithoutStartingPlayback) {
+    auto audio = output::OutputSystem::createAudioOutput();
+    EXPECT_FALSE(audio->isPlaying());
+    EXPECT_FALSE(audio->initialize({}, [](float*, uint32_t) {}));
+    for (const auto& display : output::OutputSystem::displays()) {
+        EXPECT_FALSE(display.name.empty());
+        EXPECT_GT(display.width, 0);
+        EXPECT_GT(display.height, 0);
+    }
+    auto devices = output::OutputSystem::audioDevices();
+    for (const auto& device : devices) EXPECT_TRUE(device.endpoint);
+    const auto primary = std::ranges::find_if(devices, [](const auto& device) { return device.isDefault; });
+    if (primary != devices.end()) {
+        EXPECT_TRUE(audio->initialize({48000, 2, ChannelLayout::Stereo},
+                                      [](float*, uint32_t) {}, primary->endpoint));
+        devices.clear();
+        EXPECT_FALSE(audio->isPlaying());
+    }
+}
+
+TEST(OutputSystemTest, RebindsWithoutRestartingRenderer) {
+    ResourceSystem resources({}, heisenberg::renderer::createGpuDeviceProvider());
+    ApplicationResources binding(resources);
+    auto devices = resources.start();
+    if (std::ranges::none_of(devices.items, [](auto& d) { return d.vulkan && !d.software; }))
+        GTEST_SKIP() << "No hardware Vulkan adapter";
+    {
+        struct Window {
+            HWND handle = CreateWindowExW(0, L"STATIC", L"Output test", WS_OVERLAPPEDWINDOW,
+                                          0, 0, 320, 240, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+            ~Window() { if (handle) DestroyWindow(handle); }
+        } window;
+        ASSERT_TRUE(window.handle);
+        RenderEngine engine;
+        std::string error;
+        ASSERT_TRUE(engine.initialize(&error)) << error;
+        const auto key = engine.deviceKey();
+        auto video = output::OutputSystem::createVideoOutput();
+        auto stale = key;
+        ++stale.generation;
+        EXPECT_FALSE(video->attachSurface(window.handle, 320, 240, stale, &error));
+        EXPECT_FALSE(video->hasSurface());
+        RenderRequest request;
+        request.blank = true;
+        request.settings = TimelineSettings::fromTimelineSettings(320, 240, 24);
+        for (int i = 0; i < 2; ++i) {
+            request.targetFrame = i;
+            auto frame = engine.renderOutput(request, {"sRGB - Display", "Un-tone-mapped", {}}, &error);
+            ASSERT_TRUE(frame) << error;
+            ASSERT_TRUE(video->attachSurface(window.handle, 320, 240, key, &error)) << error;
+            video->resize(320, 240);
+            EXPECT_TRUE(video->present(frame));
+            video->detachSurface();
+            EXPECT_FALSE(video->present(frame));
+            EXPECT_EQ(engine.deviceKey(), key);
+        }
+    }
+    EXPECT_TRUE(resources.shutdown(Clock::now() + std::chrono::seconds(2)).empty());
+}
+
 TEST(ResourceRecovery, ReattachesPausedPreviewAndIgnoresLateLoss) {
     ResourceSystem resources({}, heisenberg::renderer::createGpuDeviceProvider());
     ApplicationResources binding(resources);

@@ -1,22 +1,20 @@
-#include <ResourceSystem/Runtime/LibPlacebo/PlaceboSession.hpp>
+#include <Resources/Runtime/LibPlacebo/PlaceboSession.hpp>
 #include <RenderEngine/Interop/FrameAccess.hpp>
 #include <RenderEngine/Interop/CpuDownload.hpp>
-#include <MultiMedia/Video/PooledFrame.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
-#include <ResourceSystem/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
+#include <Media/Frame/PooledFrame.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
 #include <Utiles/Performance/IPerformance.hpp>
 #include "RenderEngine.hpp"
 #include "Backend/RenderBackendAccess.hpp"
-#include <ResourceSystem/ResourceSystem.hpp>
-#include <ResourceSystem/Runtime/Vulkan/ReadbackMemory.hpp>
+#include <Resources/ResourceSystem.hpp>
+#include <Resources/Runtime/Vulkan/ReadbackMemory.hpp>
 #include "Color/ColorConfiguration.hpp"
 #include "Color/ColorSpaceUtils.hpp"
 #include <Composition/EffectGraph/EffectGraph.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImageResource.hpp>
 #include "Backend/LibPlacebo/PlaceboRenderer.hpp"
-#include "Presentation/SwapChain.hpp"
-#include "Presentation/VideoPresenter.hpp"
-#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <Resources/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
 #include "FrameGraph.hpp"
 #include <Composition/EffectGraph/EffectManifest.hpp>
 #include "MultithreadedRendering/RenderSnapshot/RenderSnapshotBuilder.hpp"
@@ -29,7 +27,7 @@
 #include <Models/ClipAppearance.hpp>
 #include <Models/LayerGeometry.hpp>
 #include <RenderEngine/Interop/TextureInput.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
+#include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <Utiles/Logger/Logger.hpp>
 #include <volk.h>
 
@@ -81,10 +79,8 @@ struct RenderEngine::Impl {
     resource::DeviceLease renderLease;
     std::shared_ptr<PlaceboGpuContext> contextLease;
     pl_gpu gpu = nullptr;
-    pl_vulkan vulkan = nullptr;
     VulkanImageContext context;
     std::unique_ptr<PlaceboRenderer> placeboRenderer;
-    std::unique_ptr<VideoPresenter> presenter;
     std::unique_ptr<color::ColorConfiguration> colorPipeline;
     std::unique_ptr<TextureInput> textures;
     std::unique_ptr<RenderSession> session;
@@ -102,7 +98,6 @@ struct RenderEngine::Impl {
     ~Impl() {
         if (!gpu) return;
         check();
-        presenter.reset();
         pl_gpu_finish(gpu);
         synchronizedQueueWaitIdle(context.queue);
     }
@@ -195,7 +190,7 @@ bool RenderBackendAccess::initialize(RenderEngine& engine, pl_gpu gpu, pl_vulkan
         auto& shared = *nativeContext;
         require(vk->device == VkDevice(shared.device()) && vk->queue_graphics.index == shared.graphicsQueueFamily(),
                 "RenderEngine needs the shared device and graphics queue for image sharing");
-        impl_->gpu = gpu; impl_->vulkan = vk; impl_->owner = std::this_thread::get_id();
+        impl_->gpu = gpu; impl_->owner = std::this_thread::get_id();
         impl_->context.instance = vk->instance; impl_->context.device = vk->device; impl_->context.physicalDevice = vk->phys_device; impl_->context.queueFamilyIndex = vk->queue_graphics.index;
         vkGetDeviceQueue(vk->device,vk->queue_graphics.index,0,&impl_->context.queue);
         impl_->placeboRenderer = std::make_unique<PlaceboRenderer>(gpu);
@@ -210,25 +205,6 @@ bool RenderBackendAccess::initialize(RenderEngine& engine, pl_gpu gpu, pl_vulkan
     }
 }
 
-bool RenderEngine::attachSurface(void* nativeSurface, int width, int height, std::string* error) {
-    try {
-        impl_->check();
-        require(nativeSurface != nullptr, "Missing native surface");
-        detachSurface();
-        auto chain = std::make_unique<SwapChain>();
-        require(chain->initialize(impl_->vulkan, impl_->context.instance, nativeSurface, width, height),
-                "SwapChain initialization failed");
-        auto presenter = std::make_unique<VideoPresenter>();
-        require(presenter->initialize(impl_->gpu, impl_->vulkan, std::move(chain), width, height),
-                "VideoPresenter initialization failed");
-        impl_->presenter = std::move(presenter);
-        return true;
-    } catch (const std::exception& e) {
-        if (error) *error = e.what();
-        return false;
-    }
-}
-
 void RenderEngine::prepareColorWheels(const std::function<void(std::function<void()>)>& postToRenderThread) {
     impl_->check();
     // All three wheels share one shader and a pair of color conversions.
@@ -239,28 +215,6 @@ void RenderEngine::prepareColorWheels(const std::function<void(std::function<voi
         grade::makeColorGradeGpuProgram({}, grade::ColorGradeProgramDomain::Auxiliary)), postToRenderThread);
     impl_->session->prepareColorProgram(
         impl_->colorPipeline->processor(space, color::kWorkingSpace).gpuProgramSnapshot(), postToRenderThread);
-}
-
-bool RenderEngine::hasSurface() const {
-    return impl_->presenter != nullptr;
-}
-
-void RenderEngine::detachSurface() {
-    if (!hasSurface()) return;
-    impl_->check();
-    impl_->presenter.reset();
-}
-
-void RenderEngine::resize(int width, int height) {
-    if (!hasSurface()) return;
-    impl_->check();
-    impl_->presenter->resize(width, height);
-}
-
-bool RenderEngine::present(const RenderedFrame& frame) {
-    if (!hasSurface() || (impl_->renderLease.key().generation && !impl_->renderLease)) return false;
-    impl_->check();
-    return impl_->presenter->presentFrame(frame, *impl_->placeboRenderer);
 }
 
 void RenderEngine::setCancellation(std::function<bool()> cancelled) {

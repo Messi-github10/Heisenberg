@@ -1,14 +1,14 @@
 #include <RenderEngine/Interop/D3D11VulkanInterop.hpp>
 #include <RenderEngine/Interop/PlaceboImage.hpp>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/DriverApi.hpp>
-#include <ResourceSystem/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
-#include <ResourceSystem/Runtime/D3D11/D3D11Context.hpp>
+#include <Resources/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
+#include <Resources/Runtime/D3D11/D3D11Context.hpp>
 #include <d3d11.h>
 #include <wrl/client.h>
 extern "C" {
 #include <libavutil/frame.h>
 }
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <gtest/gtest.h>
 
 namespace heisenberg::RenderHardwareInterface {

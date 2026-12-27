@@ -2,7 +2,7 @@
 #include <Composition/CompositionBuilder.hpp>
 #include <Models/ProjectCodec.hpp>
 #include <Models/ProjectFile.hpp>
-#include <MultiMedia/Audio/Output/AudioDevice.hpp>
+#include <Output/OutputSystem.hpp>
 #include <Utiles/Logger/Logger.hpp>
 #include <algorithm>
 #include <atomic>
@@ -55,7 +55,7 @@ struct VideoEngine::Impl {
     AudioSpec audioSpec;
     std::atomic<int64_t> audioPosition{0};
     std::mutex deviceMutex;
-    std::unique_ptr<renderer::AudioDevice> device;
+    std::unique_ptr<output::IAudioOutput> device;
     bool audioClock = false, audioOutputEnabled = true, discardAudio = false;
     bool manualClock = false;
     double manualNow = 0.0, manualStart = 0.0;
@@ -151,7 +151,7 @@ struct VideoEngine::Impl {
           spec = audioSpec; }
         if (!spec.valid()) return;
         if (!device) {
-            auto candidate = std::make_unique<renderer::AudioDevice>();
+            auto candidate = output::OutputSystem::createAudioOutput();
             if (!candidate->initialize(spec, [this](float* out, uint32_t n) { audioData(out, n); })) {
                 std::lock_guard lock(mutex);
                 discardAudio = true; audioQueue.clear(); currentAudio.reset(); audioOffset = 0;

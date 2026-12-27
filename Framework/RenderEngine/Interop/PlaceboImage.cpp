@@ -1,5 +1,5 @@
 #include "PlaceboImage.hpp"
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 ExternalImage borrowPlacebo(pl_gpu gpu, pl_tex tex, Format format, Usage usage, uint64_t generation) {

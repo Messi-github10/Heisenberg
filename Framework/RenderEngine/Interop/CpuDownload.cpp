@@ -1,10 +1,10 @@
 #include <RenderEngine/Interop/FrameAccess.hpp>
-#include <ResourceSystem/ResourceSystem.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanContext.hpp>
-#include <ResourceSystem/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
+#include <Resources/ResourceSystem.hpp>
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
+#include <Resources/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
 #include "CpuDownload.hpp"
-#include <ResourceSystem/Runtime/Vulkan/ReadbackMemory.hpp>
-#include <ResourceSystem/Runtime/Vulkan/VulkanQueueSync.hpp>
+#include <Resources/Runtime/Vulkan/ReadbackMemory.hpp>
+#include <Resources/Runtime/Vulkan/VulkanQueueSync.hpp>
 #include <algorithm>
 #include <stdexcept>
 extern "C" {

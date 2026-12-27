@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
-#include <ThreadSystem/ThreadManager/ThreadManager.hpp>
-#include <ThreadSystem/JobSystem/JobSystem.hpp>
+#include <Execution/ThreadManager/ThreadManager.hpp>
+#include <Execution/JobSystem/JobSystem.hpp>
 #include <latch>
 #include <semaphore>
 

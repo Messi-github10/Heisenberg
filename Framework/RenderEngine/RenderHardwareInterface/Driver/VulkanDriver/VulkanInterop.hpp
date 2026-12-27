@@ -2,7 +2,7 @@
 #include "VulkanTexture.hpp"
 #include "VulkanCommands.hpp"
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImage.hpp>
-#include <ResourceSystem/Lifetime/ExternalImageLease.hpp>
+#include <Resources/Lifetime/ExternalImageLease.hpp>
 
 namespace heisenberg::RenderHardwareInterface {
 

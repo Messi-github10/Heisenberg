@@ -3,7 +3,7 @@
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanImage.hpp>
 
 namespace heisenberg::renderer {
-// Native image access stays inside the renderer and backend integration tests.
+// Native image access for GPU interop, presentation and backend tests.
 struct FrameAccess {
     static RenderedFrame create(const vulkan::VulkanImageContext&, VkExtent2D, VkImageUsageFlags,
                                 effects::GraphImageContract, int64_t position, AVRational);

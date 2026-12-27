@@ -1,8 +1,8 @@
 #include <Common/AudioFrame.hpp>
-#include <MultiMedia/Audio/Encoder/AudioEncoder.hpp>
-#include <MultiMedia/Muxer/Muxer.hpp>
-#include <MultiMedia/Video/Encoder/EncoderInternal.hpp>
-#include <MultiMedia/Video/Encoder/VideoEncoder.hpp>
+#include <Media/Encoder/AudioEncoder.hpp>
+#include <Media/Muxer/Muxer.hpp>
+#include <Media/Encoder/EncoderInternal.hpp>
+#include <Media/Encoder/VideoEncoder.hpp>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>

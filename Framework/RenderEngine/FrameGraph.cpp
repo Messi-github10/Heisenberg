@@ -2,7 +2,7 @@
 #include <Composition/EffectGraph/EffectManifest.hpp>
 #include <bit>
 #include <RenderEngine/RenderHardwareInterface/DriverApi/ProgramLibrary.hpp>
-#include <ThreadSystem/JobSystem/JobSystem.hpp>
+#include <Execution/JobSystem/JobSystem.hpp>
 #include <algorithm>
 #include <cstring>
 #include <set>

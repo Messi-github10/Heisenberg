@@ -1,6 +1,6 @@
 #pragma once
 #include "CircularBuffer.hpp"
-#include <ResourceSystem/Interface/CallbackHandler.hpp>
+#include <Resources/Interface/CallbackHandler.hpp>
 #include <mutex>
 #include <condition_variable>
 #include <deque>

@@ -1,7 +1,7 @@
 #pragma once
 #include "../FrameScheduler/FrameRequest.hpp"
 #include <RenderEngine/RenderCommandSystem/CommandList/CommandList.hpp>
-#include <ThreadSystem/JobSystem/JobHandle.hpp>
+#include <Execution/JobSystem/JobHandle.hpp>
 #include <RenderEngine/RenderGraph/GraphExecutor/GraphExecutor.hpp>
 #include <RenderEngine/ParallelRendering/WorkPartitioner/PartitionPolicy.hpp>
 

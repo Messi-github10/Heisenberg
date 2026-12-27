@@ -1,7 +1,7 @@
 #pragma once
 #include <RenderEngine/RenderHardwareInterface/DriverApi/ExternalImage.hpp>
 #include <RenderEngine/Interop/FrameAccess.hpp>
-#include <ResourceSystem/Device/DeviceManager.hpp>
+#include <Resources/Device/DeviceManager.hpp>
 #include <libplacebo/gpu.h>
 
 struct ID3D11Device;

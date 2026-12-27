@@ -1,6 +1,6 @@
 #pragma once
 #include <volk.h>
-#include <ResourceSystem/Interface/Synchronization.hpp>
+#include <Resources/Interface/Synchronization.hpp>
 #include <stdexcept>
 #include <string>
 
