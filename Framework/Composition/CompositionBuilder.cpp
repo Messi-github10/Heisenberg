@@ -151,6 +151,9 @@ bool CompositionBuilder::build(
     plan.frameCount = timeline.totalFrames();
     plan.warnings = compatibility.messages;
     plan.colorSettings = colorSettings;
+    if (colorSettings.managedVideo()) {
+        plan.settings.setWorkingFormat(WorkingFormat::Rgba16f);
+    }
     if (!supportedColorSettings(colorSettings)) {
         plan.warnings.push_back(
             "unsupported color settings version; settings preserved without migration and cannot be executed"
@@ -183,7 +186,7 @@ bool CompositionBuilder::build(
         for (const auto& clip : track.clips) {
             // compatibilityFor is the single track/source-type gate. Known
             // media must also agree: a relabeled video asset is not audio extraction.
-            if (const auto* media = manifest.find(clip.mediaRef); media && media->type != track.type) {
+            if (const auto* media = manifest.find(clip.mediaRef); media && media->type != clip.mediaType) {
                 if (error) {
                     *error = "media type does not match its owning track: " + clip.mediaRef;
                 }
@@ -204,7 +207,9 @@ bool CompositionBuilder::build(
             value.id = clip.id;
             value.mediaRef = clip.mediaRef;
             value.audioSelection = clip.audioSelection;
-            value.sourcePath = resolver.expectedPath(clip.mediaRef);
+            if (isGraphic(clip.mediaType)) value.audioSelection = {AudioSelection::Mode::Disabled};
+            const bool title = isTitle(clip.mediaType);
+            if (!title) value.sourcePath = resolver.expectedPath(clip.mediaRef);
             auto [version, inserted] = versions.try_emplace(value.sourcePath);
             if (inserted) {
                 version->second = media_source::localVersion(value.sourcePath);
@@ -235,7 +240,7 @@ bool CompositionBuilder::build(
             value.volume = clip.volume;
             value.fadeInFrames = clip.fadeInFrames;
             value.fadeOutFrames = clip.fadeOutFrames;
-            if (value.sourcePath.empty()) {
+            if (!title && value.sourcePath.empty()) {
                 plan.warnings.push_back("offline media: " + clip.mediaRef);
             }
             if (!audio) {

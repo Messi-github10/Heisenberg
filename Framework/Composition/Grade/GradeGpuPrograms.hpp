@@ -2,7 +2,7 @@
 
 #include "ColorGrade.hpp"
 
-#include <RenderEngine/Color/ColorConfiguration.hpp>
+#include <RenderEngine/ColorManagement/Core/ColorConfiguration.hpp>
 
 namespace heisenberg::grade {
 

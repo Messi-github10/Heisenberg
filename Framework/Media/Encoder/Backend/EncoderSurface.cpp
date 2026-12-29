@@ -34,11 +34,17 @@ struct EncoderSurface::Impl {
     void addSlot() {
         auto slot = std::make_shared<Slot>();
         resource::Domain domain{resource::Kind::EncodeSlots};
-        auto permit = resource::applicationResources().reserve({{domain, 1}}, {"Encoder NV12"});
+        auto permit =
+            resource::applicationResources().reserve({{domain, 1}}, {p010 ? "Encoder P010" : "Encoder NV12"});
         if (!permit || !(slot->encoderSlot = permit.value.commit(domain, 1))) {
             throw std::runtime_error("Encoder input budget exhausted");
         }
-        slot->texture = transfer->createNv12(width, height);
+        slot->texture = transfer->create420(width, height, p010);
+        if (!slot->texture) {
+            throw std::runtime_error(
+                p010 ? "P010 shared input allocation failed" : "NV12 shared input allocation failed"
+            );
+        }
         slots.push_back(std::move(slot));
     }
 
@@ -49,6 +55,8 @@ struct EncoderSurface::Impl {
     VkCommandBuffer cmd{};
     VkFence fence{};
     uint32_t width{}, height{};
+    bool p010 = false;
+    AVColorTransferCharacteristic transferFunction{};
 
     ~Impl() {
         av_buffer_unref(&frames);
@@ -63,14 +71,14 @@ struct EncoderSurface::Impl {
     void init() {
         VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         cp.queueFamilyIndex = vk->graphicsQueueFamily();
-        check(vkCreateCommandPool(device, &cp, nullptr, &commands), "NV12 commands");
+        check(vkCreateCommandPool(device, &cp, nullptr, &commands), "encoder copy commands");
         VkCommandBufferAllocateInfo cb{
             VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, commands,
             VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1
         };
-        check(vkAllocateCommandBuffers(device, &cb, &cmd), "NV12 command buffer");
+        check(vkAllocateCommandBuffers(device, &cb, &cmd), "encoder copy command buffer");
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        check(vkCreateFence(device, &fi, nullptr, &fence), "NV12 fence");
+        check(vkCreateFence(device, &fi, nullptr, &fence), "encoder copy fence");
     }
 
     void
@@ -83,14 +91,14 @@ void EncoderSurface::Impl::copy(
     vulkan::VulkanSyncPoint inputReturned,
     interop::SharedTexture& slot
 ) {
-    check(vkResetCommandPool(device, commands, 0), "Reset NV12 pool");
-    check(vkResetFences(device, 1, &fence), "Reset NV12 fence");
+    check(vkResetCommandPool(device, commands, 0), "Reset encoder copy pool");
+    check(vkResetFences(device, 1, &fence), "Reset encoder copy fence");
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    check(vkBeginCommandBuffer(cmd, &begin), "Begin NV12");
+    check(vkBeginCommandBuffer(cmd, &begin), "Begin encoder copy");
 
     slot.recordCopy(cmd, y, uv, width, height);
-    check(vkEndCommandBuffer(cmd), "End NV12");
+    check(vkEndCommandBuffer(cmd), "End encoder copy");
 
     // The copy fence covers the source layout return and both plane transitions.
     // Only AMF may add a fourth, binary semaphore for surface reuse.
@@ -116,9 +124,9 @@ void EncoderSurface::Impl::copy(
     }
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &cmd;
-    check(synchronizedQueueSubmit(vk->graphicsQueue(), 1, &submit, fence), "Submit NV12");
+    check(synchronizedQueueSubmit(vk->graphicsQueue(), 1, &submit, fence), "Submit encoder copy");
     // Finish reading the borrowed libplacebo planes before returning them.
-    check(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "Wait NV12");
+    check(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "Wait encoder copy");
     slot.copied = true;
 }
 
@@ -132,6 +140,8 @@ EncoderSurface::EncoderSurface(AVCodecContext& codec, const std::string& name, u
         throw std::runtime_error("Hardware encoding requires a shared render/encoder adapter");
     }
     s.device = s.vk->device();
+    s.p010 = codec.pix_fmt == AV_PIX_FMT_P010LE;
+    s.transferFunction = codec.color_trc;
     s.width = codec.width;
     s.height = codec.height;
     interop::TextureApi target;
@@ -147,6 +157,9 @@ EncoderSurface::EncoderSurface(AVCodecContext& codec, const std::string& name, u
     s.transfer = interop::TextureTransferRegistry::create<interop::ITextureExport>(
         interop::TextureApi::Vulkan, target, interop::VulkanExportDesc{s.vk}
     );
+    if (!s.transfer) {
+        throw std::runtime_error("No Vulkan transfer adapter for " + name);
+    }
     codec.hw_device_ctx = dynamic_cast<const video_device::HardwareDeviceProvider&>(*s.transfer).refDevice();
     if (!codec.hw_device_ctx) {
         throw std::bad_alloc();
@@ -157,11 +170,13 @@ EncoderSurface::EncoderSurface(AVCodecContext& codec, const std::string& name, u
     }
     auto* frames = reinterpret_cast<AVHWFramesContext*>(codec.hw_frames_ctx->data);
     frames->format = codec.pix_fmt;
-    frames->sw_format = AV_PIX_FMT_NV12;
+    frames->sw_format = s.p010 ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
     frames->width = codec.width;
     frames->height = codec.height;
     if (av_hwframe_ctx_init(codec.hw_frames_ctx) < 0) {
-        throw std::runtime_error("FFmpeg NV12 hardware frames init failed");
+        throw std::runtime_error(
+            s.p010 ? "FFmpeg P010 hardware frames init failed" : "FFmpeg NV12 hardware frames init failed"
+        );
     }
     s.frames = av_buffer_ref(codec.hw_frames_ctx);
     if (!s.frames) {
@@ -190,9 +205,10 @@ std::shared_ptr<AVFrame> EncoderSurface::convert(const RenderedFrame& input) {
         it = std::prev(s.slots.end());
     }
     auto slot = *it;
-    s.converter.nv12(input, s.width, s.height, [&](const auto& y, const auto& uv, const auto& returned) {
-        s.copy(y, uv, returned, *slot->texture);
-    });
+    s.converter.semiPlanar(
+        input, s.width, s.height, s.transferFunction,
+        [&](const auto& y, const auto& uv, const auto& returned) { s.copy(y, uv, returned, *slot->texture); }
+    );
 
     std::shared_ptr<AVFrame> frame(av_frame_alloc(), [](AVFrame* f) { av_frame_free(&f); });
     if (!frame) {
@@ -202,9 +218,9 @@ std::shared_ptr<AVFrame> EncoderSurface::convert(const RenderedFrame& input) {
     frame->height = s.height;
     frame->format = reinterpret_cast<AVHWFramesContext*>(s.frames->data)->format;
     frame->color_range = AVCOL_RANGE_MPEG;
-    frame->colorspace = AVCOL_SPC_BT709;
-    frame->color_primaries = AVCOL_PRI_BT709;
-    frame->color_trc = AVCOL_TRC_BT709;
+    frame->colorspace = s.p010 ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709;
+    frame->color_primaries = s.p010 ? AVCOL_PRI_BT2020 : AVCOL_PRI_BT709;
+    frame->color_trc = s.transferFunction;
     frame->chroma_location = AVCHROMA_LOC_CENTER;
     frame->hw_frames_ctx = av_buffer_ref(s.frames);
     if (!frame->hw_frames_ctx) {

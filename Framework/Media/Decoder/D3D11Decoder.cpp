@@ -1,3 +1,4 @@
+#include "PacketMetadata.hpp"
 #include <Media/Decoder/D3D11Decoder.hpp>
 
 #include <Common/Codec.hpp>
@@ -239,6 +240,7 @@ int D3D11Decoder::open(const Stream& stream) {
         impl_->close();
         return AVERROR(ENOMEM);
     }
+    trackPacketMetadata(*impl_->ctx);
     const int result = avcodec_open2(impl_->ctx, impl_->codec, nullptr);
     if (result < 0) {
         LOG_WARN(
@@ -285,7 +287,7 @@ int D3D11Decoder::sendPacket(std::shared_ptr<const Packet> packet) {
     if (packet->keyframe) {
         avPacket.flags |= AV_PKT_FLAG_KEY;
     }
-    return impl_->record(avcodec_send_packet(impl_->ctx, &avPacket));
+    return impl_->record(sendWithMetadata(*impl_->ctx,avPacket,*packet));
 }
 
 std::shared_ptr<AVFrame> D3D11Decoder::receiveFrame() {
@@ -314,6 +316,7 @@ std::shared_ptr<AVFrame> D3D11Decoder::receiveFrame() {
         impl_->record(AVERROR(ENOBUFS));
         return {};
     }
+    discardStaleHints(*raw);
     int64_t displayPts = raw->best_effort_timestamp;
     if (displayPts == AV_NOPTS_VALUE) {
         displayPts = raw->pts;

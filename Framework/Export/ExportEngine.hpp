@@ -15,7 +15,10 @@ namespace heisenberg {
 struct ExportRequest {
     ProjectSnapshot snapshot;
     std::string outputPath;
-    ExportVideoCodec videoCodec = ExportVideoCodec::H264;
+    // The project chooses H.264 for SDR or HEVC Main10 for PQ/HLG.
+    // A codec supplied here is a constraint. Use configuration for a
+    // different delivery standard, including SDR from an HDR project.
+    std::optional<ExportVideoCodec> videoCodec;
     int crf = 20;
     std::string preset = "medium";
     bool overwrite = false;

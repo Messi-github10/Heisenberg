@@ -3,6 +3,18 @@
 #include <Export/Timing/ExportTimeline.hpp>
 
 namespace heisenberg {
+inline std::string encoderTransfer(const std::string& name, bool hdr) {
+    const std::string format = hdr ? "P010" : "NV12";
+    if (name.ends_with("_nvenc")) {
+        return "Vulkan " + format + " -> CUDA NT handle -> NVENC";
+    }
+    if (name.ends_with("_amf")) {
+        return "Vulkan " + format + " -> NT shared AMF Vulkan surface";
+    }
+    return hdr ? "libplacebo BT.2020 limited YUV420P10LE -> CPU download"
+               : "libplacebo BT.709 limited 4:2:0 -> CPU download";
+}
+
 struct EncoderCandidate {
     std::string name;
     std::optional<uint64_t> adapter;

@@ -69,6 +69,13 @@ void VideoWidget::syncNativeWindow() {
                  SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+bool VideoWidget::event(QEvent* event) {
+    const bool handled = QWidget::event(event);
+    if (event->type() == QEvent::ScreenChangeInternal || event->type() == QEvent::DevicePixelRatioChange)
+        emit monitorProbeRequested();
+    return handled;
+}
+
 void VideoWidget::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     syncNativeWindow();

@@ -1,6 +1,9 @@
 #pragma once
 
 #include <functional>
+extern "C" {
+#include <libavutil/pixfmt.h>
+}
 #include <memory>
 
 struct AVFrame;
@@ -29,6 +32,8 @@ class PlaceboConverter {
         const vulkan::VulkanImageRef& uv,
         const vulkan::VulkanSyncPoint& inputReturned
     )>;
+    void
+    semiPlanar(const RenderedFrame&, int width, int height, AVColorTransferCharacteristic, const CopyPlanes&);
     void nv12(const RenderedFrame&, int width, int height, const CopyPlanes&);
 
   private:

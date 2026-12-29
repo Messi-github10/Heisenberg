@@ -40,6 +40,8 @@ public:
     void showFileInfo(const QString& path);
     void showError(const QString& message);
     void showColorSettings();
+    void editTitle(bool subtitle, bool edit);
+    void editPlayback();
 
 signals:
     void aboutToClose();

@@ -75,8 +75,8 @@ bool Clip::contains(int64_t frame) const {
 }
 
 int64_t Clip::sourceFramesConsumed() const {
-    const double value = std::round(static_cast<double>(durationFrames) * speed);
-    if (!finite(value) || value > static_cast<double>(std::numeric_limits<int64_t>::max())) {
+    const double value = std::round(static_cast<double>(durationFrames) * speed + retimeRemainder);
+    if (!finite(value) || value < 0 || value >= static_cast<double>(std::numeric_limits<int64_t>::max())) {
         return std::numeric_limits<int64_t>::max();
     }
     return static_cast<int64_t>(value);
@@ -289,11 +289,14 @@ bool validateTimeline(const Timeline& timeline, std::string* error) {
             const Transform& transform = clip->transform;
             const Crop& crop = clip->crop;
             const bool numeric =
-                finite(clip->speed) && finite(clip->volume) && finite(clip->opacity) &&
-                finite(clip->edgeRounding) && finite(clip->edgeSoftness) && finite(transform.centerX) &&
-                finite(transform.centerY) && finite(transform.width) && finite(transform.height) &&
-                finite(transform.rotation) && finite(transform.rotationX) && finite(transform.rotationY) &&
-                finite(crop.left) && finite(crop.top) && finite(crop.right) && finite(crop.bottom);
+                clip->trimStartFraction >= 0 && clip->trimStartFraction < 1 && clip->trimEndFraction >= 0 &&
+                clip->trimEndFraction < 1 && clip->retimeRemainder >= 0 &&
+                clip->retimeRemainder < clip->speed && finite(clip->speed) && finite(clip->volume) &&
+                finite(clip->opacity) && finite(clip->edgeRounding) && finite(clip->edgeSoftness) &&
+                finite(transform.centerX) && finite(transform.centerY) && finite(transform.width) &&
+                finite(transform.height) && finite(transform.rotation) && finite(transform.rotationX) &&
+                finite(transform.rotationY) && finite(crop.left) && finite(crop.top) && finite(crop.right) &&
+                finite(crop.bottom);
             const bool sourceOverflow =
                 consumed == std::numeric_limits<int64_t>::max() ||
                 clip->trimStartFrame > std::numeric_limits<int64_t>::max() - consumed ||
@@ -337,7 +340,9 @@ ProjectCompatibility compatibilityFor(const Timeline& timeline) {
             return result;
         }
         for (const Clip& clip : track.clips) {
-            if (clip.mediaType != track.type || clip.sourceClipType != track.type) {
+            if (owningTrack(clip.mediaType) != track.type || clip.sourceClipType != clip.mediaType ||
+                (isTitle(clip.mediaType) && (!clip.textContent || clip.textContent->empty() ||
+                                             (clip.textStyle && !clip.textStyle->is_object())))) {
                 result.level = CompatibilityLevel::Unsupported;
                 result.messages.push_back("video and audio clips must match their owning track type");
                 return result;

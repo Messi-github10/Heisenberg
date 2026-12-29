@@ -47,7 +47,8 @@ enum class ColorTransfer : int32_t {
     s_log2 = 16,
     scrgb = 17,
     acescct = 18,
-    count = 19,
+    bt709 = 19,
+    count = 20,
 };
 
 enum class AlphaMode : int32_t {

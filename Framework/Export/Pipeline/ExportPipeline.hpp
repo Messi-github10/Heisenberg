@@ -9,6 +9,7 @@ class ExportPipeline final : public IExportSource {
   public:
     ExportPipeline(const ExportSessionConfig&, CompositionExecutor::Cancel);
     ~ExportPipeline();
+    void collectWarnings(std::vector<std::string>& warnings) const;
     renderer::RenderedFrame videoFrame(int64_t) override;
     void download(const renderer::RenderedFrame&, AVFrame& yuv) override;
     std::shared_ptr<const AudioFrame>

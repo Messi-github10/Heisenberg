@@ -734,6 +734,9 @@ MediaResult<VideoSample> DecoderSession::videoFrame(MediaTime target, const Cont
                 }
                 sample.frame = std::move(clone);
             }
+            sample.frame->bindSource(
+                config_.version ? config_.version : config_.fileVersion, context.generation
+            );
             video_.published = sample.frame;
             if (sample.approximate) {
                 ++stats_.approximate;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Common/Rational.hpp>
+#include <Common/VideoDelivery.hpp>
 
 #include <map>
 #include <optional>
@@ -59,6 +60,7 @@ struct ExportTarget {
     std::optional<int> width, height;
     bool inheritProjectSize = false;
     int bitDepth = 8;
+    VideoDelivery delivery;
     bool preserveAlpha = false;
     std::optional<Rational> frameRate;
     std::map<std::string, std::string> metadata;

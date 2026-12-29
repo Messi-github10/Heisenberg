@@ -13,6 +13,8 @@
 namespace heisenberg {
 namespace renderer {
 
+struct VideoOutput;
+
 class PlaceboRenderer : public NonCopy {
   public:
     explicit PlaceboRenderer(pl_gpu gpu);
@@ -22,6 +24,7 @@ class PlaceboRenderer : public NonCopy {
     PlaceboRenderer& operator=(PlaceboRenderer&&) = delete;
 
     bool render(const pl_frame* image, const pl_frame* target, PlaceboPass pass);
+    bool presentVideo(const pl_frame&, const pl_frame&, const VideoOutput&);
     static bool render(pl_renderer renderer, const pl_frame* image, const pl_frame* target, PlaceboPass pass);
 
   private:

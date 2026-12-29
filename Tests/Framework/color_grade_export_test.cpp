@@ -56,6 +56,7 @@ JsonValue fullGrade() {
 ProjectSnapshot capture(const JsonValue& effect) {
     VideoProject project;
     ProjectFile file;
+    file.colorSettings = ColorSettings{}; // Historical v2 SDR reference.
     Timeline timeline;
     timeline.id = "timeline";
     timeline.width = 160; timeline.height = 120; timeline.fps = 24;

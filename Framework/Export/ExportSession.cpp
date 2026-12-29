@@ -255,6 +255,7 @@ struct ExportSession::Impl {
             consumer->run(pipeline, [this] { checkpoint(); }, stop.get_token());
             publish(ExportState::Draining);
             consumer->drain([this] { check(); });
+            pipeline.collectWarnings(final.warnings);
             if (analysis) {
                 continue;
             }

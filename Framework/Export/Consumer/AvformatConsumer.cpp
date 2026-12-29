@@ -38,6 +38,7 @@ AvformatConsumer::AvformatConsumer(
     }
     if (s.video) {
         VideoEncoderSettings v;
+        v.delivery = s.delivery;
         v.width = *s.width;
         v.height = *s.height;
         v.frameRate = t.timeline.rate().toAVRational();
@@ -73,10 +74,7 @@ AvformatConsumer::AvformatConsumer(
                 video_ = std::make_unique<VideoEncoder>(v);
                 t.encoder = candidate.name;
                 t.encoderLuid = candidate.adapter;
-                t.transfer = candidate.name.ends_with("_nvenc") ? "Vulkan NV12 -> CUDA NT handle -> NVENC"
-                             : candidate.name.ends_with("_amf")
-                                 ? "Vulkan NV12 -> NT shared AMF Vulkan surface"
-                                 : "libplacebo BT.709 limited 4:2:0 -> CPU download";
+                t.transfer = encoderTransfer(candidate.name, s.delivery.hdr());
             } catch (const EncodingError& error) {
                 attempt.error = error.what();
                 result.warnings.push_back(candidate.name + ": " + error.what());
@@ -149,7 +147,10 @@ int64_t AvformatConsumer::nextFrame() const {
 }
 
 Conversion AvformatConsumer::conversion() const {
-    return {*target_.settings.width, *target_.settings.height, !target_.encoder.starts_with("libx")};
+    return {
+        *target_.settings.width, *target_.settings.height, !target_.encoder.starts_with("libx"),
+        target_.settings.delivery.standard
+    };
 }
 
 int64_t AvformatConsumer::reserve(int64_t frame) {

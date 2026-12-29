@@ -51,6 +51,10 @@ class EditorViewModel {
     uint64_t revision() const;
     bool importMedia(const std::string& path, std::string* error = nullptr);
 
+    EditResult addTextClip(std::string text, bool subtitle, int64_t startFrame, int64_t durationFrames,
+                           JsonValue style = JsonValue::object());
+    EditResult editTextClip(const std::string& id, std::string text, JsonValue style);
+    EditResult setPlayback(const std::string& id, double speed, bool reverse, bool blendFrames);
     EditResult placeClip(
         const std::string& mediaRef,
         int64_t startFrame,

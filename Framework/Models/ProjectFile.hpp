@@ -25,7 +25,7 @@ struct MulticamSource {
 
 struct ProjectFile {
     std::vector<Timeline> timelines;
-    ColorSettings colorSettings;
+    ColorSettings colorSettings = newProjectColorSettings();
     JsonValue extensions = JsonValue::object(); // Unknown namespaces survive save/copy.
     JsonValue unknownFields = JsonValue::object();
     std::optional<std::string> activeTimelineId;

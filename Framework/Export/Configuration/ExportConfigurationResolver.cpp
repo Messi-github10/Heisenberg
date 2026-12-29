@@ -1,3 +1,4 @@
+#include <RenderEngine/ColorManagement/Output/OutputTransform.hpp>
 #include "ExportPreflight.hpp"
 
 #include <algorithm>
@@ -113,12 +114,19 @@ PreflightReport resolveExport(const CompositionPlan& plan, const ExportConfigura
                     (t.exportPreset != "project" && t.exportPreset != "1080p" && t.exportPreset != "720p")) {
                     fail("exportPreset", "Unknown export preset or version");
                 }
-                if (t.bitDepth != 8 || t.preserveAlpha) {
-                    fail(
-                        "video.format", "Only opaque 8-bit BT.709 4:2:0 is supported; requested " +
-                                            std::to_string(t.bitDepth) + " bits" +
-                                            (t.preserveAlpha ? " with alpha" : "")
-                    );
+                if (auto why = t.delivery.error(); !why.empty()) {
+                    fail("video.metadata", why);
+                }
+                if (t.preserveAlpha || t.bitDepth != (t.delivery.hdr() ? 10 : 8)) {
+                    fail("video.format", "Expected opaque 8-bit SDR or 10-bit HDR 4:2:0");
+                }
+                if (t.delivery.hdr()) {
+                    if (t.videoCodec != ExportVideoCodec::H265) {
+                        fail("videoCodec", "HDR requires HEVC Main10");
+                    }
+                    if (!renderer::color::videoOutput(plan.colorSettings, false).video.enabled) {
+                        fail("video.color", "Choose managed video color settings before exporting HDR");
+                    }
                 }
                 if (t.inheritProjectSize && (t.width || t.height)) {
                     fail("size", "Conflicting project and explicit dimensions");
@@ -140,7 +148,8 @@ PreflightReport resolveExport(const CompositionPlan& plan, const ExportConfigura
                         result.bytesPerSlot = imageBytes(plan.settings.width(), plan.settings.height(), 16) +
                                               imageBytes(plan.settings.width(), plan.settings.height(), 8);
                     }
-                    result.bytesPerSlot += imageBytes(w, h, 1) + 2 * imageBytes(w / 2, h / 2, 1) + 4096;
+                    result.bytesPerSlot += imageBytes(w, h, t.delivery.hdr() ? 2 : 1) +
+                                           2 * imageBytes(w / 2, h / 2, t.delivery.hdr() ? 2 : 1) + 4096;
                 }
                 if (t.crf && (*t.crf < 0 || *t.crf > 51)) {
                     fail("crf", "CRF must be between 0 and 51");

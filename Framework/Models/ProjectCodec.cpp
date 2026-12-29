@@ -119,6 +119,21 @@ json clipJson(const Clip& clip) {
     object["trimStartFrame"] = clip.trimStartFrame;
     object["trimEndFrame"] = clip.trimEndFrame;
     object["speed"] = clip.speed;
+    if (clip.reverse) {
+        object["reverse"] = true;
+    }
+    if (clip.blendFrames) {
+        object["blendFrames"] = true;
+    }
+    if (clip.trimStartFraction) {
+        object["trimStartFraction"] = clip.trimStartFraction;
+    }
+    if (clip.trimEndFraction) {
+        object["trimEndFraction"] = clip.trimEndFraction;
+    }
+    if (clip.retimeRemainder) {
+        object["retimeRemainder"] = clip.retimeRemainder;
+    }
     object["volume"] = clip.volume;
     using Mode = AudioSelection::Mode;
     switch (clip.audioSelection.mode) {
@@ -197,6 +212,11 @@ Clip parseClip(const json& object) {
     clip.trimStartFrame = valueOr<int64_t>(object, "trimStartFrame", 0);
     clip.trimEndFrame = valueOr<int64_t>(object, "trimEndFrame", 0);
     clip.speed = valueOr(object, "speed", 1.0);
+    clip.reverse = valueOr(object, "reverse", false);
+    clip.blendFrames = valueOr(object, "blendFrames", false);
+    clip.trimStartFraction = valueOr(object, "trimStartFraction", 0.0);
+    clip.trimEndFraction = valueOr(object, "trimEndFraction", 0.0);
+    clip.retimeRemainder = valueOr(object, "retimeRemainder", 0.0);
     clip.volume = valueOr(object, "volume", 1.0);
     using Mode = AudioSelection::Mode;
     clip.audioSelection.mode = Mode::First;

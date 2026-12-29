@@ -113,7 +113,7 @@ add_custom_command(
     OUTPUT "${FRAMEWORK_TEST_SDR_GRAY}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${FRAMEWORK_TEST_MEDIA_DIR}"
     COMMAND "${FFMPEG_EXE}" -y -hide_banner -loglevel error
-            -f lavfi -i "nullsrc=s=160x120:r=24:d=0.25,format=yuv420p,geq=lum='if(lt(X,20),16,if(lt(X,40),24,if(lt(X,60),40,if(lt(X,80),64,if(lt(X,100),96,if(lt(X,120),128,if(lt(X,140),192,235)))))))':cb=128:cr=128"
+            -f lavfi -i "nullsrc=s=160x120:r=24:d=0.25,format=yuv420p,geq=lum='if(lt(X,20),16,if(lt(X,40),24,if(lt(X,60),40,if(lt(X,80),64,if(lt(X,100),96,if(lt(X,120),128,if(lt(X,140),192,235)))))))':cb=128:cr=128,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
             -c:v libx264 -crf 0 -preset ultrafast
             -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv
             -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1
@@ -259,7 +259,52 @@ add_custom_target(HeisenbergFrameworkTestMedia
         "${FRAMEWORK_TEST_SDR_GRAY}"
         "${FRAMEWORK_TEST_EXECUTOR_LOOKAHEAD}")
 
+set(hdr_fixture "${FRAMEWORK_TEST_MEDIA_DIR}/hdr-stairs.mp4")
+add_custom_command(OUTPUT "${hdr_fixture}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${FRAMEWORK_TEST_MEDIA_DIR}"
+    COMMAND "${FFMPEG_EXE}" -y -hide_banner -loglevel error -f lavfi
+        -i "nullsrc=s=320x192:r=24:d=0.25,format=yuv420p10le,geq=lum='64+floor(X/40)*120':cb=512:cr=512"
+        -color_range tv -color_primaries bt2020 -colorspace bt2020nc -color_trc smpte2084
+        -c:v libx265 -preset ultrafast -x265-params lossless=1:log-level=error:pools=2:colorprim=9:transfer=16:colormatrix=9:range=limited "${hdr_fixture}"
+    VERBATIM)
+# The historical lossless x264 color reference is High 4:4:4 Predictive.
+# Transcode losslessly for the portable demo so all video tracks can use D3D11VA.
+set(sdr_demo "${FRAMEWORK_TEST_MEDIA_DIR}/sdr-main-320.mp4")
+add_custom_command(OUTPUT "${sdr_demo}"
+    COMMAND "${FFMPEG_EXE}" -y -hide_banner -loglevel error -i "${FRAMEWORK_TEST_SDR_GRAY}"
+        -map 0:v:0 -vf scale=320:240:flags=neighbor -c:v libx265 -preset ultrafast
+        -x265-params lossless=1:log-level=error:pools=2:colorprim=1:transfer=1:colormatrix=1:range=limited "${sdr_demo}"
+    DEPENDS "${FRAMEWORK_TEST_SDR_GRAY}"
+    VERBATIM)
+set(pq_ramp "${FRAMEWORK_TEST_MEDIA_DIR}/pq-ramp.mp4")
+add_custom_command(OUTPUT "${pq_ramp}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${FRAMEWORK_TEST_MEDIA_DIR}"
+    COMMAND "${FFMPEG_EXE}" -y -hide_banner -loglevel error -f lavfi
+        -i "nullsrc=s=896x192:r=24:d=0.25,format=yuv420p10le,geq=lum='64+min(X,876)':cb=512:cr=512,setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc"
+        -c:v libx265 -preset ultrafast -x265-params lossless=1:log-level=error:pools=2:colorprim=9:transfer=16:colormatrix=9:range=limited "${pq_ramp}"
+    VERBATIM)
+set(hdr_png "${FRAMEWORK_TEST_MEDIA_DIR}/graphic.png")
+set(hdr_exr "${FRAMEWORK_TEST_MEDIA_DIR}/scene.exr")
+set(hlg_fixture "${FRAMEWORK_TEST_MEDIA_DIR}/hlg-stairs.mp4")
+set(pq_motion "${FRAMEWORK_TEST_MEDIA_DIR}/pq-motion.mp4")
+add_custom_command(OUTPUT "${hdr_png}" "${hdr_exr}" "${hlg_fixture}" "${pq_motion}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${FRAMEWORK_TEST_MEDIA_DIR}"
+    COMMAND "${FFMPEG_EXE}" -y -hide_banner -loglevel error -f lavfi
+        -i "color=c=white@0.5:s=96x64,format=rgba" -frames:v 1 -update 1 -c:v png "${hdr_png}"
+    COMMAND "${FFMPEG_EXE}" -y -hide_banner -loglevel error -f lavfi
+        -i "nullsrc=s=96x64,format=gbrpf32le,geq=r='1.5':g='0.5':b='-0.25'" -frames:v 1 -update 1 -c:v exr "${hdr_exr}"
+    COMMAND "${FFMPEG_EXE}" -y -hide_banner -loglevel error -f lavfi
+        -i "nullsrc=s=320x192:r=24:d=0.25,format=yuv420p10le,geq=lum='64+floor(X/40)*120':cb='512+if(gte(Y,32),0,60)':cr='512-if(gte(Y,32),0,48)',setparams=range=limited:color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc"
+        -c:v libx265 -preset ultrafast -x265-params lossless=1:log-level=error:pools=2:colorprim=9:transfer=18:colormatrix=9:range=limited "${hlg_fixture}"
+    COMMAND "${FFMPEG_EXE}" -y -hide_banner -loglevel error -f lavfi
+        -i "nullsrc=s=320x192:r=24:d=0.25,format=yuv420p10le,geq=lum='384+N*64':cb=512:cr=512"
+        -color_range tv -color_primaries bt2020 -colorspace bt2020nc -color_trc smpte2084
+        -c:v libx265 -preset ultrafast -x265-params lossless=1:log-level=error:pools=2:keyint=24:bframes=0:colorprim=9:transfer=16:colormatrix=9:range=limited "${pq_motion}"
+    VERBATIM)
+set_source_files_properties(hdr_test.cpp PROPERTIES COMPILE_DEFINITIONS
+    "SDR_DEMO=\"${sdr_demo}\";HDR_FIXTURE=\"${hdr_fixture}\";HDR_PNG=\"${hdr_png}\";HDR_EXR=\"${hdr_exr}\";HLG_FIXTURE=\"${hlg_fixture}\";PQ_MOTION=\"${pq_motion}\"")
 add_executable(HeisenbergFrameworkTests
+    hdr_test.cpp "${sdr_demo}" "${hdr_fixture}" "${hdr_png}" "${hdr_exr}" "${hlg_fixture}" "${pq_motion}"
     timeline_settings_test.cpp
     video_engine_source_test.cpp
     frame_renderer_test.cpp
@@ -374,10 +419,12 @@ add_custom_command(OUTPUT "${resource_p010}"
         -pix_fmt yuv420p10le -c:v libx265 -preset ultrafast
         -x265-params log-level=error:pools=2 "${resource_p010}"
     VERBATIM)
-add_executable(HeisenbergResourceInteropTests ResourceSystem/DeviceInteropTests.cpp "${resource_p010}")
+add_executable(HeisenbergResourceInteropTests ResourceSystem/DeviceInteropTests.cpp "${pq_ramp}" "${resource_p010}" "${hdr_fixture}" "${hlg_fixture}" "${pq_motion}")
 add_dependencies(HeisenbergResourceInteropTests HeisenbergFrameworkTestMedia)
 target_link_libraries(HeisenbergResourceInteropTests PRIVATE HeisenbergFramework GTest::gtest_main)
 target_compile_definitions(HeisenbergResourceInteropTests PRIVATE
+    HDR_FIXTURE="${hdr_fixture}" HLG_FIXTURE="${hlg_fixture}" PQ_MOTION="${pq_motion}"
+    PQ_RAMP="${pq_ramp}"
     RESOURCE_P010="${resource_p010}"
     HEISENBERG_TEST_EXECUTOR_LOOKAHEAD="${FRAMEWORK_TEST_EXECUTOR_LOOKAHEAD}")
 heisenberg_deploy_runtime(HeisenbergResourceInteropTests)

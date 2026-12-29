@@ -21,7 +21,8 @@ pl_render_params placeboRenderParams(PlaceboPass pass) {
         break;
     case PlaceboPass::Present:
     case PlaceboPass::Export:
-        // Both receive output-encoded RGB. Keep the existing encoded-domain scaling.
+        // Managed video arrives linear. Legacy paths already provide their
+        // selected display encoding. Both scale in the declared source domain.
         params.disable_linear_scaling = true;
         break;
     }

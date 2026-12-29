@@ -1,3 +1,4 @@
+#include <RenderEngine/ColorManagement/Output/OutputTransform.hpp>
 #include "IPreviewer.hpp"
 
 #include <Output/OutputSystem.hpp>
@@ -133,6 +134,52 @@ class Previewer final : public IPreviewer {
         render_.postSync([this] { detachWindowOnRenderThread(); });
     }
 
+    void notifyPresented(const DecodedFrame& packet, bool presented) {
+        if (!presented || !playback_->isCurrentFrame(packet)) {
+            return;
+        }
+        const auto generation = packet.generation;
+        const double seconds = packet.targetPosition * packet.targetTimeBase.toDouble();
+        events_->generation.store(playback_->snapshot().generation, std::memory_order_release);
+        notifyListener([seconds](Listener& listener) { listener.onFramePresented(seconds); }, generation);
+    }
+
+    void reportMonitor() {
+        auto status = videoOutput_->monitorStatus();
+        if (monitorStatus_ == status) {
+            return;
+        }
+        monitorStatus_ = status;
+        notifyListener([status](Listener& listener) { listener.onMonitorChanged(status); });
+    }
+
+    void setPreviewDivisor(unsigned divisor) override {
+        if (divisor != 1 && divisor != 2 && divisor != 4) {
+            return;
+        }
+        render_.post([this, divisor] {
+            if (divisor == previewDivisor_) {
+                return;
+            }
+            previewDivisor_ = divisor;
+            renderPacket();
+        });
+    }
+
+    void refreshMonitor(output::MonitorMode mode) override {
+        render_.post([this, mode] {
+            if (!videoOutput_ || !videoOutput_->hasSurface()) {
+                return;
+            }
+            if (videoOutput_->refreshMonitor(mode) && lastRendered_ && lastPacket_ &&
+                playback_->isCurrentFrame(*lastPacket_)) {
+                const bool presented = videoOutput_->present(lastRendered_);
+                notifyPresented(*lastPacket_, presented);
+            }
+            reportMonitor();
+        });
+    }
+
     void resize(int w, int h) override {
         render_.post([this, w, h] {
             if (!renderEngine_ || !videoOutput_->hasSurface()) {
@@ -141,7 +188,13 @@ class Previewer final : public IPreviewer {
             videoOutput_->resize(w, h);
             videoWidth_ = w;
             videoHeight_ = h;
-            presentCurrentFrame();
+            if (lastRendered_ && lastPacket_ && playback_->isCurrentFrame(*lastPacket_)) {
+                const bool presented = videoOutput_->present(lastRendered_);
+                notifyPresented(*lastPacket_, presented);
+                reportMonitor();
+            } else {
+                presentCurrentFrame();
+            }
         });
     }
 
@@ -167,6 +220,27 @@ class Previewer final : public IPreviewer {
             sourceMediaRef_ = mediaRef;
             sourceColorGeneration_ = playback_ ? playback_->snapshot().generation : 0;
             resetPresentation();
+        });
+    }
+
+    void updateSourceColorSettings(const ColorSettings& settings) override {
+        std::string error;
+        if (!validateColorSettings(settings, &error) || !supportedColorSettings(settings)) {
+            if (error.empty()) {
+                error = "Unsupported preview source color settings";
+            }
+            notifyListener([error](Listener& listener) { listener.onRenderFailed(error); });
+            return;
+        }
+        render_.post([this, settings] {
+            if (!sourceColorGeneration_ || settings == sourceColorSettings_) {
+                return;
+            }
+            sourceColorSettings_ = settings;
+            reportedDiagnostics_.clear();
+            if (lastPacket_ && lastPacket_->sourceMode) {
+                renderPacket();
+            }
         });
     }
 
@@ -728,6 +802,7 @@ class Previewer final : public IPreviewer {
         request.clipId = packet.clipId;
         request.clipLocalFrame = packet.clipLocalFrame;
         request.sourceMode = packet.sourceMode;
+        request.previewDivisor = previewDivisor_;
         request.blank = packet.blank;
         std::vector<std::string> diagnostics;
         request.diagnostics = &diagnostics;
@@ -735,12 +810,7 @@ class Previewer final : public IPreviewer {
         lastRendered_ = {};
         renderer::ColorOutputRequest output;
         if (request.plan) {
-            output.display = request.plan->colorSettings.previewOutput.display;
-            output.view = request.plan->colorSettings.previewOutput.view;
-            if (request.plan->colorSettings.inputPolicyVersion == 2 && output.display == "sRGB - Display" &&
-                output.view == "Un-tone-mapped") {
-                output.intent = renderer::ColorOutputIntent::CodePreserving;
-            }
+            output = renderer::color::videoOutput(request.plan->colorSettings, true);
         } else {
             output.intent = renderer::ColorOutputIntent::CodePreserving;
         }
@@ -812,17 +882,12 @@ class Previewer final : public IPreviewer {
         }
         const auto presentStart = Clock::now();
         const bool presented = videoOutput_->present(lastRendered_);
+        reportMonitor();
         const double presentMs = elapsedMs(presentStart);
         recordPlaybackTiming(
             packet, renderMs, outputMs, presentMs, elapsedMs(totalStart), fallback, presented
         );
-        if (!presented || !playback_->isCurrentFrame(packet)) {
-            return;
-        }
-        const auto generation = packet.generation;
-        const double seconds = packet.targetPosition * packet.targetTimeBase.toDouble();
-        events_->generation.store(playback_->snapshot().generation, std::memory_order_release);
-        notifyListener([seconds](Listener& listener) { listener.onFramePresented(seconds); }, generation);
+        notifyPresented(packet, presented);
     }
 
     bool loadEffectGraph(const std::string& path, std::string* error) {
@@ -947,6 +1012,7 @@ class Previewer final : public IPreviewer {
     bool effectsQueued_ = false;
     effects::EffectGraph graphDocument_;
     renderer::RenderedFrame lastRendered_;
+    std::string monitorStatus_;
     std::optional<DiagnosticInputs> diagnosticInputs_;
     std::set<std::pair<std::string, std::string>> reportedDiagnostics_;
     std::map<std::string, PlaybackStats> playbackStats_;
@@ -955,6 +1021,7 @@ class Previewer final : public IPreviewer {
     std::string sourceMediaRef_;
     uint64_t sourceColorGeneration_ = 0;
     std::string effectGraphPath_;
+    unsigned previewDivisor_ = 1;
     int videoWidth_ = 0;
     int videoHeight_ = 0;
     bool shutdownDone_ = false;

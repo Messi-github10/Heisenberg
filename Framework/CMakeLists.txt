@@ -5,7 +5,7 @@ file(GLOB_RECURSE FRAMEWORK_SOURCES CONFIGURE_DEPENDS
     RenderEngine/Interop/VulkanToCpuFactory.cpp
     RenderEngine/Interop/TextureTransferRegistry.cpp
     RenderEngine/Interop/VulkanToCudaFactory.cpp RenderEngine/Interop/VulkanToAmfFactory.cpp
-    RenderEngine/Blend/*.cpp RenderEngine/Color/*.cpp)
+    RenderEngine/Blend/*.cpp RenderEngine/ColorManagement/*.cpp RenderEngine/Backend/OpenColorIO/*.cpp)
 file(GLOB render_frontend CONFIGURE_DEPENDS RenderEngine/*.cpp)
 list(APPEND FRAMEWORK_SOURCES ${render_frontend})
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Test/")
@@ -17,10 +17,16 @@ list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/(Models/(TimelineSettings|ClipAppe
 add_library(HeisenbergClipAppearance STATIC Models/ClipAppearance.cpp Models/BlendMode.cpp Models/Interpolation.cpp)
 target_include_directories(HeisenbergClipAppearance PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(HeisenbergClipAppearance PUBLIC nlohmann_json)
+# VideoFrame's inline constructors are used by render-only clients as well.
+list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "/Common/VideoMetadata[.]cpp$")
+add_library(HeisenbergVideoMetadata STATIC Common/VideoMetadata.cpp)
+target_include_directories(HeisenbergVideoMetadata PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(HeisenbergVideoMetadata PUBLIC ffmpeg)
 add_library(HeisenbergTimelineSettings STATIC Models/TimelineSettings.cpp)
 target_include_directories(HeisenbergTimelineSettings PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(HeisenbergTimelineSettings PUBLIC ffmpeg)
 if(MSVC)
+    target_compile_options(HeisenbergVideoMetadata PRIVATE /utf-8)
     target_compile_options(HeisenbergClipAppearance PRIVATE /utf-8)
     target_compile_options(HeisenbergTimelineSettings PUBLIC /utf-8)
 endif()
@@ -51,7 +57,7 @@ add_subdirectory(RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/Operat
 # These sources must compile without the native API include directories or
 # platform macros used by the application and the external image adapters.
 set(portable_sources ${FRAMEWORK_SOURCES})
-set(portable_pattern "/(Composition/|Models/|RenderEngine/(FrameGraph|Color/ColorPipeline)[.]cpp$)")
+set(portable_pattern "/(Composition/|Models/|RenderEngine/(FrameGraph|ColorManagement/(Core|Input|DynamicMetadata|Output|Mapping)/.*|Backend/OpenColorIO/(OcioConfig|OcioGpuProgram))[.]cpp$)")
 list(FILTER portable_sources INCLUDE REGEX "${portable_pattern}")
 list(FILTER FRAMEWORK_SOURCES EXCLUDE REGEX "${portable_pattern}")
 add_library(HeisenbergRenderFrontend OBJECT ${portable_sources})
@@ -67,6 +73,7 @@ endif()
 add_library(HeisenbergRenderBackend STATIC
     RenderEngine/Backend/LibPlacebo/PlaceboRenderConfig.cpp
     RenderEngine/Backend/LibPlacebo/PlaceboRenderer.cpp
+    RenderEngine/Backend/LibPlacebo/PlaceboHDR.cpp
     RenderEngine/Interop/FFmpegHardwareBridge.cpp
     RenderEngine/Backend/LibPlacebo/PlaneUploader.cpp
     RenderEngine/Interop/CpuToVulkanFactory.cpp
@@ -123,8 +130,25 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
         "${clip_header}" "${selection_header}")
     file(SHA256 "${clip_header}" clip_hash)
     file(SHA256 "${selection_header}" selection_hash)
+    set(frame_headers Common/VideoFrame.hpp Common/VideoMetadata.hpp Common/VideoSpec.hpp Common/VideoDelivery.hpp
+        Common/ImageContract.hpp Models/ColorSettings.hpp Export/Configuration/ExportConfiguration.hpp Export/ExportEngine.hpp
+        Preview/IPreviewer.hpp Output/Video/IVideoOutput.hpp Media/Encoder/VideoEncoder.hpp
+        RenderEngine/ColorManagement/Output/OutputTarget.hpp
+        RenderEngine/ColorManagement/Core/ColorConfiguration.hpp
+        RenderEngine/ColorManagement/Core/ColorTypes.hpp
+        RenderEngine/ColorManagement/Core/TransformPlan.hpp
+        RenderEngine/ColorManagement/Input/InputResolver.hpp
+        RenderEngine/ColorManagement/Input/InputTransform.hpp
+        RenderEngine/RenderedFrame.hpp RenderEngine/RenderRequest.hpp
+        Composition/CompositionPlan.hpp Composition/CompositionExecutor.hpp
+        RenderEngine/MultithreadedRendering/RenderSnapshot/RenderSnapshot.hpp)
+    foreach(header IN LISTS frame_headers)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${header}")
+        file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${header}" frame_hash)
+        string(APPEND clip_hash "${frame_hash}")
+    endforeach()
     string(SHA256 clip_layout "${clip_hash}${selection_hash}")
-    foreach(target HeisenbergClipAppearance HeisenbergRenderFrontend HeisenbergRenderEngine HeisenbergOutputSystem HeisenbergFramework)
+    foreach(target HeisenbergVideoMetadata HeisenbergMultithreadedRendering HeisenbergClipAppearance HeisenbergTimelineSettings HeisenbergRenderBackend HeisenbergRenderFrontend HeisenbergRenderEngine HeisenbergOutputSystem HeisenbergFramework)
         target_compile_definitions(${target} PUBLIC HEISENBERG_CLIP_LAYOUT="${clip_layout}")
     endforeach()
 endif()
@@ -148,7 +172,7 @@ target_link_libraries(HeisenbergFramework PUBLIC
     miniaudio
     nlohmann_json
     OpenColorIO::OpenColorIO
-    PRIVATE HeisenbergRenderEngine HeisenbergOutputSystem HeisenbergGpuRuntime
+    PRIVATE gdiplus HeisenbergRenderEngine HeisenbergOutputSystem HeisenbergGpuRuntime
     Performance HeisenbergRenderFrontend HeisenbergRenderBackend HeisenbergVulkanDriver HeisenbergImageOperatorPrograms
 )
 

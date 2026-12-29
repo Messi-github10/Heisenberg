@@ -117,6 +117,7 @@ private:
     void onOpenFailed(const std::string& reason) override;
     void onEffectGraphChanged(const std::string& path) override;
     void onEffectGraphFailed(const std::string& message) override;
+    void onMonitorChanged(const std::string&) override;
     void onRenderFailed(const std::string& message) override;
 
     bool    isPlaying_   = false;
@@ -133,6 +134,7 @@ private:
     bool shutdownDone_ = false;
     EditorSession* session_;
     bool previewingSource_ = false;
+    ColorSettings sourceColors_;
     QString currentSourceMediaRef_;
     bool sourceReady_ = false;
     double timelineTime_ = 0.0;

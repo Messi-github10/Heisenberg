@@ -61,7 +61,8 @@ MultiOutputConsumer::MultiOutputConsumer(
                 const auto format = outputs_.back()->conversion();
                 auto& input = minimumInputs_[format];
                 if (!input) {
-                    input = VideoEncoder::reserveInput(format.width, format.height, format.nv12);
+                    input =
+                        VideoEncoder::reserveInput(format.width, format.height, format.nv12, format.standard);
                 }
             }
             result.targets[i].encoder = c.targets[i].encoder;
@@ -160,10 +161,12 @@ void MultiOutputConsumer::run(
             }
             for (auto& [format, dst] : batch->converted) {
                 if (!dst) {
-                    dst = VideoEncoder::reserveInput(format.width, format.height, format.nv12);
+                    dst =
+                        VideoEncoder::reserveInput(format.width, format.height, format.nv12, format.standard);
                 }
                 source.download(next, *dst);
-                stats.readbackBytes += uint64_t(format.width) * format.height * 3 / 2;
+                stats.readbackBytes += uint64_t(format.width) * format.height * 3 /
+                                       (format.standard == VideoStandard::Sdr ? 2 : 1);
             }
             queue.submitReady(std::move(batch));
             stats.peakFrames = std::max(stats.peakFrames, queue.size());

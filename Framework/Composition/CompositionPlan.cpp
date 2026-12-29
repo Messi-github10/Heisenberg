@@ -28,7 +28,10 @@ std::optional<CompositionSample> sample(const CompositionPlan& plan, size_t trac
     result.trackId = track.id;
     result.clipIndex = static_cast<size_t>(found - clips.begin());
     result.sourceSeconds = plan.settings.secondsFromFrame(found->trimStartFrame) +
-                           plan.settings.secondsFromFrame(relative) * found->speed;
+                           found->visualSnapshot.trimStartFraction * plan.settings.timeBase().toDouble() +
+                           plan.settings.secondsFromFrame(
+                               found->visualSnapshot.reverse ? found->durationFrames - 1 - relative : relative
+                           ) * found->speed;
     result.clipLocalFrame = relative;
     result.speed = found->speed;
     result.gain = found->volume;

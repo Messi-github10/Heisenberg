@@ -58,6 +58,8 @@ public:
                            bool createNewTrack = false);
     EditResult rippleDeleteClip(const QString& clipId);
     EditResult setClipAudio(const QString& clipId, double volume, qint64 fadeInFrames, qint64 fadeOutFrames);
+    EditResult setTitle(const QString& id, const QString& text, bool subtitle, qint64 frame, qint64 duration, JsonValue style);
+    EditResult setPlayback(const QString& id, double speed, bool reverse, bool blendFrames);
     EditResult addTrack(ClipType type);
     EditResult removeTrack(const QString& trackId);
     EditResult renameTrack(const QString& trackId, const QString& name);

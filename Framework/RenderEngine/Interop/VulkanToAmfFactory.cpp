@@ -163,16 +163,16 @@ struct AmfSlot final : SharedTexture {
         check(import(device, &bind), "Import AMF semaphore");
     }
 
-    void share(uint64_t adapter, uint32_t width, uint32_t height) {
+    void share(uint64_t adapter, uint32_t width, uint32_t height, bool p010) {
+        const auto format = p010 ? VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16 : nv12;
+        const auto amfFormat = p010 ? amf::AMF_SURFACE_P010 : amf::AMF_SURFACE_NV12;
         checkAmf(
-            amfDevice->context->AllocSurface(
-                amf::AMF_MEMORY_VULKAN, amf::AMF_SURFACE_NV12, width, height, &surface
-            ),
-            "Allocate AMF NV12"
+            amfDevice->context->AllocSurface(amf::AMF_MEMORY_VULKAN, amfFormat, width, height, &surface),
+            "Allocate AMF 4:2:0"
         );
         if (!surface || surface->GetMemoryType() != amf::AMF_MEMORY_VULKAN ||
-            surface->GetFormat() != amf::AMF_SURFACE_NV12 || surface->GetPlanesCount() != 2) {
-            throw std::runtime_error("AMF did not allocate a Vulkan NV12 surface");
+            surface->GetFormat() != amfFormat || surface->GetPlanesCount() != 2) {
+            throw std::runtime_error("AMF did not allocate a Vulkan 4:2:0 surface");
         }
         auto* plane = surface->GetPlaneAt(0);
         auto* view = plane ? static_cast<amf::AMFVulkanView*>(plane->GetNative()) : nullptr;
@@ -180,10 +180,10 @@ struct AmfSlot final : SharedTexture {
             throw std::runtime_error("Missing AMF Vulkan plane");
         }
         native = view->pSurface;
-        if (native->cbSizeof < sizeof(*native) || !native->hMemory || native->eFormat != nv12 ||
+        if (native->cbSizeof < sizeof(*native) || !native->hMemory || native->eFormat != format ||
             native->iWidth != width || native->iHeight != height ||
             !(native->eUsage & amf::AMF_SURFACE_USAGE_LINEAR)) {
-            throw std::runtime_error("Expected a linear AMF Vulkan NV12 allocation");
+            throw std::runtime_error("Expected a linear AMF Vulkan 4:2:0 allocation");
         }
 
         // Match the AMF runtime's default linear NV12 image on the same physical device.
@@ -191,7 +191,7 @@ struct AmfSlot final : SharedTexture {
         external.handleTypes = handleType;
         VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &external};
         info.imageType = VK_IMAGE_TYPE_2D;
-        info.format = nv12;
+        info.format = format;
         info.extent = {width, height, 1};
         info.mipLevels = info.arrayLayers = 1;
         info.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -199,7 +199,7 @@ struct AmfSlot final : SharedTexture {
         info.tiling = VK_IMAGE_TILING_LINEAR;
         info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
-        check(vkCreateImage(device, &info, nullptr, &image), "Create AMF NV12 import image");
+        check(vkCreateImage(device, &info, nullptr, &image), "Create AMF 4:2:0 import image");
 
         VkMemoryRequirements req{};
         vkGetImageMemoryRequirements(device, image, &req);
@@ -209,7 +209,7 @@ struct AmfSlot final : SharedTexture {
         VkMemoryRequirements original{};
         requirements(amfDevice->native.hDevice, native->hImage, &original);
         if (req.size != original.size || req.alignment != original.alignment) {
-            throw std::runtime_error("Incompatible AMF NV12 image allocation");
+            throw std::runtime_error("Incompatible AMF 4:2:0 image allocation");
         }
         req.memoryTypeBits &= original.memoryTypeBits;
         VkMemoryGetWin32HandleInfoKHR exportInfo{VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
@@ -218,7 +218,7 @@ struct AmfSlot final : SharedTexture {
         HANDLE handle{};
         check(
             amfDevice->exportMemory(amfDevice->native.hDevice, &exportInfo, &handle),
-            "Export AMF NV12 NT handle"
+            "Export AMF 4:2:0 NT handle"
         );
         std::unique_ptr<void, decltype(&CloseHandle)> close(handle, CloseHandle);
         VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
@@ -229,7 +229,7 @@ struct AmfSlot final : SharedTexture {
         import.handleType = handleType;
         import.handle = handle;
         memoryAllocation.allocate(owner->physicalDevice(), adapter, req, &import);
-        check(vkBindImageMemory(device, image, memoryAllocation.handle, 0), "Bind shared AMF NV12");
+        check(vkBindImageMemory(device, image, memoryAllocation.handle, 0), "Bind shared AMF 4:2:0");
     }
 };
 
@@ -253,11 +253,11 @@ struct AmfExport final : ITextureExport, video_device::HardwareDeviceProvider {
         return refCopy;
     }
 
-    std::shared_ptr<SharedTexture> createNv12(uint32_t width, uint32_t height) override {
+    std::shared_ptr<SharedTexture> create420(uint32_t width, uint32_t height, bool p010) override {
         auto slot = std::make_shared<AmfSlot>();
         slot->amfDevice = device;
         slot->allocate(device->owner);
-        slot->share(adapter, width, height);
+        slot->share(adapter, width, height, p010);
         slot->shareSemaphore();
         return slot;
     }

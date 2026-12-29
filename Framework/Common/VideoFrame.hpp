@@ -1,6 +1,6 @@
 #pragma once
 
-#include "VideoSpec.hpp"
+#include "VideoMetadata.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -35,6 +35,7 @@ class VideoFrame {
         spec_.colorSpace = frame.colorspace;
         spec_.colorRange = frame.color_range;
         spec_.chromaLocation = frame.chroma_location;
+        describePixels(spec_, frame);
         pts_ = frame.pts;
         duration_ = frame.duration;
     }
@@ -45,6 +46,36 @@ class VideoFrame {
             return {};
         }
         return std::make_shared<VideoFrame>(std::move(image), position, frameRate);
+    }
+
+    static std::shared_ptr<VideoFrame>
+    decoded(std::shared_ptr<AVFrame> image, const StreamColor& defaults, int stream, uint64_t generation) {
+        auto metadata = std::make_shared<FrameColor>(resolveFrameColor(*image, defaults, stream, generation));
+        auto result = wrap(std::move(image), -1, defaults.spec.frameRate);
+        if (result->spec_.bitDepth == 0) {
+            result->spec_.bitDepth = defaults.spec.bitDepth;
+        }
+        result->color_ = std::move(metadata);
+        return result;
+    }
+
+    const FrameColor* sourceColor() const {
+        return color_.get();
+    }
+
+    // An audit trail can retain immutable metadata without pinning decoder surfaces.
+    std::shared_ptr<const FrameColor> colorSnapshot() const { return color_; }
+
+    // Rebind only the delivered wrapper. Cached frames and the decoder keep
+    // their original timestamp, identity and owned side data.
+    void bindSource(uint64_t version, uint64_t generation) {
+        if (!color_ || (color_->sourceVersion == version && color_->generation == generation)) {
+            return;
+        }
+        auto copy = std::make_shared<FrameColor>(*color_);
+        copy->sourceVersion = version;
+        copy->generation = generation;
+        color_ = std::move(copy);
     }
 
     const std::shared_ptr<AVFrame>& native() const {
@@ -113,6 +144,7 @@ class VideoFrame {
   private:
     std::shared_ptr<AVFrame> image_;
     VideoSpec spec_;
+    std::shared_ptr<const FrameColor> color_;
     int64_t pts_ = AV_NOPTS_VALUE;
     int64_t duration_ = 0;
     int64_t position_ = -1;

@@ -9,6 +9,7 @@ add_library(HeisenbergMultithreadedRendering STATIC
     DriverThread/DriverThread.cpp
 )
 target_link_libraries(HeisenbergMultithreadedRendering PUBLIC
+    HeisenbergVideoMetadata
     HeisenbergParallelRendering
     HeisenbergRenderGraph
 )

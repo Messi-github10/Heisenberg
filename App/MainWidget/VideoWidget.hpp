@@ -19,9 +19,14 @@ public:
     }
 
 signals:
+    void monitorModeChanged(int mode);
+    void monitorProbeRequested();
+    void previewDivisorChanged(unsigned divisor);
+    void monitorStatusChanged(const QString& status);
     void windowResized(int width, int height);
 
 protected:
+    bool event(QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void showEvent(QShowEvent* event) override;
 

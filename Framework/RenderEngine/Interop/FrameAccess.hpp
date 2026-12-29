@@ -22,6 +22,8 @@ struct FrameAccess {
         frame.publish();
     }
 
+    static void complete(RenderedFrame& frame) { frame.complete(); }
+
     static void release(const RenderedFrame&, vulkan::VulkanSyncPoint);
 };
 } // namespace heisenberg::renderer

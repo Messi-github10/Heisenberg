@@ -5,7 +5,7 @@ namespace heisenberg::renderer {
 namespace interop {
 void Memory::allocate(VkPhysicalDevice gpu, uint64_t adapter, VkMemoryRequirements req, const void* next) {
     resource::Domain local{resource::Kind::Local, adapter};
-    auto reservation = resource::applicationResources().reserve({{local, req.size}}, {"Shared NV12"});
+    auto reservation = resource::applicationResources().reserve({{local, req.size}}, {"Shared encoder surface"});
     if (!reservation) {
         throw std::runtime_error("Shared texture device memory budget exceeded");
     }

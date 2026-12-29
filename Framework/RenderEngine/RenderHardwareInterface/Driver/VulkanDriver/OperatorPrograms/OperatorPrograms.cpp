@@ -38,6 +38,9 @@ constexpr uint32_t blur[] = {
 constexpr uint32_t blend[] = {
 #include "blend.inc"
 };
+constexpr uint32_t interpolate[] = {
+#include "interpolate.inc"
+};
 constexpr uint32_t denoise[] = {
 #include "denoise.inc"
 };
@@ -63,6 +66,7 @@ constexpr Kernel kernels[] = {
     {"color.exposure", exposure, 1, 4},
     {"filter.gaussian_blur", blur, 1, 16},
     {"blend.normal", blend, 2, 4},
+    {"temporal.interpolate", interpolate, 2, 4},
     {"temporal.denoise", denoise, 5, 0},
     {"temporal.denoise.preview", preview, 3, 0}
 };

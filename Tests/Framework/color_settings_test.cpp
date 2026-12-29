@@ -31,7 +31,7 @@ TEST(ColorSettingsTest, NewProjectsUseFinishedSdrDefaults) {
     const auto settings = colorProject().colorSettings;
     EXPECT_EQ(settings.schemaVersion, 1);
     EXPECT_EQ(settings.inputPolicyVersion, 2);
-    EXPECT_EQ(settings.semanticsVersion, 2);
+    EXPECT_EQ(settings.semanticsVersion, 3);
     EXPECT_EQ(settings.previewOutput, (OutputSelection{"sRGB - Display", "Un-tone-mapped"}));
     EXPECT_EQ(settings.exportOutput, (OutputSelection{"Rec.1886 Rec.709 - Display", "Un-tone-mapped"}));
     EXPECT_FALSE(settings.legacyDefaultsApplied);

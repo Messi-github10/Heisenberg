@@ -26,6 +26,9 @@ struct RenderRequest {
     std::vector<std::string>* diagnostics = nullptr;
     std::string inputColorSpace;
     std::string sourceId;
+    bool requireResolvedInput = false;
+    // An ephemeral render choice. Never mutate timeline or export settings.
+    unsigned previewDivisor = 1;
 };
 
 } // namespace heisenberg::renderer

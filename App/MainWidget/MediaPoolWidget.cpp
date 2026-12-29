@@ -301,7 +301,7 @@ QString MediaPoolWidget::selectedMedia() const {
 
 void MediaPoolWidget::chooseFiles() {
     const auto files = QFileDialog::getOpenFileNames(this, tr("Import Media"), QString(),
-        tr("Media Files (*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.mts *.m2ts *.mp3 *.wav *.aac *.m4a *.flac *.ogg);;"
+        tr("Media Files (*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.mts *.m2ts *.mp3 *.wav *.aac *.m4a *.flac *.ogg *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff *.exr);;"
            "Video Files (*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.mts *.m2ts);;"
            "Audio Files (*.mp3 *.wav *.aac *.m4a *.flac *.ogg);;All Files (*)"));
     if (!files.isEmpty()) importFiles(files);
@@ -323,7 +323,7 @@ void MediaPoolWidget::refreshMedia() {
         auto* item = new QListWidgetItem(QString::fromUtf8(asset.name.c_str()), list_);
         item->setData(kRefRole, id);
         item->setData(kOfflineRole, asset.missing);
-        const bool supported = asset.type == heisenberg::ClipType::Video || asset.type == heisenberg::ClipType::Audio;
+        const bool supported = heisenberg::isVisual(asset.type) || asset.type == heisenberg::ClipType::Audio;
         item->setData(kSupportedRole, supported);
         item->setData(kTypeRole, QString::fromUtf8(heisenberg::toString(asset.type)).toUpper());
         QString detail = asset.missing ? tr("Offline") : tr("%1 s").arg(asset.duration, 0, 'f', 2);
@@ -336,7 +336,7 @@ void MediaPoolWidget::refreshMedia() {
         if (asset.missing || !supported)
             item->setFlags(item->flags() & ~Qt::ItemIsDragEnabled);
         if (thumbnails_.contains(id)) item->setIcon(QIcon(thumbnails_.value(id)));
-        else if (!asset.missing && asset.type == heisenberg::ClipType::Video && !attemptedThumbnails_.contains(id)) {
+        else if (!asset.missing && heisenberg::isVisual(asset.type) && !attemptedThumbnails_.contains(id)) {
             attemptedThumbnails_.insert(id);
             thumbnailQueue_.enqueue({id, path});
         }

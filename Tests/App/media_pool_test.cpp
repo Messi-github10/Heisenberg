@@ -278,6 +278,38 @@ TEST(MediaPoolUiTest, OfflineAssetsAndUnsupportedTracksCannotBeDraggedOrEdited) 
     EXPECT_FALSE(session.isDirty());
 }
 
+TEST(MediaPoolUiTest, SourceColorEditsAndUndoPreserveSourceAndPlayhead) {
+    EditorSession session;
+    heisenberg::ui::PlayerController player(&session);
+    player.setHardwareDecode(false);
+    ASSERT_TRUE(session.importFiles({HEISENBERG_TEST_MEDIA}).isEmpty());
+    const auto ref = QString::fromStdString(session.editor().manifest().entries().front().id);
+    player.previewAsset(ref);
+    ASSERT_TRUE(waitFor([&] { return player.previewingSource() && player.isSeekable(); }));
+    player.seek(0.5);
+    ASSERT_TRUE(waitFor([&] { return player.currentTime() > 0.4; }));
+    auto position = player.currentTime();
+    auto settings = session.editor().project().colorSettings;
+    settings.video.mode = heisenberg::ProjectMode::Hdr;
+    auto check = [&] {
+        QCoreApplication::processEvents();
+        EXPECT_TRUE(player.previewingSource());
+        EXPECT_EQ(player.currentSourceMediaRef(), ref);
+        EXPECT_DOUBLE_EQ(player.currentTime(), position);
+        EXPECT_FALSE(player.isPlaying());
+    };
+    ASSERT_TRUE(session.setColorSettings(settings).changed());
+    check();
+    ASSERT_TRUE(session.setMediaInputColorSpace(ref, "ACEScg").changed());
+    check();
+    session.undo();
+    check();
+    session.redo();
+    check();
+    ASSERT_TRUE(session.placeMedia(ref, 0).changed());
+    EXPECT_FALSE(player.previewingSource());
+}
+
 TEST(MediaPoolUiTest, SourcePreviewAndScrubReturnToUnsavedTimeline) {
     EditorSession session;
     heisenberg::ui::PlayerController player(&session);

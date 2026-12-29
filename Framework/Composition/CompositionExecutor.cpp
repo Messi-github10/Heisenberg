@@ -1,4 +1,5 @@
 #include "CompositionExecutor.hpp"
+#include <Media/Graphics/GraphicSource.hpp>
 
 #include <Media/MediaSource/AudioStreamState.hpp>
 #include <Media/Process/AudioResampler.hpp>
@@ -11,6 +12,7 @@
 #include <Models/ClipAppearance.hpp>
 
 #include <algorithm>
+#include <numeric>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -33,17 +35,25 @@ bool cancelled(const Context& context) noexcept {
 
 media_source::MediaTime
 sourceTime(const CompositionClip& clip, const CompositionSample& sample, Rational base) {
+    const auto local =
+        clip.visualSnapshot.reverse ? clip.durationFrames - 1 - sample.clipLocalFrame : sample.clipLocalFrame;
     const auto speed = Rational::fromDouble(clip.speed);
-    if (speed.numerator() <= 0 || speed.denominator() <= 0 ||
-        clip.trimStartFrame > INT64_MAX / speed.denominator() ||
-        sample.clipLocalFrame > (INT64_MAX - clip.trimStartFrame * speed.denominator()) / speed.numerator()) {
+    const auto fraction = Rational::fromDouble(clip.visualSnapshot.trimStartFraction);
+    if (speed.numerator() <= 0 || speed.denominator() <= 0 || fraction.denominator() <= 0 || local < 0) {
         return {-1, base};
     }
-    const int64_t ticks =
-        clip.trimStartFrame * speed.denominator() + sample.clipLocalFrame * speed.numerator();
-    const auto scale = static_cast<int64_t>(base.denominator()) * speed.denominator();
-    if (scale <= INT_MAX) {
-        return {ticks, Rational(base.numerator(), static_cast<int>(scale))};
+    const auto denominator = std::lcm(int64_t(speed.denominator()), int64_t(fraction.denominator()));
+    if (denominator <= INT_MAX / base.denominator()) {
+        const auto sub = int64_t(fraction.numerator()) * (denominator / fraction.denominator());
+        const auto step = int64_t(speed.numerator()) * (denominator / speed.denominator());
+        if (clip.trimStartFrame > (INT64_MAX - sub) / denominator) {
+            return {-1, base};
+        }
+        const auto start = clip.trimStartFrame * denominator + sub;
+        if (local > (INT64_MAX - start) / step) {
+            return {-1, base};
+        }
+        return {start + local * step, Rational(base.numerator(), int(base.denominator() * denominator))};
     }
     if (sample.sourceSeconds >= static_cast<double>(INT64_MAX) / 1e9) {
         return {-1, base};
@@ -93,6 +103,32 @@ struct CompositionExecutor::Impl {
     DecodeScheduler scheduler;
     std::map<int, AudioResampler> channelMixers;
     std::unordered_set<std::string> reported;
+    std::unordered_map<std::string, std::shared_ptr<VideoFrame>> graphicsCache;
+
+    std::shared_ptr<VideoFrame> graphic(const CompositionClip& clip, uint64_t generation) {
+        auto it = graphicsCache.find(clip.id);
+        if (it == graphicsCache.end()) {
+            const auto& source = clip.visualSnapshot;
+            if (!isTitle(source.mediaType) &&
+                (!clip.fileVersion || clip.fileVersion != media_source::localVersion(clip.sourcePath))) {
+                throw std::runtime_error("Missing or changed still image");
+            }
+            auto pixels =
+                isTitle(source.mediaType)
+                    ? graphics::rasterizeTitle(source, info.settings.width(), info.settings.height())
+                    : graphics::loadImage(clip.sourcePath);
+            if (graphicsCache.size() >= 8) {
+                graphicsCache.erase(graphicsCache.begin());
+            }
+            it = graphicsCache.emplace(clip.id, std::move(pixels)).first;
+        }
+        auto image = it->second->clone();
+        if (!image) {
+            throw std::bad_alloc();
+        }
+        image->bindSource(clip.sourceVersion ? clip.sourceVersion : snapshot->revision, generation);
+        return image;
+    }
 
     const IExecutionPolicy& policy() const {
         static const PreviewExecutionPolicy preview;
@@ -175,8 +211,14 @@ struct CompositionExecutor::Impl {
         const long double timeBase = static_cast<long double>(info.settings.timeBase().numerator()) /
                                      info.settings.timeBase().denominator();
         const long double local =
-            static_cast<long double>(target) - info.settings.audioSamplePosition(clip.startFrame);
-        return static_cast<double>(clip.trimStartFrame * timeBase * rate + local * clip.speed);
+            clip.visualSnapshot.reverse
+                ? info.settings.audioSamplePosition(clip.startFrame + clip.durationFrames) - 1 -
+                      static_cast<long double>(target)
+                : static_cast<long double>(target) - info.settings.audioSamplePosition(clip.startFrame);
+        return static_cast<double>(
+            (clip.trimStartFrame + clip.visualSnapshot.trimStartFraction) * timeBase * rate +
+            local * clip.speed
+        );
     }
 
     Status mixContribution(
@@ -199,8 +241,8 @@ struct CompositionExecutor::Impl {
         if (!clip.audioSelectionError.empty()) {
             return failure(clip.id, clip.sourcePath, clip.audioSelectionError, error);
         }
-        const double firstPosition = sourcePosition(clip, begin);
-        const double lastPosition = sourcePosition(clip, end - 1);
+        const double firstPosition = sourcePosition(clip, clip.visualSnapshot.reverse ? end - 1 : begin);
+        const double lastPosition = sourcePosition(clip, clip.visualSnapshot.reverse ? begin : end - 1);
         if (!std::isfinite(firstPosition) || !std::isfinite(lastPosition) ||
             firstPosition < static_cast<double>(std::numeric_limits<int64_t>::min()) ||
             lastPosition >= static_cast<double>(std::numeric_limits<int64_t>::max() - 2)) {
@@ -259,7 +301,7 @@ struct CompositionExecutor::Impl {
         }
         // On an integer 1:1 mapping the neighbouring sample has zero weight.
         // Accumulate contiguous planes, leaving any missing tail untouched.
-        if (clip.speed == 1.0 && !clip.fadeInFrames && !clip.fadeOutFrames &&
+        if (!clip.visualSnapshot.reverse && clip.speed == 1.0 && !clip.fadeInFrames && !clip.fadeOutFrames &&
             clip.audioSelection.routes.empty() && samples.value.size() == 1 && first >= 0 &&
             last <= (int64_t{1} << 53) && firstPosition == first && lastPosition == last - 1 &&
             last - first == end - begin) {
@@ -340,6 +382,7 @@ void CompositionExecutor::setHardwareDecode(bool enabled) {
 void CompositionExecutor::close() {
     impl_->reset();
     impl_->snapshot.reset();
+    impl_->graphicsCache.clear();
     impl_->appearanceTracks.clear();
     impl_->info = {};
     impl_->warnings.clear();
@@ -394,6 +437,10 @@ CompositionExecutor::open(const CompositionPlan& plan, Options options, Context 
             }
             if (clip.id.empty() || !ids.insert(clip.id).second || clip.startFrame < previousEnd ||
                 clip.durationFrames <= 0 || clip.trimStartFrame < 0 || clip.trimEndFrame < 0 ||
+                !(clip.visualSnapshot.trimStartFraction >= 0 && clip.visualSnapshot.trimStartFraction < 1) ||
+                !(clip.visualSnapshot.trimEndFraction >= 0 && clip.visualSnapshot.trimEndFraction < 1) ||
+                !(clip.visualSnapshot.retimeRemainder >= 0 &&
+                  clip.visualSnapshot.retimeRemainder < clip.speed) ||
                 clip.startFrame > owned.frameCount ||
                 clip.durationFrames > owned.frameCount - clip.startFrame || !std::isfinite(clip.speed) ||
                 clip.speed <= 0 || !std::isfinite(clip.volume) ||
@@ -411,7 +458,10 @@ CompositionExecutor::open(const CompositionPlan& plan, Options options, Context 
     std::unordered_map<std::string, uint64_t> versions;
     for (auto& track : snapshot->tracks) {
         for (auto& clip : track.clips) {
-            if (clip.fileVersion) {
+            if (isGraphic(clip.visualSnapshot.mediaType)) {
+                clip.audioSelection = {AudioSelection::Mode::Disabled};
+            }
+            if (clip.fileVersion || isTitle(clip.visualSnapshot.mediaType)) {
                 continue;
             }
             auto [it, first] = versions.try_emplace(clip.sourcePath);
@@ -439,7 +489,9 @@ CompositionExecutor::open(const CompositionPlan& plan, Options options, Context 
     std::vector<media_source::SourceConfig> compatible;
     for (const auto& track : impl_->snapshot->tracks) {
         for (const auto& clip : track.clips) {
-            compatible.push_back(impl_->config(clip));
+            if (!isGraphic(clip.visualSnapshot.mediaType)) {
+                compatible.push_back(impl_->config(clip));
+            }
         }
         impl_->info.hasVideo |= track.type == ClipType::Video && !track.clips.empty();
         impl_->info.hasAudio |=
@@ -467,6 +519,28 @@ CompositionExecutor::openSource(const std::string& path, Options options, Contex
     impl_->options = options;
     impl_->scheduler.pool.capacity = options.sessionLimit;
     impl_->info.settings = settings;
+    if (graphics::isStillPath(sourcePath)) {
+        try {
+            auto image = graphics::loadImage(sourcePath);
+            auto video = settings.videoSpec();
+            video.width = image->spec().width;
+            video.height = image->spec().height;
+            CompositionPlan plan;
+            plan.settings = TimelineSettings(video, settings.audioSpec());
+            plan.frameCount = int64_t(std::llround(plan.settings.fps() * graphics::defaultSeconds));
+            clip.durationFrames = clip.visualSnapshot.durationFrames = plan.frameCount;
+            clip.visualSnapshot.mediaType = clip.visualSnapshot.sourceClipType = ClipType::Image;
+            plan.tracks = {{"source-track", ClipType::Video, false, false, {clip}}};
+            auto opened = open(plan, options, context);
+            if (opened) {
+                impl_->graphicsCache.emplace(clip.id, std::move(image));
+                opened.value.sourceMode = impl_->info.sourceMode = true;
+            }
+            return opened;
+        } catch (const std::exception& e) {
+            return {Status::Failure, {}, e.what()};
+        }
+    }
     auto lease = impl_->scheduler.pool.borrow(impl_->config(clip), context);
     if (!lease) {
         return {lease.status, {}, lease.error};
@@ -541,6 +615,8 @@ CompositionExecutor::VideoResult CompositionExecutor::videoFrame(int64_t frame, 
     struct LayerRead {
         size_t primary;
         std::vector<Dependency> dependencies;
+        std::optional<size_t> next;
+        double nextWeight = 0;
     };
 
     std::vector<LayerRead> layers;
@@ -549,12 +625,20 @@ CompositionExecutor::VideoResult CompositionExecutor::videoFrame(int64_t frame, 
             continue;
         }
         const auto& clip = impl_->snapshot->tracks[sample.trackIndex].clips[sample.clipIndex];
+        if (isGraphic(clip.visualSnapshot.mediaType)) {
+            layers.emplace_back();
+            continue;
+        }
         auto config = impl_->config(clip);
+        if (clip.visualSnapshot.blendFrames || clip.visualSnapshot.reverse) {
+            config.skipNonReference = false;
+        }
         const auto earliest = output.settings.secondsFromFrame(clip.trimStartFrame);
         const auto requestAt = [&](int64_t offset, double tolerance) {
             auto adjacent = sample;
             adjacent.clipLocalFrame += offset;
-            adjacent.sourceSeconds += output.settings.secondsFromFrame(offset) * clip.speed;
+            adjacent.sourceSeconds +=
+                output.settings.secondsFromFrame(clip.visualSnapshot.reverse ? -offset : offset) * clip.speed;
             const auto target = sourceTime(clip, adjacent, output.targetTimeBase);
             auto found = std::find_if(requests.begin(), requests.end(), [&](const auto& request) {
                 return media_source::sameVideoInput(request.config, config) && !(target < request.time) &&
@@ -571,7 +655,11 @@ CompositionExecutor::VideoResult CompositionExecutor::videoFrame(int64_t frame, 
         };
         LayerRead layer{};
         if (clip.temporalInputs.empty()) {
-            layer.primary = requestAt(0, impl_->policy().sourceTolerance(context.scrubTolerance, clip.speed));
+            layer.primary = requestAt(
+                0, (clip.visualSnapshot.blendFrames || clip.visualSnapshot.reverse)
+                       ? 0
+                       : impl_->policy().sourceTolerance(context.scrubTolerance, clip.speed)
+            );
         } else {
             // Request the window in source order, merging coincident offsets
             // across ports and layers. Never read through a neighbouring cut.
@@ -613,6 +701,51 @@ CompositionExecutor::VideoResult CompositionExecutor::videoFrame(int64_t frame, 
         requests, context, impl_->options.parallel,
         impl_->options.errorPolicy == CompositionErrorPolicy::Preview
     );
+    // Use the actual decoded presentation interval, including variable-rate
+    // pictures. Independent neighbouring clips are never interpolation inputs.
+    DecodeBatch adjacent;
+    size_t layerIndex = 0;
+    for (const auto& sample : samples) {
+        if (sample.hidden) {
+            continue;
+        }
+        auto& read = layers[layerIndex++];
+        const auto& clip = impl_->snapshot->tracks[sample.trackIndex].clips[sample.clipIndex];
+        if (!clip.visualSnapshot.blendFrames || isGraphic(clip.visualSnapshot.mediaType)) {
+            continue;
+        }
+        const auto& request = requests[read.primary];
+        const auto& picture = request.result.value;
+        if (!request.result || !picture.covers(request.time) || !(picture.begin < request.time)) {
+            continue;
+        }
+        const double limit = output.settings.secondsFromFrame(clip.trimStartFrame) +
+                             clip.visualSnapshot.trimStartFraction * output.settings.timeBase().toDouble() +
+                             output.settings.secondsFromFrame(clip.durationFrames) * clip.speed;
+        if (picture.end.seconds() >= limit - 1e-10) {
+            continue;
+        }
+        const auto fraction = (request.time.seconds() - picture.begin.seconds()) /
+                              (picture.end.seconds() - picture.begin.seconds());
+        if (!(fraction > 0 && fraction < 1)) {
+            continue;
+        }
+        auto same = std::find_if(adjacent.begin(), adjacent.end(), [&](const auto& existing) {
+            return media_source::sameVideoInput(existing.config, request.config) &&
+                   !(existing.time < picture.end) && !(picture.end < existing.time);
+        });
+        read.next = size_t(same - adjacent.begin());
+        read.nextWeight = fraction;
+        if (same == adjacent.end()) {
+            adjacent.push_back({request.config, picture.end, 0, request.earliest});
+        }
+    }
+    if (!adjacent.empty()) {
+        impl_->scheduler.run(
+            adjacent, context, impl_->options.parallel,
+            impl_->options.errorPolicy == CompositionErrorPolicy::Preview
+        );
+    }
     const auto assemble = std::chrono::steady_clock::now();
     output.dispatchNs = std::chrono::duration_cast<std::chrono::nanoseconds>(assemble - dispatch).count();
     for (const auto& request : requests) {
@@ -630,7 +763,21 @@ CompositionExecutor::VideoResult CompositionExecutor::videoFrame(int64_t frame, 
         const auto& track = impl_->snapshot->tracks[sample.trackIndex];
         const auto& clip = track.clips[sample.clipIndex];
         auto& read = layers[index++];
-        auto& request = requests[read.primary];
+        DecodeRequest graphic;
+        const bool still = isGraphic(clip.visualSnapshot.mediaType);
+        if (still) {
+            try {
+                graphic.time = {sample.clipLocalFrame, output.targetTimeBase};
+                graphic.result.value = {
+                    impl_->graphic(clip, context.generation),
+                    {0, output.targetTimeBase},
+                    {clip.durationFrames, output.targetTimeBase}
+                };
+            } catch (const std::exception& e) {
+                graphic.result = {Status::Failure, {}, e.what()};
+            }
+        }
+        auto& request = still ? graphic : requests[read.primary];
         auto& result = request.result;
         if (result.status == Status::Cancelled || cancelled(context)) {
             return {Status::Cancelled};
@@ -685,6 +832,23 @@ CompositionExecutor::VideoResult CompositionExecutor::videoFrame(int64_t frame, 
                  result.value.approximate, errorSeconds, std::move(temporal), request.time,
                  result.value.begin, result.value.end}
             );
+            if (read.next) {
+                const auto& other = adjacent[*read.next].result;
+                if (other.status == Status::Cancelled || cancelled(context)) {
+                    return {Status::Cancelled};
+                }
+                if (other && other.value.covers(result.value.end) && !other.value.approximate) {
+                    output.layers.back().nextFrame = other.value.frame;
+                    output.layers.back().nextWeight = read.nextWeight;
+                } else if (other.status != Status::End) {
+                    if (impl_->failure(
+                            clip.id, clip.sourcePath, "Missing blend frame: " + other.error, error
+                        ) == Status::Failure) {
+                        return {Status::Failure, {}, error};
+                    }
+                    output.degraded = true;
+                }
+            }
         }
     }
     if (cancelled(context)) {

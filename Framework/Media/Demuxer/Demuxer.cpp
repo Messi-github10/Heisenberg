@@ -282,6 +282,8 @@ CodecParams Demuxer::avstreamToCodecparams(const AVStream* avstream) {
 
     if (codecPar->codec_type == AVMEDIA_TYPE_VIDEO) {
         params.type = CodecParams::VIDEO;
+        params.video.color = streamColor(*codecPar);
+        params.video.spec = params.video.color.spec;
     } else if (codecPar->codec_type == AVMEDIA_TYPE_AUDIO) {
         params.type = CodecParams::AUDIO;
     }
@@ -313,7 +315,7 @@ CodecParams Demuxer::avstreamToCodecparams(const AVStream* avstream) {
 
     params.audio.spec.sampleRate = codecPar->sample_rate;
     params.audio.spec.channels = codecPar->ch_layout.nb_channels;
-    params.video.bitDepth = codecPar->bits_per_raw_sample;
+    params.video.bitDepth = params.video.spec.bitDepth;
     params.audio.bitDepth = codecPar->bits_per_raw_sample;
     params.audio.blockAlign = codecPar->block_align;
     params.audio.sampleFormat = codecPar->format;
@@ -324,6 +326,7 @@ CodecParams Demuxer::avstreamToCodecparams(const AVStream* avstream) {
 
     params.timeBase = Rational(avstream->time_base.num, avstream->time_base.den);
     params.video.spec.timeBase = params.timeBase;
+    params.video.color.spec = params.video.spec;
 
     return params;
 }

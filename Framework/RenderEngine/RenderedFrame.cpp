@@ -145,7 +145,16 @@ int64_t RenderedFrame::position() const {
 }
 
 bool RenderedFrame::encoded() const {
-    return storage_ && storage_->metadata.encoded;
+    return storage_ && colorPlan().stage == color::ProcessingStage::OcioOutput;
+}
+
+bool RenderedFrame::outputReady() const {
+    return storage_ && colorPlan().stage != color::ProcessingStage::Working;
+}
+
+const color::TransformPlan& RenderedFrame::colorPlan() const {
+    static const color::TransformPlan empty;
+    return storage_ ? storage_->metadata.plan : empty;
 }
 
 const ColorOutputRequest& RenderedFrame::outputSelectionMetadata() const {

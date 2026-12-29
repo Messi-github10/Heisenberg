@@ -1,4 +1,4 @@
-#include "ColorPipeline.hpp"
+#include "OcioGpuPass.hpp"
 
 #include <RenderEngine/FrameGraph.hpp>
 #include <RenderEngine/RenderHardwareInterface/Driver/VulkanDriver/VulkanInterop.hpp>
@@ -107,73 +107,6 @@ vulkan::VulkanSyncPoint ColorGpuPass::execute(
     );
 
     return *done;
-}
-
-ColorPipeline::ColorPipeline() = default;
-
-ColorPipeline::ColorPipeline(vulkan::VulkanImageContext context, const std::string& id)
-    : ColorConfiguration(id), gpu_(std::make_unique<ColorGpuPass>(context)) {}
-
-ColorPipeline::~ColorPipeline() = default;
-
-void ColorPipeline::setCancellation(std::function<bool()> cancellation) {
-    if (gpu_) {
-        gpu_->setCancellation(std::move(cancellation));
-    }
-}
-
-vulkan::VulkanSyncPoint ColorPipeline::executeSpace(
-    const vulkan::VulkanImageRef& input,
-    const vulkan::VulkanImageRef& output,
-    const std::string& source,
-    const std::string& destination,
-    std::string* error
-) {
-    try {
-        if (!gpu_) {
-            throw std::runtime_error("ColorPipeline has no Vulkan context; CPU is not a GPU fallback");
-        }
-
-        auto ready = gpu_->execute(*processor(source, destination).gpuProgramSnapshot(), input, output);
-
-        if (error) {
-            error->clear();
-        }
-        return ready;
-    } catch (const std::exception& ex) {
-        if (error) {
-            *error = ex.what();
-        }
-        return {};
-    }
-}
-
-vulkan::VulkanSyncPoint ColorPipeline::executeDisplay(
-    const vulkan::VulkanImageRef& input,
-    const vulkan::VulkanImageRef& output,
-    const std::string& source,
-    const std::string& display,
-    const std::string& view,
-    std::string* error
-) {
-    try {
-        if (!gpu_) {
-            throw std::runtime_error("ColorPipeline has no Vulkan context; CPU is not a GPU fallback");
-        }
-
-        auto ready =
-            gpu_->execute(*displayProcessor(source, display, view).gpuProgramSnapshot(), input, output);
-
-        if (error) {
-            error->clear();
-        }
-        return ready;
-    } catch (const std::exception& ex) {
-        if (error) {
-            *error = ex.what();
-        }
-        return {};
-    }
 }
 
 } // namespace heisenberg::renderer::color

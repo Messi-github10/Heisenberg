@@ -1,6 +1,7 @@
 #include "ExportEngine.hpp"
 
 #include <Composition/CompositionBuilder.hpp>
+#include <RenderEngine/ColorManagement/Output/OutputTransform.hpp>
 
 #include <atomic>
 #include <mutex>
@@ -14,7 +15,16 @@ ExportSessionConfig freezeExport(ExportRequest request) {
     } else {
         auto& target = config.output.targets.emplace_back();
         target.outputPath = std::move(request.outputPath);
-        target.videoCodec = request.videoCodec;
+        const auto& colors = request.snapshot.project().colorSettings;
+        const bool hdr = colors.video.mode == ProjectMode::Hdr &&
+                         renderer::color::videoOutput(colors, false).video.enabled;
+        target.videoCodec =
+            request.videoCodec.value_or(hdr ? ExportVideoCodec::H265 : ExportVideoCodec::H264);
+        if (hdr) {
+            target.delivery.standard =
+                colors.video.standard == HdrStandard::Pq ? VideoStandard::Pq : VideoStandard::Hlg;
+            target.bitDepth = 10;
+        }
         target.crf = request.crf;
         target.preset = std::move(request.preset);
         target.overwrite = request.overwrite;

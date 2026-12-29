@@ -38,6 +38,7 @@ struct VulkanContext::Impl {
     bool loaderInitialized = false;
 
     vk::Instance vkInstance;
+    bool extendedColor = false;
     vk::PhysicalDevice vkPhysDevice;
     vk::Device vkDevice;
     uint32_t graphicsQF = 0;
@@ -179,6 +180,13 @@ void VulkanContext::createInstance(bool enableValidation) {
         enableValidation ||
         (layerEnvironment && std::strstr(layerEnvironment, "VK_LAYER_KHRONOS_validation"));
     auto exts = requiredInstanceExtensions();
+    for (const auto& ext : vk::enumerateInstanceExtensionProperties()) {
+        if (std::strcmp(ext.extensionName.data(), VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME) == 0) {
+            exts.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+            impl_->extendedColor = true;
+            break;
+        }
+    }
     if (captureValidation && std::none_of(exts.begin(), exts.end(), [](const char* ext) {
             return std::strcmp(ext, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0;
         })) {
@@ -479,6 +487,10 @@ VulkanContext::allocator(const resource::ResourceBudget* ledger, uint64_t adapte
 PFN_vkGetInstanceProcAddr VulkanContext::getInstanceProcAddr() const {
     std::lock_guard lock(impl_->initializationMutex);
     return impl_->vkGetInstanceProcAddr;
+}
+
+bool VulkanContext::extendedColorEnabled() const {
+    return impl_->extendedColor;
 }
 
 vk::Instance VulkanContext::vkInstance() const {

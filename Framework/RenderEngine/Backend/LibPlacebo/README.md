@@ -1,13 +1,15 @@
 # libplacebo 渲染后端
 
-项目使用随仓库发布的 API 365。所有成像调用都经由 `PlaceboRenderer::render`，由 [PlaceboRenderConfig.cpp](PlaceboRenderConfig.cpp) 根据处理阶段从 `pl_render_default_params` 生成独立副本。每个会话单独持有渲染器，帧的色彩、裁剪和透明度语义仍由调用方描述。
+项目使用随仓库发布的 API 365。通用成像由 `PlaceboRenderer::render` 执行，托管视频分支使用 [renderVideo](PlaceboHDR.cpp)。两条路径均由 [PlaceboRenderConfig.cpp](PlaceboRenderConfig.cpp) 根据处理阶段从 `pl_render_default_params` 生成独立副本。每个会话单独持有渲染器，帧的色彩、裁剪和透明度语义仍由调用方描述。
 
 | 阶段 | 调用方 | 需要保持的行为 |
 | --- | --- | --- |
 | `Unpack` | `TextureInput`、`D3D11ToVulkanFactory` | 软件帧和硬件帧使用相同的解包策略，保留直通透明度，交给 OCIO 处理输入变换 |
 | `Normalize` | `VideoNormalizer` | 保留 D3D11 预先填充的黑边，8 位全范围用 0，限幅用 16 |
-| `Present` | `VideoPresenter` | 在已编码的 RGB 上缩放，按目标表面决定传递函数适配 |
-| `Export` | `PlaceboConverter` | 已完成输出变换的 RGB 转换为 BT.709 限幅 YUV |
+| `Present` | `VideoPresenter` | 校验实际表面，从托管浮点 RGB 直接输出 sRGB、scRGB 或 PQ。显式 OCIO 视图仅做必要的表面适配 |
+| `Export` | `PlaceboConverter` | 按目标生成限幅 BT.709 8 位或 BT.2020 NCL 10 位 YUV |
+
+高位深 YUV 解包通过输出着色器显式就近舍入到 RGBA16F。带透明度的 RGB 图形跳过该步骤，避免影响后续视频帧。10 位交付使用可复用的全分辨率 RGBA32F 纹理存储未量化的 YUV，按每个 2×2 块的中心采样色度，最后一次舍入写入 16 位存储字。YUV420P10LE 使用低 10 位，P010 使用高 10 位，低 6 位清零。浮点中间纹理属于转换器内部资源，按目标尺寸占用每像素 16 字节。
 
 ## 着色器缓存
 
@@ -24,7 +26,7 @@
 
 D3D11 导入按共享纹理槽位保存获取和归还命令缓冲。槽位复用前先查询完成值，尚未完成才等待。归一化回读让绘制和复制一起提交，在 `Map` 处等待数据可读。
 
-NV12 硬件导出在一次 Vulkan 复制提交中等待源图像归还、Y 和 UV 平面就绪。AMF 复用表面时还需等待额外的二进制信号量。编码器接手前仍等待复制完成。软件导出先下载最终平面，随后检查源图像归还信号。
+NV12 或 P010 硬件导出在一次 Vulkan 复制提交中等待源图像归还、Y 和 UV 平面就绪。AMF 复用表面时还需等待额外的二进制信号量。编码器接手前仍等待复制完成。软件导出先下载最终平面，随后检查源图像归还信号。
 
 ## 复测
 

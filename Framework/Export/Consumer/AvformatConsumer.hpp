@@ -12,6 +12,7 @@ namespace heisenberg {
 struct Conversion {
     int width, height;
     bool nv12;
+    VideoStandard standard;
     auto operator<=>(const Conversion&) const = default;
 };
 

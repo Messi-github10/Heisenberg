@@ -1,8 +1,11 @@
+#include <RenderEngine/ColorManagement/Output/OutputTransform.hpp>
 #include "QtExportController.hpp"
 #include "EditorSession.hpp"
 #include "PlayerController.hpp"
 
 #include <QComboBox>
+#include <QCheckBox>
+#include <QDoubleSpinBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -102,10 +105,10 @@ void QtExportController::chooseAndExport(QWidget* parent) {
     dialog.setObjectName("exportTimelineDialog");
     dialog.setWindowTitle(tr("Export Timeline"));
     auto* form = new QFormLayout(&dialog);
-    auto* summary = new QLabel(tr("%1 — %2 × %3, %4 fps, %5 frames\n%6 / %7")
-        .arg(QString::fromUtf8(timeline->name.c_str())).arg(timeline->width).arg(timeline->height).arg(timeline->fps).arg(timeline->totalFrames())
-        .arg(QString::fromUtf8(request.snapshot.project().colorSettings.exportOutput.display.c_str()),
-             QString::fromUtf8(request.snapshot.project().colorSettings.exportOutput.view.c_str())), &dialog);
+    const auto description = tr("%1 — %2 × %3, %4 fps, %5 frames")
+        .arg(QString::fromUtf8(timeline->name.c_str())).arg(timeline->width).arg(timeline->height)
+        .arg(timeline->fps).arg(timeline->totalFrames());
+    auto* summary = new QLabel(description, &dialog);
     summary->setWordWrap(true); form->addRow(summary);
     auto* streams = new QComboBox(&dialog);
     streams->setObjectName("exportStreams");
@@ -133,18 +136,81 @@ void QtExportController::chooseAndExport(QWidget* parent) {
         const int previousDefault = index == 0 ? 24 : 20;
         if (crf->value() == previousDefault) crf->setValue(index == 0 ? 20 : 24);
     });
+    const auto& colors = request.snapshot.project().colorSettings;
+    auto* standard = new QComboBox(&dialog);
+    standard->setObjectName("exportStandard");
+    standard->addItem(tr("SDR Rec.709"));
+    if (renderer::color::videoOutput(colors, false).video.enabled) {
+        standard->addItems({"PQ Main10","HLG Main10","HDR10 Main10"});
+        if (colors.video.mode == ProjectMode::Hdr)
+            standard->setCurrentIndex(colors.video.standard == HdrStandard::Pq ? 1 : 2);
+    }
+    form->addRow(tr("Delivery"),standard);
+    auto* metadata = new QWidget(&dialog);
+    auto* fields = new QFormLayout(metadata);
+    auto* primaries = new QComboBox(metadata);
+    primaries->addItems({"BT.2020 / D65","P3 / D65"});
+    fields->addRow(tr("Mastering display"),primaries);
+    auto* black = new QDoubleSpinBox(metadata);
+    black->setDecimals(4); black->setRange(0,100); black->setValue(0.005);
+    fields->addRow(tr("Minimum (nit)"),black);
+    auto level = [&](QString name) {
+        auto* box = new QSpinBox(metadata);
+        box->setRange(0,10000); box->setSpecialValueText(tr("Unknown"));
+        fields->addRow(name,box); return box;
+    };
+    auto* peak = level(tr("Maximum (nit)"));
+    auto* cll = level("MaxCLL");
+    auto* fall = level("MaxFALL");
+    auto* verified = new QCheckBox(tr("I verified these values for this delivery"),metadata);
+    fields->addRow(verified);
+    form->addRow(metadata);
+    VideoDelivery delivery;
     auto* preset = new QComboBox(&dialog); preset->setObjectName("exportPreset");
     preset->addItems({"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"}); preset->setCurrentText("medium"); form->addRow(tr("Preset"), preset);
-    auto* hint = new QLabel(tr("Software export uses this captured timeline. Editing can continue while export runs. Unsupported visual features fail with a diagnostic."), &dialog);
+    auto* backend = new QComboBox(&dialog);
+    backend->setObjectName("exportBackend");
+    backend->addItem(tr("Software"), int(EncoderBackend::Software));
+    backend->addItem("NVIDIA NVENC", int(EncoderBackend::NVENC));
+    backend->addItem("AMD AMF", int(EncoderBackend::AMF));
+    form->addRow(tr("Encoder"), backend);
+    auto* rate = new QSpinBox(&dialog);
+    rate->setObjectName("exportBitRate");
+    rate->setRange(1, 500);
+    rate->setValue(25);
+    form->addRow(tr("Bitrate (Mbps)"), rate);
+    auto* fallback = new QCheckBox(tr("Allow software fallback with the same delivery settings"), &dialog);
+    fallback->setObjectName("exportSoftwareFallback");
+    form->addRow(fallback);
+    const auto savedView = QString::fromUtf8(colors.exportOutput.display.c_str()) + " / " +
+                           QString::fromUtf8(colors.exportOutput.view.c_str());
+    const auto updateDelivery = [=] {
+        const bool video = streams->currentIndex() != 2;
+        const int target = standard->currentIndex();
+        standard->setEnabled(video);
+        codec->setEnabled(video && target == 0);
+        if (video && target) codec->setCurrentIndex(1);
+        metadata->setVisible(video && target == 3);
+        backend->setEnabled(video && target != 3);
+        if (target == 3) backend->setCurrentIndex(0);
+        const bool hardware = backend->currentIndex() != 0;
+        rate->setEnabled(video && hardware);
+        fallback->setEnabled(video && hardware);
+        crf->setEnabled(video && !hardware);
+        preset->setEnabled(video && !hardware);
+        const auto output = target ? tr("BT.2020 / %1 / 10-bit limited").arg(standard->currentText()) :
+            standard->count() > 1 ? tr("Rec.709 / gamma 2.4 / 8-bit limited") : savedView;
+        summary->setText(video ? description + "\n" + output : description);
+    };
+    connect(standard, &QComboBox::currentIndexChanged, &dialog, updateDelivery);
+    connect(backend, &QComboBox::currentIndexChanged, &dialog, updateDelivery);
+    connect(streams, &QComboBox::currentIndexChanged, &dialog, updateDelivery);
+    updateDelivery();
+    auto* hint = new QLabel(tr("Export uses this captured timeline. Editing can continue during export. HDR10 requires software encoding and verified delivery metadata."), &dialog);
     hint->setWordWrap(true); form->addRow(hint);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog); form->addRow(buttons);
     buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
     connect(path, &QLineEdit::textChanged, &dialog, [=](const QString& text) { buttons->button(QDialogButtonBox::Ok)->setEnabled(!text.trimmed().isEmpty()); });
-    connect(streams, &QComboBox::currentIndexChanged, &dialog, [=](int index) {
-        codec->setEnabled(index != 2);
-        crf->setEnabled(index != 2);
-        preset->setEnabled(index != 2);
-    });
     connect(buttons, &QDialogButtonBox::accepted, &dialog, [&]() {
         bool okBegin = false, okEnd = false;
         const auto a = first->text().toLongLong(&okBegin);
@@ -153,6 +219,23 @@ void QtExportController::chooseAndExport(QWidget* parent) {
             QMessageBox::warning(&dialog, tr("Invalid range"),
                 tr("Choose a non-empty interval between 0 and %1.").arg(timeline->totalFrames()));
             return;
+        }
+        delivery = {};
+        if (streams->currentIndex() != 2) {
+            delivery.standard = static_cast<VideoStandard>(standard->currentIndex());
+            if (delivery.standard == VideoStandard::Hdr10) {
+                auto& m = delivery.mastering.emplace();
+                m.chromaticities = primaries->currentIndex() == 0 ?
+                    std::array{0.708,0.292,0.170,0.797,0.131,0.046,0.3127,0.3290} :
+                    std::array{0.680,0.320,0.265,0.690,0.150,0.060,0.3127,0.3290};
+                m.minNits = black->value(); m.maxNits = peak->value();
+                m.maxCll = cll->value(); m.maxFall = fall->value();
+                delivery.verified = verified->isChecked();
+            }
+            if (auto why = delivery.error(); !why.empty()) {
+                QMessageBox::warning(&dialog,tr("Invalid delivery"),QString::fromStdString(why));
+                return;
+            }
         }
         dialog.accept();
     });
@@ -170,9 +253,19 @@ void QtExportController::chooseAndExport(QWidget* parent) {
     target.outputPath = QFileInfo(output).absoluteFilePath().toUtf8().toStdString();
     target.overwrite = request.overwrite;
     target.videoCodec = codec->currentIndex() == 0 ? ExportVideoCodec::H264 : ExportVideoCodec::H265;
-    target.crf = crf->value();
-    target.preset = preset->currentText().toStdString();
+    target.delivery = delivery;
+    target.bitDepth = delivery.hdr() ? 10 : 8;
     target.video = streams->currentIndex() != 2;
+    if (target.video) {
+        target.backend = static_cast<EncoderBackend>(backend->currentData().toInt());
+        if (target.backend == EncoderBackend::Software) {
+            target.crf = crf->value();
+            target.preset = preset->currentText().toStdString();
+        } else {
+            target.bitRate = rate->value() * 1000000;
+            target.allowSoftwareFallback = fallback->isChecked();
+        }
+    }
     if (streams->currentIndex() == 1) target.audio.clear();
     QString error;
     if (!start(std::move(request), &error)) { QMessageBox::critical(parent, tr("Cannot Export"), error); return; }

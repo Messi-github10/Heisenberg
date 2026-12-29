@@ -1,3 +1,4 @@
+#include "PacketMetadata.hpp"
 //
 // Created by NiceFold on 2026/6/30.
 //
@@ -144,6 +145,7 @@ int SoftwareDecoder::open(const Stream& stream) {
         impl_->ctx->extradata_size = stream.codec.extradataSize();
     }
 
+    trackPacketMetadata(*impl_->ctx);
     int ret = avcodec_open2(impl_->ctx, impl_->codec, nullptr);
     if (ret < 0) {
         impl_->close();
@@ -199,19 +201,7 @@ int SoftwareDecoder::sendPacket(std::shared_ptr<const Packet> packet) {
         avpkt.flags |= AV_PKT_FLAG_KEY;
     }
 
-    // FFmpeg consumes skip/discard sample side data itself (including MP3/AAC
-    // encoder delay). Keep it attached on EAGAIN retries as well.
-    for (const auto& data : packet->sideData) {
-        auto* copy =
-            av_packet_new_side_data(&avpkt, static_cast<AVPacketSideDataType>(data.type), data.data.size());
-        if (!copy) {
-            av_packet_free_side_data(&avpkt);
-            return impl_->record(AVERROR(ENOMEM));
-        }
-        std::memcpy(copy, data.data.data(), data.data.size());
-    }
-    const int result = avcodec_send_packet(impl_->ctx, &avpkt);
-    av_packet_free_side_data(&avpkt);
+    const int result = sendWithMetadata(*impl_->ctx,avpkt,*packet);
     return impl_->record(result);
 }
 
@@ -239,6 +229,7 @@ std::shared_ptr<AVFrame> SoftwareDecoder::receiveFrame() {
         impl_->pixelFormat_ = raw->format;
     }
 
+    discardStaleHints(*raw);
     int64_t displayPts = raw->best_effort_timestamp;
     if (displayPts == AV_NOPTS_VALUE) {
         displayPts = raw->pts;

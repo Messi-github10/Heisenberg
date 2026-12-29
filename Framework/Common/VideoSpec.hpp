@@ -31,6 +31,9 @@ struct VideoSpec {
     AVColorRange colorRange = AVCOL_RANGE_UNSPECIFIED;
     AVChromaLocation chromaLocation = AVCHROMA_LOC_UNSPECIFIED;
 
+    AVPixelFormat softwareFormat = AV_PIX_FMT_NONE;
+    int bitDepth = 0;
+
     bool valid() const {
         return width > 0 && height > 0;
     }

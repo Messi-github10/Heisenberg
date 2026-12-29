@@ -10,6 +10,8 @@ struct SnapshotLayer {
     int64_t clipLocalFrame;
     double opacity;
     std::vector<TemporalPicture> temporal;
+    std::shared_ptr<const VideoFrame> nextFrame;
+    double nextWeight = 0;
 };
 
 struct RenderSnapshot {
@@ -21,6 +23,7 @@ struct RenderSnapshot {
     TimelineSettings settings;
     std::string clipId, inputColorSpace, sourceId;
     bool sourceMode, blank, strict;
+    unsigned previewDivisor = 1;
 };
 
 using Snapshot = std::shared_ptr<const RenderSnapshot>;

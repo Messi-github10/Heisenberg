@@ -8,6 +8,8 @@ SnapshotResult
 RenderSnapshotBuilder::build(const renderer::RenderRequest& r, uint64_t id, uint64_t generation) {
     SnapshotResult result;
     auto& errors = result.diagnostics;
+    if ((r.previewDivisor!=1 && r.previewDivisor!=2 && r.previewDivisor!=4) ||
+        (r.requireResolvedInput && r.previewDivisor!=1)) errors.emplace_back("Invalid preview resolution");
     if (r.targetFrame < 0) {
         errors.emplace_back("Negative target frame");
     }
@@ -41,14 +43,20 @@ RenderSnapshotBuilder::build(const renderer::RenderRequest& r, uint64_t id, uint
         if (!std::isfinite(layer.opacity) || layer.opacity < 0 || layer.opacity > 1) {
             errors.push_back("Invalid opacity for layer " + layer.clipId);
         }
+        if (!(layer.nextWeight>=0 && layer.nextWeight<1) ||
+            (layer.nextWeight>0 && (!layer.nextFrame || !*layer.nextFrame || !layer.frame ||
+             layer.nextFrame->spec().width != layer.frame->spec().width ||
+             layer.nextFrame->spec().height != layer.frame->spec().height))) {
+            errors.push_back("Invalid temporal interpolation for " + layer.clipId);
+        }
         layers.push_back(
-            {layer.frame, layer.trackId, layer.clipId, layer.clipLocalFrame, layer.opacity, layer.temporal}
+            {layer.frame, layer.trackId, layer.clipId, layer.clipLocalFrame, layer.opacity, layer.temporal, layer.nextFrame, layer.nextWeight}
         );
     }
     if (errors.empty()) {
         result.snapshot = std::make_shared<const RenderSnapshot>(RenderSnapshot{
             id, generation, r.targetFrame, r.clipLocalFrame, plan, r.source, std::move(layers), settings,
-            r.clipId, r.inputColorSpace, r.sourceId, r.sourceMode, r.blank, r.strict
+            r.clipId, r.inputColorSpace, r.sourceId, r.sourceMode, r.blank, r.strict, r.previewDivisor
         });
     }
     return result;

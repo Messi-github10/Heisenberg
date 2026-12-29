@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Monitor.hpp"
 #include <Common/NonCopy.hpp>
 #include <RenderEngine/RenderedFrame.hpp>
 
@@ -18,12 +19,8 @@ class PlaceboRenderer;
 namespace heisenberg::output {
 class SwapChain;
 
-// Shared final presentation path, also usable with a readable test attachment.
-// Source is already OCIO output-encoded RGB; selection must describe its actual
-// resolved encoding and presentation intent. Explicit SDR video preview keeps
-// code values; Colorimetric keeps transfer adaptation. Target remains unmodified.
-// Only SDR sRGB UNORM targets are supported; unknown/HDR/scRGB/implicit-sRGB
-// attachments fail explicitly. No image ownership or synchronization is taken.
+// Legacy encoded sources are restricted to verified SDR surfaces. Managed
+// video is linear Rec.2020 in PL_HDR_NORM and maps directly to the target.
 bool blitPresentationFrame(
     pl_gpu gpu,
     renderer::PlaceboRenderer& blitter,
@@ -33,9 +30,8 @@ bool blitPresentationFrame(
     std::string* error = nullptr
 );
 
-// Presentation only. Never uploads decoded frames, executes a effect graph, or
-// reapplies an OCIO view. Transfer adaptation is only between the declared
-// encoded output and the actual supported SDR surface.
+// Presentation adapts managed linear video or a legacy encoded image to the
+// verified surface. It never reapplies an OCIO view or runs an effect graph.
 class VideoPresenter : public NonCopy {
   public:
     using ResizeCallback = std::function<void(int, int)>;
@@ -53,6 +49,8 @@ class VideoPresenter : public NonCopy {
     };
 
     SyncStats syncStats() const;
+    bool refreshMonitor(MonitorMode);
+    std::string monitorStatus() const;
     VideoPresenter();
     ~VideoPresenter();
     bool initialize(pl_gpu gpu, pl_vulkan vk, std::unique_ptr<SwapChain>, int width, int height);

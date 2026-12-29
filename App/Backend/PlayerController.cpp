@@ -6,6 +6,7 @@
 #include <Utiles/Logger/Logger.hpp>
 
 #include <QMetaObject>
+#include <QTimer>
 
 #include <utility>
 #include <algorithm>
@@ -29,6 +30,7 @@ PlayerController::PlayerController(EditorSession* session, QObject* parent)
     previewer_->setListener(this);
     connect(session_, &EditorSession::projectChanged, this, [this]() {
         timelineTime_ = 0.0;
+        previewingSource_ = false;
         sourceReady_ = false;
         currentSourceMediaRef_.clear();
         emit sourceMarkingChanged();
@@ -36,7 +38,16 @@ PlayerController::PlayerController(EditorSession* session, QObject* parent)
     connect(session_, &EditorSession::sourceRangeChanged, this, [this](const QString& ref) {
         if (ref == currentSourceMediaRef_) emit sourceMarkingChanged();
     });
-    connect(session_, &EditorSession::timelineChanged, this, &PlayerController::showTimeline);
+    connect(session_, &EditorSession::timelineChanged, this, [this](qint64 focusFrame) {
+        // Keep the asset, playhead and marks on color edits, including undo and redo.
+        const auto& colors = session_->editor().project().colorSettings;
+        if (previewingSource_ && previewer_ && focusFrame < 0 && colors != sourceColors_) {
+            sourceColors_ = colors;
+            previewer_->updateSourceColorSettings(colors);
+            return;
+        }
+        showTimeline(focusFrame);
+    });
     connect(session_, &EditorSession::clipEffectsPreviewChanged, this, [this](const QString& id) {
         if (!previewer_) return;
         const auto* timeline = session_->editor().activeTimeline();
@@ -76,6 +87,25 @@ void PlayerController::bindVideoOutput(VideoWidget* widget) {
     const int height = widget->height() > 0 ? widget->height() : 360;
     previewer_->attachWindow(widget->nativeWindow(), width, height);
 
+    auto* monitorTimer = new QTimer(widget);
+    auto mode = std::make_shared<output::MonitorMode>(output::MonitorMode::Auto);
+    connect(widget, &VideoWidget::previewDivisorChanged, this, [this](unsigned divisor) {
+        if (previewer_) previewer_->setPreviewDivisor(divisor);
+    });
+    connect(widget, &VideoWidget::monitorModeChanged, this, [this,mode](int index) {
+        *mode = static_cast<output::MonitorMode>(index);
+        if (previewer_) previewer_->refreshMonitor(*mode);
+    });
+    connect(monitorTimer, &QTimer::timeout, this, [this,mode] {
+        if (previewer_) previewer_->refreshMonitor(*mode);
+    });
+    connect(widget, &VideoWidget::monitorProbeRequested, this, [this,mode] {
+        if (previewer_) previewer_->refreshMonitor(*mode);
+    });
+    monitorTimer->start(1000);
+    connect(widget, &QObject::destroyed, this, [this,widget] {
+        if (videoOutput_ == widget) videoOutput_ = nullptr;
+    });
     connect(widget, &VideoWidget::windowResized, this, [this](int w, int h) {
         if (previewer_) previewer_->resize(w, h);
     });
@@ -138,7 +168,8 @@ bool PlayerController::openSource(const QString& path, const std::string& mediaR
     emit isPlayingChanged();
     emit sourceMarkingChanged();
     emit currentFileChanged();
-    previewer_->openSource(path.toUtf8().toStdString(), session_->editor().project().colorSettings, mediaRef);
+    sourceColors_ = session_->editor().project().colorSettings;
+    previewer_->openSource(path.toUtf8().toStdString(), sourceColors_, mediaRef);
     return true;
 }
 
@@ -391,6 +422,10 @@ void PlayerController::onEffectGraphChanged(const std::string& path) {
 
 void PlayerController::onEffectGraphFailed(const std::string& message) {
     emit effectGraphLoadFailed(QString::fromStdString(message));
+}
+
+void PlayerController::onMonitorChanged(const std::string& status) {
+    if (videoOutput_) emit videoOutput_->monitorStatusChanged(QString::fromStdString(status));
 }
 
 void PlayerController::onRenderFailed(const std::string& message) {

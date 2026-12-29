@@ -18,7 +18,12 @@ void main() {
     vec4 bg = texelFetch(background, p, 0);
     vec4 fg = texelFetch(foreground, p, 0);
     float front = fg.a * opacity;
+#ifdef INTERPOLATE
+    // A time sample interpolates coverage, it is not a source-over layer.
+    float back = bg.a * (1.0 - opacity);
+#else
     float back = bg.a * (1.0 - front);
+#endif
     float alpha = front + back;
     vec3 rgb = alpha > 0.0 ? (fg.rgb * front + bg.rgb * back) / alpha : vec3(0);
     imageStore(dst, p, vec4(rgb, alpha));

@@ -185,7 +185,7 @@ void TimelineWidget::refreshAppearanceMarkers() {
     constexpr std::array properties{heisenberg::AppearanceProperty::Opacity, heisenberg::AppearanceProperty::Position,
         heisenberg::AppearanceProperty::Scale, heisenberg::AppearanceProperty::Rotation, heisenberg::AppearanceProperty::Crop};
     for (const auto& track : active->tracks) for (const auto& clip : track.clips) {
-        if (clip.mediaType != heisenberg::ClipType::Video) continue;
+        if (!heisenberg::isVisual(clip.mediaType)) continue;
         std::vector<int64_t> frames;
         for (const auto property : properties) {
             heisenberg::PreparedAppearanceProperty prepared;
@@ -271,12 +271,12 @@ void TimelineWidget::selectTrack(const std::string& trackId) {
 QString TimelineWidget::targetTrackForMedia(const QString& mediaRef) const {
     if (!session_ || !timeline()) return {};
     const auto* entry = session_->editor().manifest().find(mediaRef.toStdString());
-    if (!entry || (entry->type != heisenberg::ClipType::Video && entry->type != heisenberg::ClipType::Audio)) return {};
-    const auto& remembered = entry->type == heisenberg::ClipType::Video ? videoTargetTrackId_ : audioTargetTrackId_;
+    if (!entry || (!heisenberg::isVisual(entry->type) && entry->type != heisenberg::ClipType::Audio)) return {};
+    const auto& remembered = heisenberg::isVisual(entry->type) ? videoTargetTrackId_ : audioTargetTrackId_;
     const auto* track = timeline()->trackById(remembered);
-    if (track && track->type == entry->type) return QString::fromStdString(track->id);
+    if (track && track->type == heisenberg::owningTrack(entry->type)) return QString::fromStdString(track->id);
     for (const auto& candidate : timeline()->tracks)
-        if (candidate.type == entry->type) return QString::fromStdString(candidate.id);
+        if (candidate.type == heisenberg::owningTrack(entry->type)) return QString::fromStdString(candidate.id);
     return {};
 }
 
@@ -315,7 +315,7 @@ void TimelineWidget::editSelectedClipAppearance() {
     // replace the complete timeline when flushing a pending grade transaction.
     const auto original = [this]() -> std::optional<heisenberg::Clip> {
         const auto* clip = timeline() ? timeline()->clipById(selectedClipId_) : nullptr;
-        if (!clip || clip->mediaType != heisenberg::ClipType::Video) return std::nullopt;
+        if (!clip || !heisenberg::isVisual(clip->mediaType)) return std::nullopt;
         return *clip;
     }();
     if (!original) return;
@@ -332,7 +332,7 @@ void TimelineWidget::editSelectedClipAppearance() {
     mutate([id, patch](heisenberg::ui::EditorSession& active) {
         const auto* timeline = active.editor().activeTimeline();
         const auto* clip = timeline ? timeline->clipById(id.toStdString()) : nullptr;
-        if (!clip || clip->mediaType != heisenberg::ClipType::Video) return heisenberg::EditResult{};
+        if (!clip || !heisenberg::isVisual(clip->mediaType)) return heisenberg::EditResult{};
         return active.setClipAppearance(id, patch);
     });
 }
@@ -436,7 +436,7 @@ void TimelineWidget::editSelectedClipAudio() {
 void TimelineWidget::editSelectedClipGrade() {
     cancelInteraction();
     const auto* clip = timeline() ? timeline()->clipById(selectedClipId_) : nullptr;
-    if (!session_ || !clip || clip->mediaType != heisenberg::ClipType::Video) return;
+    if (!session_ || !clip || !heisenberg::isVisual(clip->mediaType)) return;
     const QPointer<heisenberg::ui::EditorSession> session = session_;
     const QString id = QString::fromStdString(clip->id);
     auto effects = clip->effects.value_or(heisenberg::JsonValue::array());
@@ -545,7 +545,7 @@ void TimelineWidget::setColorGradePanelEnabled(bool enabled) {
 void TimelineWidget::editSelectedClipColorGrade() {
     cancelInteraction();
     const auto* clip = timeline() ? timeline()->clipById(selectedClipId_) : nullptr;
-    if (!session_ || !clip || clip->mediaType != heisenberg::ClipType::Video) return;
+    if (!session_ || !clip || !heisenberg::isVisual(clip->mediaType)) return;
     if (colorGradePanelEnabled_) {
         emit colorGradeRequested(selectedClipId());
         return;
@@ -559,7 +559,7 @@ void TimelineWidget::editSelectedClipColorGrade() {
     }
     if (!session || session_ != session.data()) return;
     clip = timeline() ? timeline()->clipById(id.toStdString()) : nullptr;
-    if (!clip || clip->mediaType != heisenberg::ClipType::Video) return;
+    if (!clip || !heisenberg::isVisual(clip->mediaType)) return;
     const auto original = clip->effects;
     auto effects = original.value_or(heisenberg::JsonValue::array());
     if (!effects.is_array()) { emit editFailed(tr("Unsupported effects payload is preserved.")); return; }
@@ -672,7 +672,7 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent* event) {
     grade->setObjectName("clipBasicGrade");
     const bool videoSelected = [this] {
         const auto* selected = timeline() ? timeline()->clipById(selectedClipId_) : nullptr;
-        return selected && selected->mediaType == heisenberg::ClipType::Video;
+        return selected && heisenberg::isVisual(selected->mediaType);
     }();
     grade->setEnabled(videoSelected);
     colorGrade->setEnabled(videoSelected);
@@ -1045,7 +1045,7 @@ void TimelineWidget::paintEvent(QPaintEvent*) {
                 }
 
                 const auto markerFrames = appearanceMarkerFrames_.find(clip.id);
-                const bool showMarkers = selected && clip.mediaType == heisenberg::ClipType::Video &&
+                const bool showMarkers = selected && heisenberg::isVisual(clip.mediaType) &&
                     markerFrames != appearanceMarkerFrames_.end();
                 const double markerRowHeight = showMarkers ? 10.0 : 0.0;
                 if (clipRect.width() >= 34) {
@@ -1522,7 +1522,7 @@ void TimelineWidget::mouseReleaseEvent(QMouseEvent* event) {
                 if (!clip || !source) return heisenberg::EditResult{};
                 if (move.createNewTrack) {
                     if (move.trimEdge || source->type != heisenberg::ClipType::Video ||
-                        clip->mediaType != heisenberg::ClipType::Video || !move.targetTrackId.empty()) return heisenberg::EditResult{};
+                        !heisenberg::isVisual(clip->mediaType) || !move.targetTrackId.empty()) return heisenberg::EditResult{};
                 } else if (!destination || source->type != destination->type ||
                            (move.trimEdge && source->id != destination->id)) return heisenberg::EditResult{};
                 const qint64 delta = move.trimEdge ? move.targetEdgeFrame -
@@ -1777,7 +1777,7 @@ QString TimelineWidget::mediaFromMime(const QMimeData* mime) const {
     if (data.value("session").toString() != session_->token()) return {};
     const QString ref = data.value("mediaRef").toString();
     const auto* entry = session_->editor().manifest().find(ref.toStdString());
-    if (!entry || (entry->type != heisenberg::ClipType::Video && entry->type != heisenberg::ClipType::Audio) ||
+    if (!entry || (!heisenberg::isVisual(entry->type) && entry->type != heisenberg::ClipType::Audio) ||
         session_->editor().resolver().isMissing(entry->id)) return {};
     return ref;
 }
@@ -1824,7 +1824,7 @@ void TimelineWidget::dragEnterEvent(QDragEnterEvent* event) {
 void TimelineWidget::dragMoveEvent(QDragMoveEvent* event) {
     const QString ref = mediaFromMime(event->mimeData());
     const auto* entry = session_ ? session_->editor().manifest().find(ref.toStdString()) : nullptr;
-    const auto destination = entry ? dropDestination(event->position(), entry->type, true, true) : std::nullopt;
+    const auto destination = entry ? dropDestination(event->position(), heisenberg::owningTrack(entry->type), true, true) : std::nullopt;
     qint64 trim = 0, duration = 0;
     if (!ref.isEmpty() && destination && session_->sourcePlacementRange(ref, trim, duration)) {
         draggedMedia_ = ref;
@@ -1852,7 +1852,7 @@ void TimelineWidget::dropEvent(QDropEvent* event) {
     dropDestination_.reset();
     const QString ref = mediaFromMime(event->mimeData());
     const auto* entry = session_ ? session_->editor().manifest().find(ref.toStdString()) : nullptr;
-    const auto destination = entry ? dropDestination(event->position(), entry->type, true, true) : std::nullopt;
+    const auto destination = entry ? dropDestination(event->position(), heisenberg::owningTrack(entry->type), true, true) : std::nullopt;
     qint64 initialTrim = 0, initialDuration = 0;
     if (editInProgress_ || ref.isEmpty() || !destination ||
         !session_->sourcePlacementRange(ref, initialTrim, initialDuration)) {

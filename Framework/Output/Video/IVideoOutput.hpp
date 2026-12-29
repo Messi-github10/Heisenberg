@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Resources/ResourceTypes.hpp>
+#include "Monitor.hpp"
 
 namespace heisenberg::renderer {
 class RenderedFrame;
@@ -22,6 +23,15 @@ class IVideoOutput {
     virtual void detachSurface() = 0;
     virtual bool hasSurface() const = 0;
     virtual void resize(int width, int height) = 0;
+
+    virtual bool refreshMonitor(MonitorMode) {
+        return false;
+    }
+
+    virtual std::string monitorStatus() const {
+        return {};
+    }
+
     virtual bool present(const renderer::RenderedFrame&) = 0;
 };
 } // namespace heisenberg::output

@@ -348,7 +348,7 @@ struct ClipPropertiesPanel::Impl {
         if (updating || transaction || !session) return;
         QScopedValueRollback guard(updating, true);
         const auto* target = clip();
-        available = target && target->mediaType == ClipType::Video;
+        available = target && heisenberg::isVisual(target->mediaType);
         scroll->setVisible(available);
         time->setVisible(available);
         if (!available) {

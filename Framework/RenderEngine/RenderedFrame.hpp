@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Color/ColorOutput.hpp"
+#include "ColorManagement/Core/TransformPlan.hpp"
 
 #include <string>
 #include <cstdint>
@@ -24,6 +24,8 @@ class RenderedFrame {
     Extent extent() const;
     int64_t position() const;
     bool encoded() const;
+    bool outputReady() const;
+    const color::TransformPlan& colorPlan() const;
     const ColorOutputRequest& outputSelectionMetadata() const;
 
   private:
@@ -31,7 +33,7 @@ class RenderedFrame {
         AVRational timeBase{1, 24};
         ColorOutputRequest outputSelection;
         std::string inputPath;
-        bool encoded = false;
+        color::TransformPlan plan;
         bool finishedRec709 = false;
     };
 

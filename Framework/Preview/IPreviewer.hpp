@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Preview/VideoEngine.hpp>
+#include <Output/Video/Monitor.hpp>
 #include <Composition/EffectGraph/EffectGraph.hpp>
 
 #include <cstdint>
@@ -43,6 +44,8 @@ class IPreviewer {
         // Diagnostics describe a usable frame, e.g. an assumed input color space.
         virtual void onRenderDiagnostic(const std::string& /*message*/) {}
 
+        virtual void onMonitorChanged(const std::string&) {}
+
         virtual void onRenderFailed(const std::string& /*message*/) {}
     };
 
@@ -56,10 +59,16 @@ class IPreviewer {
 
     virtual void attachWindow(void* nativeSurface, int w, int h) = 0;
     virtual void detachWindow() = 0;
+
+    virtual void refreshMonitor(output::MonitorMode) {}
+    virtual void setPreviewDivisor(unsigned) {}
+
     virtual void resize(int w, int h) = 0;
     virtual void open(const std::string& path) = 0;
     virtual void
     openSource(const std::string& path, const ColorSettings& colorSettings, const std::string& mediaRef) = 0;
+    // Reinterpret a retained source frame without reopening the decoder or seeking.
+    virtual void updateSourceColorSettings(const ColorSettings&) {}
     virtual void openPlaylist(const std::string& path) = 0;
     virtual void
     openTimeline(const Timeline& timeline, const MediaManifest& manifest, const std::string& projectDir) = 0;

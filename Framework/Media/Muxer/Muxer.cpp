@@ -138,9 +138,11 @@ int Muxer::addStream(const CodecParameters& parameters, AVRational tb) {
         if (stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
             stream->avg_frame_rate = av_inv_q(tb);
         }
-        // Preserve hvc1; let the container select tags for the other codecs.
-        stream->codecpar->codec_tag =
-            stream->codecpar->codec_id == AV_CODEC_ID_HEVC ? MKTAG('h', 'v', 'c', '1') : 0;
+        // HDR10 encoders may also send parameter sets in-band (hev1).
+        stream->codecpar->codec_tag = stream->codecpar->codec_id != AV_CODEC_ID_HEVC ? 0
+                                      : parameters.native()->codec_tag == MKTAG('h', 'e', 'v', '1')
+                                          ? MKTAG('h', 'e', 'v', '1')
+                                          : MKTAG('h', 'v', 'c', '1');
         impl_->lastDts.push_back(AV_NOPTS_VALUE);
         impl_->durations.emplace_back(std::nullopt);
     } catch (...) {

@@ -4,7 +4,7 @@
 #include "GradeGpuPrograms.hpp"
 #include "LutLibrary.hpp"
 
-#include <RenderEngine/Color/ColorConfiguration.hpp>
+#include <RenderEngine/ColorManagement/Core/ColorConfiguration.hpp>
 
 #include <cstring>
 #include <cmath>

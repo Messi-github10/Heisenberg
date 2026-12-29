@@ -1,7 +1,7 @@
 #include "ExportPipeline.hpp"
+#include <RenderEngine/ColorManagement/Output/OutputTransform.hpp>
 
 #include <RenderEngine/Backend/LibPlacebo/PlaceboConverter.hpp>
-#include <RenderEngine/Color/ColorConfiguration.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 
 #include <algorithm>
@@ -10,7 +10,7 @@
 namespace heisenberg {
 struct ExportPipeline::Video {
     renderer::RenderEngine renderer;
-    renderer::color::ColorConfiguration color;
+    std::vector<std::string> warnings;
     std::unique_ptr<renderer::PlaceboConverter> converter;
 };
 
@@ -86,15 +86,6 @@ renderer::RenderedFrame ExportPipeline::videoFrame(int64_t frame) {
         if (clip == track->clips.end()) {
             throw std::runtime_error("Unknown video clip");
         }
-        const auto assignment = plan.colorSettings.inputColorSpaces.find(clip->mediaRef);
-        const auto resolved = video_->color.resolveInput(
-            layer.frame->spec(),
-            assignment == plan.colorSettings.inputColorSpaces.end() ? "" : assignment->second,
-            plan.colorSettings.inputPolicyVersion
-        );
-        if (resolved.source == renderer::color::InputSelectionSource::Fallback) {
-            throw std::runtime_error("Resolve input color space before export: " + clip->mediaRef);
-        }
     }
     renderer::RenderRequest request;
     request.plan = &plan;
@@ -103,15 +94,33 @@ renderer::RenderedFrame ExportPipeline::videoFrame(int64_t frame) {
     request.layers = sample.layers;
     request.blank = sample.blank;
     request.strict = true;
-    renderer::ColorOutputRequest target;
-    target.display = plan.colorSettings.exportOutput.display;
-    target.view = plan.colorSettings.exportOutput.view;
+    request.requireResolvedInput = true;
+    auto target = renderer::color::videoOutput(plan.colorSettings, false);
     std::string error;
     auto result = video_->renderer.renderOutput(request, target, &error);
     if (!result) {
         throw std::runtime_error(error);
     }
+    for (const auto& input : result.colorPlan().inputs) {
+        for (const auto& issue : input.resolved.warnings) {
+            const auto warning = input.media + ": " + issue.message;
+            if (std::ranges::find(video_->warnings, warning) == video_->warnings.end()) {
+                video_->warnings.push_back(warning);
+            }
+        }
+    }
     return result;
+}
+
+void ExportPipeline::collectWarnings(std::vector<std::string>& warnings) const {
+    if (!video_) {
+        return;
+    }
+    for (const auto& warning : video_->warnings) {
+        if (std::ranges::find(warnings, warning) == warnings.end()) {
+            warnings.push_back(warning);
+        }
+    }
 }
 
 void ExportPipeline::download(const renderer::RenderedFrame& frame, AVFrame& yuv) {

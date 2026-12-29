@@ -254,6 +254,20 @@ bool EditorSession::importGradeLut(const QString& path, QString& id, QString& di
     return true;
 }
 
+EditResult EditorSession::setTitle(const QString& id, const QString& text, bool subtitle, qint64 frame, qint64 duration, JsonValue style) {
+    auto result = id.isEmpty()
+        ? project_.editor().addTextClip(text.toStdString(), subtitle, frame, duration, std::move(style))
+        : project_.editor().editTextClip(id.toStdString(), text.toStdString(), std::move(style));
+    if (result.changed()) { syncDirty(); emit timelineChanged(frame); }
+    return result;
+}
+
+EditResult EditorSession::setPlayback(const QString& id, double speed, bool reverse, bool blendFrames) {
+    auto result = project_.editor().setPlayback(id.toStdString(), speed, reverse, blendFrames);
+    if (result.changed()) { syncDirty(); emit timelineChanged(-1); }
+    return result;
+}
+
 EditResult EditorSession::addTrack(ClipType type) {
     auto result = project_.editor().addTrack(type);
     if (result.changed()) { syncDirty(); emit timelineChanged(-1); }

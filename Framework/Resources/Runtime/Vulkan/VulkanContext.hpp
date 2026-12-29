@@ -56,6 +56,7 @@ class VulkanContext : public NonCopy {
 
     // -- 资源访问 --
     vk::Instance vkInstance() const;
+    bool extendedColorEnabled() const;
     vk::PhysicalDevice physicalDevice() const;
     vk::Device device() const;
     uint32_t graphicsQueueFamily() const;

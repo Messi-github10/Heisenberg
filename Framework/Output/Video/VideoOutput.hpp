@@ -13,6 +13,8 @@ class VideoOutput final : public IVideoOutput {
     void detachSurface() override;
     bool hasSurface() const override;
     void resize(int, int) override;
+    bool refreshMonitor(MonitorMode) override;
+    std::string monitorStatus() const override;
     bool present(const renderer::RenderedFrame&) override;
 
   private:

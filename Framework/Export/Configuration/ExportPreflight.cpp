@@ -5,12 +5,12 @@
 #include <Models/ClipAppearance.hpp>
 #include <Models/BlendMode.hpp>
 #include <Media/MediaSource/AudioStreamState.hpp>
-#include <RenderEngine/Color/ColorConfiguration.hpp>
+#include <RenderEngine/ColorManagement/Core/ColorConfiguration.hpp>
 
 #include <algorithm>
 #include <set>
 
-#include <Media/Encoder/Backend/EncoderDevice.hpp>
+#include "EncoderSelection.hpp"
 #include <Media/Encoder/EncoderInternal.hpp>
 
 #include <stdexcept>
@@ -113,49 +113,7 @@ void capabilities(ResolvedExportTarget& r, PreflightReport& report) {
     if (avformat_query_codec(format, hevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264, FF_COMPLIANCE_NORMAL) == 0) {
         fail("video", "Video codec incompatible with container");
     }
-    if (s.backend != EncoderBackend::Software) {
-        for (const auto& [backend, suffix] :
-             {std::pair{EncoderBackend::NVENC, "nvenc"},
-              {EncoderBackend::AMF, "amf"},
-              {EncoderBackend::QSV, "qsv"}}) {
-            if (s.backend != EncoderBackend::Auto && s.backend != backend) {
-                continue;
-            }
-            const auto name = std::string(hevc ? "hevc_" : "h264_") + suffix;
-            // Never reinterpret CRF as a hardware QP or CQ value.
-            if (s.bitRate && avcodec_find_encoder_by_name(name.c_str())) {
-                const auto devices = encoding_detail::encoderDevices(name);
-                for (auto id : devices) {
-                    if (!s.adapterLuid || *s.adapterLuid == id) {
-                        r.candidates.push_back({name, id});
-                    }
-                }
-                if (devices.empty() && s.backend != EncoderBackend::Auto) {
-                    report.warnings.push_back(name + " has no compatible adapter");
-                }
-            } else if (s.backend != EncoderBackend::Auto) {
-                report.warnings.push_back(
-                    name + (s.bitRate ? " not registered" : " cannot guarantee software CRF")
-                );
-            }
-        }
-    }
-    const auto software = hevc ? "libx265" : "libx264";
-    if ((s.backend == EncoderBackend::Software || s.backend == EncoderBackend::Auto ||
-         s.allowSoftwareFallback) &&
-        !s.adapterLuid && avcodec_find_encoder_by_name(software)) {
-        r.candidates.push_back({software});
-    }
-    if (r.candidates.empty()) {
-        fail("backend", "No permitted encoder supports the requested rate control and codec");
-    }
-    if (r.candidates.empty()) {
-        return;
-    }
-    r.transfer = r.candidates.front().name.ends_with("_nvenc") ? "Vulkan NV12 -> CUDA NT handle -> NVENC"
-                 : r.candidates.front().name.ends_with("_amf")
-                     ? "Vulkan NV12 -> NT shared AMF Vulkan surface"
-                     : "libplacebo BT.709 limited 4:2:0 -> CPU download";
+    encoding_detail::selectEncoders(r, report, encoding_detail::queryEncoders(s));
 }
 } // namespace
 
@@ -184,6 +142,7 @@ void verifyMediaVersions(const ExportSessionConfig& config) {
             if (!sound && !(video && track.type == ClipType::Video && !track.hidden)) {
                 continue;
             }
+            if (isTitle(clip.visualSnapshot.mediaType)) continue;
             const auto version = media_source::localVersion(clip.sourcePath);
             if (!version || version != clip.fileVersion) {
                 throw std::runtime_error(
@@ -229,7 +188,7 @@ PreflightReport preflight(const ExportSessionConfig& config) {
     check("outputPath", [&] { checkOutputPaths(config); });
     for (auto& target : report.resolved.targets) {
         check("coverJpeg", [&] { inspectCover(target); });
-        capabilities(target, report);
+        check("backend", [&] { capabilities(target, report); });
     }
     return report;
 }

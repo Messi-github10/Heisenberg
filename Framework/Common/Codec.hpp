@@ -6,7 +6,7 @@
 
 #include "AudioSpec.hpp"
 #include "Rational.hpp"
-#include "VideoSpec.hpp"
+#include "VideoMetadata.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -15,6 +15,7 @@ namespace heisenberg {
 
 struct VideoCodecParams {
     VideoSpec spec;
+    StreamColor color;
     int bitDepth = 0;
 };
 

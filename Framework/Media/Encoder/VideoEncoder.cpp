@@ -16,6 +16,7 @@
 
 extern "C" {
 #include <libavutil/common.h>
+#include <libavutil/mastering_display_metadata.h>
 #include <libavutil/dict.h>
 #include <libavutil/pixfmt.h>
 }
@@ -24,6 +25,41 @@ namespace heisenberg {
 using namespace encoding_detail;
 
 namespace {
+std::string hdrOptions(const MasteringDisplay& m) {
+    auto xy = [&](int i) {
+        auto scale = [&](int k) { return std::to_string(std::lround(m.chromaticities->at(k) * 50000)); };
+        return "(" + scale(i) + "," + scale(i + 1) + ")";
+    };
+    return ":hdr10=1:master-display=G" + xy(2) + "B" + xy(4) + "R" + xy(0) + "WP" + xy(6) + "L(" +
+           std::to_string(std::lround(*m.maxNits * 10000)) + "," +
+           std::to_string(std::lround(*m.minNits * 10000)) + "):max-cll=" + std::to_string(*m.maxCll) + "," +
+           std::to_string(*m.maxFall);
+}
+
+// Mirror the verified SEI values in the container's mdcv/clli boxes.
+void setMastering(AVCodecContext& context, const MasteringDisplay& m) {
+    AVMasteringDisplayMetadata display{};
+    display.has_luminance = display.has_primaries = 1;
+    display.max_luminance = {int(std::lround(*m.maxNits * 10000)), 10000};
+    display.min_luminance = {int(std::lround(*m.minNits * 10000)), 10000};
+    for (int i = 0; i < 8; ++i) {
+        auto& q = i < 6 ? display.display_primaries[i / 2][i % 2] : display.white_point[i % 2];
+        q = {int(std::lround(m.chromaticities->at(i) * 50000)), 50000};
+    }
+    AVContentLightMetadata light{*m.maxCll, *m.maxFall};
+    auto add = [&](AVPacketSideDataType type, const auto& data) {
+        auto sd = av_packet_side_data_new(
+            &context.coded_side_data, &context.nb_coded_side_data, type, sizeof(data), 0
+        );
+        if (!sd) {
+            throw std::bad_alloc();
+        }
+        std::memcpy(sd->data, &data, sizeof(data));
+    };
+    add(AV_PKT_DATA_MASTERING_DISPLAY_METADATA, display);
+    add(AV_PKT_DATA_CONTENT_LIGHT_LEVEL, light);
+}
+
 int pixelBytes(EncodedRgbFormat format) {
     switch (format) {
     case EncodedRgbFormat::RGB24:
@@ -63,6 +99,10 @@ void VideoEncoderSettings::validate() const {
     require(
         width > 0 && height > 0 && !(width & 1) && !(height & 1), "YUV420p requires positive even dimensions"
     );
+    if (auto error = delivery.error(); !error.empty()) {
+        throw std::invalid_argument(error);
+    }
+    require(!delivery.hdr() || codec == VideoEncodingCodec::H265, "HDR requires HEVC Main10");
     timeBase(frameRate);
     timeBase(sampleAspect);
     require(crf >= -1 && crf <= 51, "CRF must be -1 or 0..51");
@@ -127,7 +167,19 @@ struct VideoEncoder::Impl {
         context->time_base = av_inv_q(settings.frameRate);
         context->framerate = settings.frameRate;
         context->sample_aspect_ratio = settings.sampleAspect;
-        context->pix_fmt = hardware ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
+        const bool hdr = settings.delivery.hdr();
+        if (hardware && hdr && (settings.delivery.mastering || name.ends_with("_qsv"))) {
+            throw EncodingError("HDR10 metadata or QSV requires another encoder");
+        }
+        context->pix_fmt = hdr ? (hardware ? AV_PIX_FMT_P010LE : AV_PIX_FMT_YUV420P10LE)
+                               : (hardware ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P);
+        context->color_range = AVCOL_RANGE_MPEG;
+        context->colorspace = hdr ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709;
+        context->color_primaries = hdr ? AVCOL_PRI_BT2020 : AVCOL_PRI_BT709;
+        context->color_trc = videoTransfer(settings.delivery.standard);
+        if (hdr) {
+            context->profile = AV_PROFILE_HEVC_MAIN_10;
+        }
         if (hardware) {
             if (!settings.adapterLuid) {
                 throw EncodingError("Missing hardware encoder adapter");
@@ -152,10 +204,6 @@ struct VideoEncoder::Impl {
             context->rc_max_rate = settings.maxBitRate;
             context->rc_buffer_size = settings.maxBitRate;
         }
-        context->color_range = AVCOL_RANGE_MPEG;
-        context->colorspace = AVCOL_SPC_BT709;
-        context->color_primaries = AVCOL_PRI_BT709;
-        context->color_trc = AVCOL_TRC_BT709;
         context->chroma_sample_location = AVCHROMA_LOC_CENTER;
         context->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
         context->max_b_frames = settings.bFrames;
@@ -166,7 +214,9 @@ struct VideoEncoder::Impl {
                       av_rescale_rnd(2, settings.frameRate.num, settings.frameRate.den, AV_ROUND_UP), 1, 600
                   ));
         if (hevc) {
-            context->codec_tag = MKTAG('h', 'v', 'c', '1');
+            // x265 forces repeated parameter sets for static HDR10 SEI.
+            context->codec_tag =
+                settings.delivery.mastering ? MKTAG('h', 'e', 'v', '1') : MKTAG('h', 'v', 'c', '1');
         }
         AVDictionary* options = nullptr;
         const std::string crf = std::to_string(settings.crf < 0 ? (hevc ? 24 : 20) : settings.crf);
@@ -188,7 +238,16 @@ struct VideoEncoder::Impl {
             }
             // hvc1 requires parameter sets in extradata, not repeated in samples.
             if (hevc && !hardware) {
-                check(av_dict_set(&options, "x265-params", "repeat-headers=0", 0), "set x265 parameters");
+                std::string params = "repeat-headers=0";
+                if (settings.delivery.mastering) {
+                    params += hdrOptions(*settings.delivery.mastering);
+                } else {
+                    params += ":cll=0:hdr10=0";
+                }
+                check(av_dict_set(&options, "x265-params", params.c_str(), 0), "set x265 parameters");
+            }
+            if (hdr) {
+                check(av_dict_set(&options, "profile", "main10", 0), "set Main10");
             }
             check(avcodec_open2(context.get(), codec, &options), "avcodec_open2(video)");
             if (av_dict_count(options)) {
@@ -199,10 +258,17 @@ struct VideoEncoder::Impl {
             throw;
         }
         av_dict_free(&options);
+        if (settings.delivery.mastering) {
+            setMastering(*context, *settings.delivery.mastering);
+        }
         if (context->pix_fmt != expectedFormat || context->width != settings.width ||
             context->height != settings.height ||
             av_cmp_q(context->time_base, av_inv_q(settings.frameRate)) ||
-            context->colorspace != AVCOL_SPC_BT709 || context->color_range != AVCOL_RANGE_MPEG) {
+            context->colorspace != (hdr ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709) ||
+            context->color_primaries != (hdr ? AVCOL_PRI_BT2020 : AVCOL_PRI_BT709) ||
+            context->color_trc != videoTransfer(settings.delivery.standard) ||
+            (hdr && context->profile != AV_PROFILE_HEVC_MAIN_10) ||
+            context->color_range != AVCOL_RANGE_MPEG) {
             throw EncodingError(name + " changed required video parameters");
         }
     }
@@ -241,7 +307,8 @@ struct VideoEncoder::Impl {
         }
         require(
             yuv->width == width && yuv->height == height &&
-                yuv->format == (nv12 ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P) &&
+                (yuv->format == (nv12 ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P) ||
+                 (!nv12 && yuv->format == AV_PIX_FMT_YUV420P10LE)) &&
                 av_frame_is_writable(yuv.get()),
             "Encoder input is still in use"
         );
@@ -293,6 +360,18 @@ EncodedPackets VideoEncoder::encode(const EncodedRgbFrameView& rgb, int64_t pts)
         rgb.width == impl_->context->width && rgb.height == impl_->context->height,
         "RGB dimensions do not match encoder"
     );
+    if (impl_->context->pix_fmt == AV_PIX_FMT_YUV420P10LE) {
+        require(
+            rgb.format == EncodedRgbFormat::RGBA16F || rgb.format == EncodedRgbFormat::RGBA32F,
+            "HDR requires floating point encoded RGB"
+        );
+        auto standard =
+            impl_->context->color_trc == AVCOL_TRC_ARIB_STD_B67 ? VideoStandard::Hlg : VideoStandard::Pq;
+        auto input = reserveInput(rgb.width, rgb.height, false, standard);
+        return encodePrepared(
+            *Impl::convert(rgb, rgb.width, rgb.height, false, std::move(input), impl_->converter), pts
+        );
+    }
     return encodePrepared(
         *Impl::convert(
             rgb, rgb.width, rgb.height, impl_->context->pix_fmt == AV_PIX_FMT_NV12, {}, impl_->converter
@@ -301,16 +380,19 @@ EncodedPackets VideoEncoder::encode(const EncodedRgbFrameView& rgb, int64_t pts)
     );
 }
 
-std::shared_ptr<AVFrame> VideoEncoder::reserveInput(int width, int height, bool nv12) {
+std::shared_ptr<AVFrame>
+VideoEncoder::reserveInput(int width, int height, bool nv12, VideoStandard standard) {
     require(width > 0 && height > 0 && !(width & 1) && !(height & 1), "Invalid video conversion size");
     std::shared_ptr<AVFrame> yuv(frame().release(), FrameDeleter{});
-    yuv->format = nv12 ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
+    const bool hdr = standard != VideoStandard::Sdr;
+    yuv->format = hdr ? (nv12 ? AV_PIX_FMT_P010LE : AV_PIX_FMT_YUV420P10LE)
+                      : (nv12 ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P);
     yuv->width = width;
     yuv->height = height;
     yuv->color_range = AVCOL_RANGE_MPEG;
-    yuv->colorspace = AVCOL_SPC_BT709;
-    yuv->color_primaries = AVCOL_PRI_BT709;
-    yuv->color_trc = AVCOL_TRC_BT709;
+    yuv->colorspace = hdr ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709;
+    yuv->color_primaries = hdr ? AVCOL_PRI_BT2020 : AVCOL_PRI_BT709;
+    yuv->color_trc = videoTransfer(standard);
     yuv->chroma_location = AVCHROMA_LOC_CENTER;
     if (!allocatePooledFrame(*yuv, "encoder input", true)) {
         throw EncodingError("Encoder input budget exhausted");
@@ -354,7 +436,8 @@ EncodedPackets VideoEncoder::encodePrepared(const AVFrame& input, int64_t pts) {
     require(
         input.width == impl_->context->width && input.height == impl_->context->height &&
             input.format == impl_->context->pix_fmt && input.color_range == AVCOL_RANGE_MPEG &&
-            input.colorspace == AVCOL_SPC_BT709 && input.buf[0] && input.data[0] &&
+            input.colorspace == impl_->context->colorspace && input.color_trc == impl_->context->color_trc &&
+            input.color_primaries == impl_->context->color_primaries && input.buf[0] && input.data[0] &&
             (impl_->surface
                  ? input.hw_frames_ctx && input.hw_frames_ctx->data == impl_->context->hw_frames_ctx->data
                  : input.data[1] && (input.format == AV_PIX_FMT_NV12 || input.data[2])),
@@ -362,6 +445,12 @@ EncodedPackets VideoEncoder::encodePrepared(const AVFrame& input, int64_t pts) {
     );
     auto yuv = frame();
     check(av_frame_ref(yuv.get(), &input), "reference video surface");
+    for (auto type :
+         {AV_FRAME_DATA_MASTERING_DISPLAY_METADATA, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL,
+          AV_FRAME_DATA_DYNAMIC_HDR_PLUS, AV_FRAME_DATA_DYNAMIC_HDR_VIVID, AV_FRAME_DATA_DOVI_METADATA,
+          AV_FRAME_DATA_DOVI_RPU_BUFFER}) {
+        av_frame_remove_side_data(yuv.get(), type);
+    }
     yuv->sample_aspect_ratio = impl_->context->sample_aspect_ratio;
     yuv->pts = pts;
     yuv->duration = 1;

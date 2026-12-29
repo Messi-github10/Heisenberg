@@ -28,6 +28,8 @@ struct CompositionVideoLayer {
     double sourceErrorSeconds = 0;
     std::vector<TemporalPicture> temporal;
     media_source::MediaTime requested, begin, end;
+    std::shared_ptr<const VideoFrame> nextFrame;
+    double nextWeight = 0;
 };
 
 struct CompositionVideoSample {

@@ -1,4 +1,5 @@
 #include "VideoOutput.hpp"
+#include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include "VideoPresenter.hpp"
 #include "SwapChain.hpp"
 
@@ -58,7 +59,10 @@ bool VideoOutput::attachSurface(
         auto vk = next->context->plVulkan();
         auto gpu = next->context->plGpu();
         auto chain = std::make_unique<SwapChain>();
-        if (!chain->initialize(vk, vk->instance, window, width, height)) {
+        const auto device = next->lease.context<renderer::VulkanContext>();
+        if (!chain->initialize(
+                vk, vk->instance, window, width, height, device && device->extendedColorEnabled()
+            )) {
             throw std::runtime_error("SwapChain initialization failed");
         }
         next->blitter = std::make_unique<renderer::PlaceboRenderer>(gpu);
@@ -92,6 +96,18 @@ void VideoOutput::resize(int width, int height) {
     }
     surface_->checkThread();
     surface_->presenter.resize(width, height);
+}
+
+bool VideoOutput::refreshMonitor(MonitorMode mode) {
+    if (!hasSurface()) {
+        return false;
+    }
+    surface_->checkThread();
+    return surface_->presenter.refreshMonitor(mode);
+}
+
+std::string VideoOutput::monitorStatus() const {
+    return hasSurface() ? surface_->presenter.monitorStatus() : std::string{};
 }
 
 bool VideoOutput::present(const renderer::RenderedFrame& frame) {

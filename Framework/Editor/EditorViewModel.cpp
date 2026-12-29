@@ -1,6 +1,7 @@
 #include "EditorViewModel.hpp"
 
 #include <Common/Stream.hpp>
+#include <Media/Graphics/GraphicSource.hpp>
 #include <Media/Demuxer/DemuxerFactory.hpp>
 
 #include <algorithm>
@@ -108,21 +109,52 @@ namespace {
 bool shiftJsonKeyframeTracks(JsonValue& value, int64_t shift);
 bool shiftTrackPayload(std::optional<KeyframeTrackPayload>& payload, int64_t shift);
 
+// Adjust the source edge corresponding to a timeline edge. Never round a
+// half-speed cut to a whole source frame, including when trimming in reverse.
+bool adjustSourceTrim(Clip& clip, TrimEdge edge, int64_t removed) {
+    if (isGraphic(clip.mediaType) || !removed) {
+        return true;
+    }
+    const bool head = (edge == TrimEdge::Left) != clip.reverse;
+    auto& whole = head ? clip.trimStartFrame : clip.trimEndFrame;
+    auto& fraction = head ? clip.trimStartFraction : clip.trimEndFraction;
+    auto delta = static_cast<double>(removed) * clip.speed + fraction;
+    if (!head) {
+        // A newly cut source tail no longer contains the old unused interval.
+        delta += clip.retimeRemainder;
+        clip.retimeRemainder = 0;
+    }
+    if (!std::isfinite(delta) || delta <= double(INT64_MIN) || delta >= double(INT64_MAX)) {
+        return false;
+    }
+    if (std::abs(delta - std::round(delta)) < 1e-9) {
+        delta = std::round(delta);
+    }
+    const auto integral = std::floor(delta);
+    if (!addChecked(whole, static_cast<int64_t>(integral), whole) || whole < 0) {
+        return false;
+    }
+    fraction = delta - integral;
+    return true;
+}
+
 std::optional<std::pair<Clip, Clip>> splitValue(const Clip& source, int64_t atFrame) {
     if (atFrame <= source.startFrame || atFrame >= source.endFrame()) {
         return std::nullopt;
     }
     const int64_t offset = atFrame - source.startFrame;
-    const int64_t leftSource = std::llround(offset * source.speed);
-    const int64_t rightSource = std::llround((source.durationFrames - offset) * source.speed);
     Clip left = source, right = source;
     left.durationFrames = offset;
-    left.trimEndFrame += rightSource;
+    if (!adjustSourceTrim(left, TrimEdge::Right, source.durationFrames - offset)) {
+        return std::nullopt;
+    }
     left.fadeOutFrames = 0;
     right.id = makeUuid();
     right.startFrame = atFrame;
     right.durationFrames = source.durationFrames - offset;
-    right.trimStartFrame += leftSource;
+    if (!adjustSourceTrim(right, TrimEdge::Left, offset)) {
+        return std::nullopt;
+    }
     right.fadeInFrames = 0;
 #define SPLIT_TRACK(field)                                                                                   \
     if (!shiftTrackPayload(right.field, -offset))                                                            \
@@ -282,7 +314,9 @@ clearRegion(Track& track, int64_t start, int64_t end, const std::unordered_set<s
         }
         if (clip.startFrame < start) {
             const int64_t newDuration = start - clip.startFrame;
-            clip.trimEndFrame += std::llround((clip.durationFrames - newDuration) * clip.speed);
+            if (!adjustSourceTrim(clip, TrimEdge::Right, clip.durationFrames - newDuration)) {
+                return std::nullopt;
+            }
             setDuration(clip, newDuration);
             if (!shiftClipTimedPayloads(clip, 0)) {
                 return std::nullopt;
@@ -291,7 +325,9 @@ clearRegion(Track& track, int64_t start, int64_t end, const std::unordered_set<s
             continue;
         }
         const int64_t trimAmount = end - clip.startFrame;
-        clip.trimStartFrame += std::llround(trimAmount * clip.speed);
+        if (!adjustSourceTrim(clip, TrimEdge::Left, trimAmount)) {
+            return std::nullopt;
+        }
         clip.startFrame = end;
         setDuration(clip, clip.durationFrames - trimAmount);
         if (!shiftClipTimedPayloads(clip, -trimAmount)) {
@@ -403,7 +439,8 @@ bool EditorViewModel::importMedia(const std::string& path, std::string* error) {
         setError(error, "Media has no usable video or audio stream");
         return false;
     }
-    double duration = demux->duration();
+    const bool image = video && !hasAudio && graphics::isStillPath(path);
+    double duration = image ? graphics::defaultSeconds : demux->duration();
     if (!std::isfinite(duration) || duration <= 0.0) {
         duration = streamDuration;
     }
@@ -414,7 +451,7 @@ bool EditorViewModel::importMedia(const std::string& path, std::string* error) {
     MediaManifestEntry entry;
     entry.id = makeUuid();
     entry.name = utf8(std::filesystem::u8path(path).stem());
-    entry.type = video ? ClipType::Video : ClipType::Audio;
+    entry.type = image ? ClipType::Image : video ? ClipType::Video : ClipType::Audio;
     entry.source = {MediaSource::Kind::External, path};
     entry.duration = duration;
     if (video) {
@@ -473,6 +510,73 @@ std::vector<MediaAsset> EditorViewModel::assets() const {
     return result;
 }
 
+EditResult EditorViewModel::addTextClip(
+    std::string text,
+    bool subtitle,
+    int64_t start,
+    int64_t duration,
+    JsonValue style
+) {
+    const auto* timeline = impl_->active();
+    if (!timeline || hasPendingDocumentTransaction() || text.empty() || !style.is_object() || start < 0 ||
+        duration <= 0 || compatibilityFor(*timeline).level == CompatibilityLevel::Unsupported) {
+        return {EditStatus::Invalid, {}, "Invalid text, duration or timeline"};
+    }
+    Timeline candidate = *timeline;
+    const auto track = addTrackToCandidate(candidate, ClipType::Video);
+    Clip clip;
+    clip.id = makeUuid();
+    clip.mediaRef = "graphic:" + clip.id;
+    clip.mediaType = clip.sourceClipType = subtitle ? ClipType::Subtitle : ClipType::Text;
+    clip.audioSelection.mode = AudioSelection::Mode::Disabled;
+    clip.startFrame = start;
+    clip.durationFrames = duration;
+    clip.textContent = std::move(text);
+    clip.textStyle = std::move(style);
+    candidate.trackById(track)->clips.push_back(clip);
+    return commitTimelineEdit(
+        std::move(candidate), {track, clip.id}, subtitle ? "Add Subtitle" : "Add Title"
+    );
+}
+
+EditResult EditorViewModel::editTextClip(const std::string& id, std::string text, JsonValue style) {
+    if (!impl_->active() || hasPendingDocumentTransaction() || text.empty() || !style.is_object()) {
+        return {EditStatus::Invalid, {}, "Invalid text or timeline"};
+    }
+    Timeline candidate = *impl_->active();
+    auto* clip = candidate.clipById(id);
+    if (!clip || !isTitle(clip->mediaType)) {
+        return {EditStatus::Invalid, {}, "Select a title or subtitle"};
+    }
+    clip->textContent = std::move(text);
+    clip->textStyle = std::move(style);
+    return commitTimelineEdit(std::move(candidate), {id}, "Edit Text");
+}
+
+EditResult EditorViewModel::setPlayback(const std::string& id, double speed, bool reverse, bool blendFrames) {
+    if (!impl_->active() || hasPendingDocumentTransaction() || !std::isfinite(speed) || speed <= 0) {
+        return {EditStatus::Invalid, {}, "Invalid playback rate or timeline"};
+    }
+    Timeline candidate = *impl_->active();
+    auto* clip = candidate.clipById(id);
+    if (!clip || (clip->mediaType != ClipType::Video && clip->mediaType != ClipType::Audio)) {
+        return {EditStatus::Invalid, {}, "Playback speed requires a video or audio clip"};
+    }
+    if (clip->speed != speed) {
+        const auto sourceSpan = double(clip->durationFrames) * clip->speed + clip->retimeRemainder;
+        const auto frames = std::floor(sourceSpan / speed + 1e-9);
+        if (!(frames >= 1 && frames < double(INT64_MAX))) {
+            return {EditStatus::Invalid, {}, "Playback duration is out of range"};
+        }
+        setDuration(*clip, int64_t(frames));
+        clip->retimeRemainder = std::max(0., sourceSpan - frames * speed);
+        clip->speed = speed;
+    }
+    clip->reverse = reverse;
+    clip->blendFrames = blendFrames && clip->mediaType == ClipType::Video;
+    return commitTimelineEdit(std::move(candidate), {id}, "Change Playback");
+}
+
 EditResult EditorViewModel::placeClip(
     const std::string& mediaRef,
     int64_t startFrame,
@@ -519,11 +623,13 @@ EditResult EditorViewModel::placeClipInternal(
     if (!timeline || !media) {
         return {EditStatus::Invalid, {}, "mediaRef was not found"};
     }
-    if (createNewTrack && media->type != ClipType::Video) {
+    const auto trackType = owningTrack(media->type);
+    if (createNewTrack && trackType != ClipType::Video) {
         return {EditStatus::Unsupported, {}, "new-track placement requires video media"};
     }
-    if (media->type != ClipType::Video && media->type != ClipType::Audio) {
-        return {EditStatus::Unsupported, {}, "only video and audio media can be placed"};
+    if ((media->type != ClipType::Video && media->type != ClipType::Audio) &&
+        (media->type != ClipType::Image || !graphics::isStillPath(media->source.path))) {
+        return {EditStatus::Unsupported, {}, "unsupported track media or still image format"};
     }
     if (compatibilityFor(*timeline).level == CompatibilityLevel::Unsupported) {
         return {EditStatus::Unsupported, {}, "active timeline has an unsupported track or clip layout"};
@@ -533,7 +639,7 @@ EditResult EditorViewModel::placeClipInternal(
         if (!target) {
             return {EditStatus::Invalid, {}, "target track was not found"};
         }
-        if (target->type != media->type) {
+        if (target->type != trackType) {
             return {EditStatus::Invalid, {}, "media type does not match target track"};
         }
     }
@@ -545,7 +651,11 @@ EditResult EditorViewModel::placeClipInternal(
         sourceFrames >= static_cast<double>(std::numeric_limits<int64_t>::max())) {
         return {EditStatus::Invalid, {}, "media duration cannot be represented in timeline frames"};
     }
-    const int64_t sourceDuration = std::llround(sourceFrames);
+    int64_t sourceDuration = std::llround(sourceFrames);
+    if (media->type == ClipType::Image && durationFrames > 0 &&
+        !addChecked(durationFrames, trimStartFrame, sourceDuration)) {
+        return {EditStatus::Invalid, {}, "still image duration overflows"};
+    }
     if (trimStartFrame > sourceDuration) {
         return {EditStatus::Invalid, {}, "clip range exceeds the source duration"};
     }
@@ -570,21 +680,21 @@ EditResult EditorViewModel::placeClipInternal(
     std::vector<std::string> affected;
     Track* track = nullptr;
     if (createNewTrack) {
-        const std::string id = addTrackToCandidate(candidate, media->type);
+        const std::string id = addTrackToCandidate(candidate, trackType);
         track = candidate.trackById(id);
         affected.push_back(id);
     } else {
         track = targetTrackId.empty() ? nullptr : candidate.trackById(targetTrackId);
         if (!track) {
             for (Track& existing : candidate.tracks) {
-                if (existing.type == media->type) {
+                if (existing.type == trackType) {
                     track = &existing;
                     break;
                 }
             }
         }
         if (!track) {
-            const std::string id = addTrackToCandidate(candidate, media->type);
+            const std::string id = addTrackToCandidate(candidate, trackType);
             track = candidate.trackById(id);
         }
     }
@@ -637,6 +747,9 @@ EditResult EditorViewModel::placeClipInternal(
     clip.mediaRef = mediaRef;
     clip.mediaType = media->type;
     clip.sourceClipType = media->type;
+    if (isGraphic(clip.mediaType)) {
+        clip.audioSelection.mode = AudioSelection::Mode::Disabled;
+    }
     clip.startFrame = startFrame;
     clip.durationFrames = durationFrames;
     clip.trimStartFrame = trimStartFrame;
@@ -816,7 +929,7 @@ EditResult EditorViewModel::moveClips(const std::vector<ClipMoveRequest>& moves,
         }
         const Clip* clip = source->clipById(move.clipId);
         if (createNewTrack) {
-            if (source->type != ClipType::Video || clip->mediaType != ClipType::Video) {
+            if (source->type != ClipType::Video || !isVisual(clip->mediaType)) {
                 return {EditStatus::Unsupported, {}, "new-track moves require video clips"};
             }
             if (!newTrackSource.empty() && newTrackSource != source->id) {
@@ -828,7 +941,7 @@ EditResult EditorViewModel::moveClips(const std::vector<ClipMoveRequest>& moves,
         if (!target) {
             return {EditStatus::Invalid, {}, "target track was not found"};
         }
-        if (target->type != clip->mediaType) {
+        if (target->type != owningTrack(clip->mediaType)) {
             return {EditStatus::Invalid, {}, "clip type does not match target track"};
         }
         if (move.startFrame < 0) {
@@ -1007,27 +1120,20 @@ EditResult EditorViewModel::trimClip(const std::string& clipId, TrimEdge edge, i
         newDuration <= 0) {
         return {EditStatus::Invalid, {}, "trim would make clip duration non-positive"};
     }
-    const double sourceDeltaValue = std::round(static_cast<double>(deltaFrames) * snapshot.speed);
-    if (!std::isfinite(sourceDeltaValue) ||
-        sourceDeltaValue <= static_cast<double>(std::numeric_limits<int64_t>::min()) ||
-        sourceDeltaValue >= static_cast<double>(std::numeric_limits<int64_t>::max())) {
-        return {EditStatus::Invalid, {}, "trim source-frame arithmetic overflows"};
+    if (!adjustSourceTrim(snapshot, edge, edge == TrimEdge::Left ? deltaFrames : -deltaFrames)) {
+        return {EditStatus::Invalid, {}, "trim exceeds the available source interval"};
     }
-    const int64_t sourceDelta = static_cast<int64_t>(sourceDeltaValue);
     int64_t newStart = snapshot.startFrame;
-    int64_t newTrim = 0;
     int64_t newEnd = 0;
     if (edge == TrimEdge::Left) {
-        if (!addChecked(snapshot.startFrame, deltaFrames, newStart) || newStart < 0 ||
-            !addChecked(snapshot.trimStartFrame, sourceDelta, newTrim) || newTrim < 0) {
+        if (!addChecked(snapshot.startFrame, deltaFrames, newStart) || newStart < 0) {
             return {EditStatus::Invalid, {}, "trim exceeds the available clip head"};
         }
         if (deltaFrames < 0 && !clearRegion(candidateTrack, newStart, snapshot.startFrame, {clipId})) {
             return {EditStatus::Invalid, {}, "keyframe frame shift overflows"};
         }
     } else {
-        if (!addChecked(snapshot.trimEndFrame, -sourceDelta, newTrim) || newTrim < 0 ||
-            !addChecked(snapshot.startFrame, newDuration, newEnd)) {
+        if (!addChecked(snapshot.startFrame, newDuration, newEnd)) {
             return {EditStatus::Invalid, {}, "trim exceeds the available clip tail"};
         }
         if (deltaFrames > 0 && !clearRegion(candidateTrack, snapshot.endFrame(), newEnd, {clipId})) {
@@ -1040,11 +1146,11 @@ EditResult EditorViewModel::trimClip(const std::string& clipId, TrimEdge edge, i
         return {EditStatus::Invalid, {}, "trim target was removed unexpectedly"};
     }
     clip->startFrame = newStart;
-    if (edge == TrimEdge::Left) {
-        clip->trimStartFrame = newTrim;
-    } else {
-        clip->trimEndFrame = newTrim;
-    }
+    clip->trimStartFrame = snapshot.trimStartFrame;
+    clip->trimEndFrame = snapshot.trimEndFrame;
+    clip->trimStartFraction = snapshot.trimStartFraction;
+    clip->trimEndFraction = snapshot.trimEndFraction;
+    clip->retimeRemainder = snapshot.retimeRemainder;
     setDuration(*clip, newDuration);
     if (!shiftClipTimedPayloads(*clip, edge == TrimEdge::Left ? -deltaFrames : 0)) {
         return {EditStatus::Invalid, {}, "keyframe frame shift overflows"};
@@ -1237,7 +1343,7 @@ EditResult EditorViewModel::setClipEffects(const std::string& clipId, std::optio
     if (!current) {
         return {EditStatus::Invalid, {}, "clip was not found"};
     }
-    if (current->mediaType != ClipType::Video) {
+    if (!isVisual(current->mediaType)) {
         return {EditStatus::Unsupported, {}, "video effects require a video clip"};
     }
     if (effects && !effects->is_array()) {
@@ -1268,7 +1374,7 @@ EditResult EditorViewModel::beginClipEffectsTransaction(const std::string& clipI
     if (!clip) {
         return {EditStatus::Invalid, {}, "clip was not found"};
     }
-    if (clip->mediaType != ClipType::Video) {
+    if (!isVisual(clip->mediaType)) {
         return {EditStatus::Unsupported, {}, "video effects require a video clip"};
     }
     impl_->effectsTransaction = Impl::ClipEffectsTransaction{clipId, *timeline};
@@ -1506,7 +1612,7 @@ EditResult EditorViewModel::editClipAppearance(const std::string& clipId, const 
     if (!current) {
         return {EditStatus::Invalid, {}, "clip was not found"};
     }
-    if (current->mediaType != ClipType::Video) {
+    if (!isVisual(current->mediaType)) {
         return {EditStatus::Unsupported, {}, "appearance requires a video clip"};
     }
     Clip updated;
@@ -1537,7 +1643,7 @@ EditResult EditorViewModel::beginClipAppearanceTransaction(const std::string& cl
     if (!clip) {
         return {EditStatus::Invalid, {}, "clip was not found"};
     }
-    if (clip->mediaType != ClipType::Video) {
+    if (!isVisual(clip->mediaType)) {
         return {EditStatus::Unsupported, {}, "appearance requires a video clip"};
     }
     impl_->appearanceTransaction = Impl::ClipAppearanceTransaction{clipId, localFrame, *timeline};
@@ -1660,7 +1766,7 @@ EditResult EditorViewModel::setClipAppearance(const std::string& clipId, const C
     if (!clip) {
         return {EditStatus::Invalid, {}, "clip was not found"};
     }
-    if (clip->mediaType != ClipType::Video) {
+    if (!isVisual(clip->mediaType)) {
         return {EditStatus::Unsupported, {}, "appearance requires a video clip"};
     }
     if (patch.empty()) {
@@ -1738,7 +1844,7 @@ EditResult EditorViewModel::setClipOpacity(const std::string& clipId, double opa
     if (!clip) {
         return {EditStatus::Invalid, {}, "clip was not found"};
     }
-    if (clip->mediaType != ClipType::Video) {
+    if (!isVisual(clip->mediaType)) {
         return {EditStatus::Unsupported, {}, "opacity requires a video clip"};
     }
     if (!std::isfinite(opacity) || opacity < 0.0 || opacity > 1.0) {

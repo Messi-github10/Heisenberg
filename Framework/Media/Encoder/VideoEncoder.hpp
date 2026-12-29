@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Encoding.hpp"
+#include <Common/VideoDelivery.hpp>
 
 #include <cstddef>
 
@@ -28,6 +29,8 @@ struct VideoEncoderSettings {
     std::string statsPath;
     int bitRate = 0, maxBitRate = 0;
     int gop = 0, bFrames = 3, threads = 0;
+
+    VideoDelivery delivery;
 
     // Validates value-level invariants without probing an encoder or changing
     // the supported codec/backend capability envelope.
@@ -61,7 +64,8 @@ class VideoEncoder {
     static std::shared_ptr<AVFrame> prepare(const AVFrame& rgb, int width, int height, bool nv12 = false);
     // Reserve before opening the output. Only reuse after all conversion
     // workers and codec references have released the previous frame.
-    static std::shared_ptr<AVFrame> reserveInput(int width, int height, bool nv12);
+    static std::shared_ptr<AVFrame>
+    reserveInput(int width, int height, bool nv12, VideoStandard standard = VideoStandard::Sdr);
     static std::shared_ptr<AVFrame>
     prepareInto(const AVFrame& rgb, int width, int height, bool nv12, std::shared_ptr<AVFrame> input);
     bool usesGpuInput() const noexcept;

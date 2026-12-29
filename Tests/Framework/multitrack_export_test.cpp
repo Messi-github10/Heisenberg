@@ -161,6 +161,7 @@ TEST(MultitrackExportTest, TwoVideoThreeAudioTracksPersistCompositeMixAndExportT
     TemporaryProject folder;
     VideoProject project;
     ProjectFile file;
+    file.colorSettings = ColorSettings{}; // Historical v2 SDR reference.
     Timeline timeline;
     timeline.id = "multitrack"; timeline.width = 160; timeline.height = 120; timeline.fps = 24;
     const auto video = [](const char* id, const char* media, double opacity) {

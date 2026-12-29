@@ -93,7 +93,7 @@ struct Mapping final : SharedTexture {
         }
     }
 
-    uint32_t pitch{};
+    uint32_t pitch{}, bytesPerSample{};
 
     size_t lumaBytes{};
 
@@ -125,7 +125,7 @@ struct Mapping final : SharedTexture {
         info.memory = memoryAllocation.handle;
         info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
         HANDLE handle{};
-        check(exportHandle(device, &info, &handle), "Export NV12 NT handle");
+        check(exportHandle(device, &info, &handle), "Export encoder input NT handle");
         exported.reset(handle);
         cudaCheck(cuda->push(cuda->context), "cuCtxPushCurrent");
 
@@ -171,12 +171,12 @@ struct Mapping final : SharedTexture {
 
         VkBufferImageCopy region{};
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.bufferRowLength = pitch;
+        region.bufferRowLength = pitch / bytesPerSample;
         region.imageExtent = {width, height, 1};
         vkCmdCopyImageToBuffer(cmd, y.image, y.layout, output, 1, &region);
 
         region.bufferOffset = VkDeviceSize(pitch) * height;
-        region.bufferRowLength = pitch / 2;
+        region.bufferRowLength = pitch / (2 * bytesPerSample);
         region.imageExtent = {width / 2, height / 2, 1};
         vkCmdCopyImageToBuffer(cmd, uv.image, uv.layout, output, 1, &region);
 
@@ -207,10 +207,11 @@ struct CudaExport final : ITextureExport, video_device::HardwareDeviceProvider {
         return av_buffer_ref(driver->device);
     }
 
-    std::shared_ptr<SharedTexture> createNv12(uint32_t width, uint32_t height) override {
+    std::shared_ptr<SharedTexture> create420(uint32_t width, uint32_t height, bool p010) override {
         auto slot = std::make_shared<Mapping>();
         slot->cuda = driver;
-        const auto pitch = (width + 255u) & ~255u;
+        slot->bytesPerSample = p010 ? 2 : 1;
+        const auto pitch = (width * slot->bytesPerSample + 255u) & ~255u;
         slot->lumaBytes = size_t(pitch) * height;
         slot->pitch = pitch;
         slot->allocate(vk);

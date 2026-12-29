@@ -1,7 +1,9 @@
 #include <RenderEngine/Interop/FrameAccess.hpp>
 
 #include "VideoPresenter.hpp"
+#include <RenderEngine/ColorManagement/Output/OutputTarget.hpp>
 #include "SwapChain.hpp"
+#include <RenderEngine/Backend/LibPlacebo/PlaceboHDR.hpp>
 
 #include <RenderEngine/Backend/LibPlacebo/PlaceboRenderer.hpp>
 #include <Resources/ResourceSystem.hpp>
@@ -15,7 +17,6 @@
 #include <utility>
 
 namespace heisenberg::output {
-using renderer::ColorOutputIntent;
 using renderer::ColorOutputRequest;
 using renderer::FrameAccess;
 using renderer::PlaceboRenderer;
@@ -39,6 +40,10 @@ bool fail(std::string* error, const char* message) {
 bool outputColorSpace(const ColorOutputRequest& selection, pl_color_space& color) {
     // These are resolved OCIO output names, not the input/working-space tags.
     // A view may tone-map, but the display still determines its final encoding.
+    if (selection.video.enabled && selection.colorSpace == "Linear Rec.2020") {
+        color = renderer::normalizedVideo();
+        return true;
+    }
     const auto& space = selection.colorSpace.empty() ? selection.display : selection.colorSpace;
     color = pl_color_space_srgb;
     if (space == "sRGB - Display" || space == "sRGB Encoded Rec.709 (sRGB)") {
@@ -46,8 +51,7 @@ bool outputColorSpace(const ColorOutputRequest& selection, pl_color_space& color
     }
     if (space == "Rec.1886 Rec.709 - Display") {
         // The fixed studio config's Rec.1886 display is a pure 2.4 encoding.
-        if (selection.intent != ColorOutputIntent::CodePreserving || selection.view != "Un-tone-mapped" ||
-            !selection.colorSpace.empty()) {
+        if (!renderer::color::preservesPreviewCodes(selection)) {
             color.transfer = PL_COLOR_TRC_GAMMA24;
         }
         // The explicit video-preview intent presents these SDR code values
@@ -57,7 +61,12 @@ bool outputColorSpace(const ColorOutputRequest& selection, pl_color_space& color
     return false;
 }
 
-bool supportedTarget(pl_gpu gpu, const pl_swapchain_frame& target, VkFormat& format) {
+bool supportedTarget(
+    pl_gpu gpu,
+    const pl_swapchain_frame& target,
+    VkFormat& format,
+    MonitorPath path = MonitorPath::Sdr
+) {
     if (!target.fbo || !target.fbo->params.renderable) {
         return false;
     }
@@ -67,23 +76,31 @@ bool supportedTarget(pl_gpu gpu, const pl_swapchain_frame& target, VkFormat& for
     // Inspect the actual VkImage format, not pl_fmt.name. libplacebo 365 has no
     // implicit-sRGB pl_fmt contract. Reject *_SRGB rather than sending encoded
     // values to an implicit linear-write attachment (which would double encode).
-    switch (format) {
-    case VK_FORMAT_R8G8B8A8_UNORM:
-    case VK_FORMAT_B8G8R8A8_UNORM:
-    case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
-    case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
-        break;
+    const auto& repr = target.color_repr;
+    const auto& space = target.color_space;
+    const bool eightBit = format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM;
+    const bool tenBit =
+        format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || format == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
+    const int depth = eightBit ? 8 : tenBit ? 10 : 16;
+    // Unspecified bit counts can be derived from the VkImage. Explicit
+    // descriptions must agree with the storage for every presentation path.
+    if (repr.sys != PL_COLOR_SYSTEM_RGB || repr.levels != PL_COLOR_LEVELS_FULL || repr.dovi ||
+        repr.bits.bit_shift || (repr.bits.sample_depth && repr.bits.sample_depth != depth) ||
+        (repr.bits.color_depth && repr.bits.color_depth != depth)) {
+        return false;
+    }
+    switch (path) {
+    case MonitorPath::ScRgb:
+        return format == VK_FORMAT_R16G16B16A16_SFLOAT && space.primaries == PL_COLOR_PRIM_BT_709 &&
+               space.transfer == PL_COLOR_TRC_SCRGB;
+    case MonitorPath::Pq:
+        return tenBit && space.primaries == PL_COLOR_PRIM_BT_2020 && space.transfer == PL_COLOR_TRC_PQ;
+    case MonitorPath::Sdr:
+        return (eightBit || tenBit) && space.primaries == PL_COLOR_PRIM_BT_709 &&
+               space.transfer == PL_COLOR_TRC_SRGB && !pl_color_space_is_hdr(&space);
     default:
         return false;
     }
-    const auto& repr = target.color_repr;
-    const auto& space = target.color_space;
-    return repr.sys == PL_COLOR_SYSTEM_RGB && repr.levels == PL_COLOR_LEVELS_FULL && !repr.dovi &&
-           repr.bits.bit_shift == 0 &&
-           (!repr.bits.sample_depth || !repr.bits.color_depth ||
-            repr.bits.sample_depth == repr.bits.color_depth) &&
-           space.primaries == PL_COLOR_PRIM_BT_709 && space.transfer == PL_COLOR_TRC_SRGB &&
-           !pl_color_space_is_hdr(&space);
 }
 
 pl_frame rgbFrame(pl_tex texture, const pl_color_space& color) {
@@ -124,10 +141,18 @@ bool blitPresentationFrame(
         );
     }
     VkFormat format = VK_FORMAT_UNDEFINED;
-    if (!supportedTarget(gpu, surface, format)) {
+    MonitorPath path = MonitorPath::Sdr;
+    if (selection.video.enabled) {
+        if (surface.color_space.transfer == PL_COLOR_TRC_SCRGB) {
+            path = MonitorPath::ScRgb;
+        }
+        if (surface.color_space.transfer == PL_COLOR_TRC_PQ) {
+            path = MonitorPath::Pq;
+        }
+    }
+    if (!supportedTarget(gpu, surface, format, path)) {
         return fail(
-            error,
-            "unsupported surface contract; expected full-range BT.709 sRGB UNORM (no HDR/scRGB or implicit-sRGB attachment)"
+            error, "unsupported surface contract for the requested sRGB, scRGB or PQ presentation path"
         );
     }
 
@@ -149,6 +174,10 @@ bool blitPresentationFrame(
         target.crop.x0 = (width - w) * 0.5f;
         target.crop.x1 = target.crop.x0 + w;
     }
+    if (selection.video.enabled) {
+        return blitter.presentVideo(source, target, selection.video) ||
+               fail(error, "video output mapping failed");
+    }
     // Colorimetric Rec.1886 is adapted once to sRGB. Explicit SDR video preview
     // instead preserves code values; neither path reruns an ACES rendering view.
     if (!blitter.render(&source, &target, renderer::PlaceboPass::Present)) {
@@ -168,6 +197,8 @@ struct VideoPresenter::Impl {
     uint64_t readValue = 0;
     SyncStats stats;
     bool loggedSurface = false;
+    MonitorMode mode = MonitorMode::Auto;
+    bool video = false, hdrProject = false;
 
     // A wrapper never owns the underlying VkImage. Keep its frame and ready
     // semaphore alive until libplacebo's final read and layout return complete.
@@ -240,6 +271,28 @@ struct VideoPresenter::Impl {
     }
 };
 
+bool VideoPresenter::refreshMonitor(MonitorMode mode) {
+    if (!impl_->swapChain) {
+        impl_->mode = mode;
+        return false;
+    }
+    const auto display = impl_->swapChain->probeDisplay();
+    if (impl_->swapChain->matches(mode, impl_->video, impl_->hdrProject, display) ||
+        !impl_->collect(impl_->readValue)) {
+        return false;
+    }
+    impl_->mode = mode;
+    const auto changed = impl_->swapChain->update(mode, impl_->video, impl_->hdrProject, &display);
+    if (changed) {
+        impl_->loggedSurface = false;
+    }
+    return changed;
+}
+
+std::string VideoPresenter::monitorStatus() const {
+    return impl_->swapChain ? impl_->swapChain->status() : std::string{};
+}
+
 VideoPresenter::SyncStats VideoPresenter::syncStats() const {
     return impl_->stats;
 }
@@ -300,8 +353,11 @@ void VideoPresenter::shutdown() {
 void VideoPresenter::resize(int width, int height) {
     impl_->width = width;
     impl_->height = height;
-    if (impl_->swapChain) {
-        impl_->swapChain->resize(&width, &height);
+    if (impl_->swapChain && width > 0 && height > 0) {
+        refreshMonitor(impl_->mode);
+        if (!impl_->swapChain->paused()) {
+            impl_->swapChain->resize(&width, &height);
+        }
     }
     if (impl_->onResize) {
         impl_->onResize(width, height);
@@ -317,7 +373,7 @@ void VideoPresenter::setOnPresent(PresentCallback callback) {
 }
 
 bool VideoPresenter::presentFrame(const RenderedFrame& frame, PlaceboRenderer& blitter) {
-    if (!impl_->gpu || !impl_->swapChain || !frame || !frame.encoded() || impl_->width <= 0 ||
+    if (!impl_->gpu || !impl_->swapChain || !frame || !frame.outputReady() || impl_->width <= 0 ||
         impl_->height <= 0) {
         return false;
     }
@@ -325,7 +381,25 @@ bool VideoPresenter::presentFrame(const RenderedFrame& frame, PlaceboRenderer& b
     if (!outputColorSpace(frame.outputSelectionMetadata(), sourceColor)) {
         return fail(nullptr, "unsupported/unknown RenderedFrame output encoding");
     }
+    auto selection = frame.outputSelectionMetadata();
+    if (impl_->video != selection.video.enabled || impl_->hdrProject != selection.video.hdrProject) {
+        if (!impl_->collect(impl_->readValue)) {
+            return false;
+        }
+        impl_->video = selection.video.enabled;
+        impl_->hdrProject = selection.video.hdrProject;
+    }
+    impl_->swapChain->update(impl_->mode, impl_->video, impl_->hdrProject);
+    if (impl_->swapChain->paused()) {
+        return false;
+    }
+    if (impl_->swapChain->peak() > 0) {
+        selection.video.peakNits = impl_->swapChain->peak();
+    }
     const auto image = FrameAccess::image(frame);
+    if (image.contract != frame.colorPlan().contract()) {
+        return fail(nullptr, "Presentation input contract mismatch");
+    }
     pl_vulkan_release_params release{};
     release.semaphore = {image.ready.semaphore, image.ready.value};
     if (!impl_->prepare(image.image, release.semaphore)) {
@@ -347,7 +421,33 @@ bool VideoPresenter::presentFrame(const RenderedFrame& frame, PlaceboRenderer& b
     pl_vulkan_release_ex(impl_->gpu, &release);
     pl_swapchain_frame surface{};
     const auto acquireStart = Clock::now();
-    const bool acquired = impl_->swapChain->startFrame(impl_->width, impl_->height, surface);
+    bool acquired = false;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        auto& chain = *impl_->swapChain;
+        const auto path = chain.path();
+        if (chain.startFrame(impl_->width, impl_->height, surface)) {
+            VkFormat actual{};
+            if (supportedTarget(impl_->gpu, surface, actual, path)) {
+                acquired = true;
+                break;
+            }
+            // Every start_frame requires a matching submit. Never write
+            // SDR values to an unknown surface, even on a transient switch.
+            const float black[4]{0, 0, 0, 1};
+            if (surface.fbo) {
+                pl_tex_clear(impl_->gpu, surface.fbo, black);
+            }
+            if (!chain.submitFrame()) {
+                chain.failedSubmission();
+                break;
+            }
+            chain.swapBuffers();
+        }
+        chain.rejectSurface();
+        if (chain.paused()) {
+            break;
+        }
+    }
     impl_->stats.acquireNanoseconds += elapsedNanoseconds(acquireStart);
     bool success = acquired;
     if (acquired) {
@@ -367,9 +467,24 @@ bool VideoPresenter::presentFrame(const RenderedFrame& frame, PlaceboRenderer& b
             );
             impl_->loggedSurface = true;
         }
-        success = blitPresentationFrame(
-            impl_->gpu, blitter, sourceTexture, frame.outputSelectionMetadata(), surface
-        );
+        using renderer::color::SurfaceEncoding;
+        const auto path = impl_->swapChain->path();
+        try {
+            const auto branch = frame.colorPlan().adapt(
+                path == MonitorPath::ScRgb ? SurfaceEncoding::ScRgb
+                : path == MonitorPath::Pq  ? SurfaceEncoding::Pq
+                                           : SurfaceEncoding::Sdr,
+                false
+            );
+            using renderer::color::Transform;
+            const auto presentation = renderer::color::preservesPreviewCodes(selection)
+                                          ? Transform::PresentCodes
+                                          : Transform::Present;
+            success = branch.back().transform == presentation &&
+                      blitPresentationFrame(impl_->gpu, blitter, sourceTexture, selection, surface);
+        } catch (const std::exception& error) {
+            success = fail(nullptr, error.what());
+        }
         if (!success && surface.fbo) {
             // There is no swapchain cancel API. Consume the acquired frame in
             // lockstep, but never expose unknown/incorrect encoded image data.
@@ -405,12 +520,16 @@ bool VideoPresenter::presentFrame(const RenderedFrame& frame, PlaceboRenderer& b
     const auto submitStart = Clock::now();
     const bool submitted = acquired && impl_->swapChain->submitFrame();
     if (!success || !returned || !submitted) {
+        if (acquired) {
+            impl_->swapChain->failedSubmission();
+        }
         if (returned) {
             impl_->collect(impl_->readValue);
         }
         return false;
     }
     impl_->swapChain->swapBuffers();
+    impl_->swapChain->confirmSurface();
     impl_->stats.submitAndSwapNanoseconds += elapsedNanoseconds(submitStart);
     if (!impl_->collect(impl_->deferReads ? 0 : impl_->readValue)) {
         return false;

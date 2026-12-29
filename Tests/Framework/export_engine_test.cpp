@@ -436,7 +436,7 @@ TEST(ExportEngineTest, FinishedSdrGrayLevelsSurviveBothSoftwareEncodersWithoutGr
     for (const auto codec : {ExportVideoCodec::H264, ExportVideoCodec::H265}) {
         VideoProject project;
         auto document = snapshot(6, true, false).project();
-        document.colorSettings.inputColorSpaces.clear();
+        document.colorSettings = ColorSettings{}; // Historical v2 gray levels.
         MediaManifest manifest;
         MediaManifestEntry media;
         media.id = "v";
@@ -546,6 +546,7 @@ TEST(ExportEngineTest, BlendModesFullyDecodeAgainstIndependentLinearReference) {
             // Deliberate interpretation: code values represent linear ACEScg,
             // not the fixture's tagged SDR transfer function. No IDT math is
             // borrowed from the renderer to calculate the blend reference.
+            document.colorSettings = ColorSettings{}; // Historical v2 blend reference.
             document.colorSettings.inputColorSpaces["gray"] = "ACEScg";
             document.colorSettings.exportOutput = {color::kExportDisplay, color::kColorimetricView};
             MediaManifest manifest;
@@ -683,6 +684,7 @@ TEST(ExportEngineTest, PlanarGeometrySurvivesReopenAndOwnedSnapshotThenFullyDeco
     lower.clips.push_back(background);
     timeline.tracks = {upper, lower};
     document.timelines.push_back(timeline); document.activeTimelineId = timeline.id;
+    document.colorSettings = ColorSettings{}; // Historical v2 geometry reference.
     document.colorSettings.inputColorSpaces["gray"] = "Rec.1886 Rec.709 - Display";
     MediaManifest manifest;
     MediaManifestEntry media; media.id = "gray"; media.duration = 0.25;
@@ -859,6 +861,7 @@ TEST(ExportEngineTest, FiveAppearanceTracksSurviveReopenImmutableSnapshotAndBoth
         Timeline timeline; timeline.id="appearance-animation"; timeline.width=160; timeline.height=120; timeline.fps=24;
         Track track; track.id="video"; track.muted=true; track.clips.push_back(shape);
         timeline.tracks.push_back(track); document.timelines.push_back(timeline); document.activeTimelineId=timeline.id;
+        document.colorSettings = ColorSettings{}; // Historical v2 appearance reference.
         document.colorSettings.inputColorSpaces["gray"]="ACEScg";
         document.colorSettings.exportOutput={color::kExportDisplay,color::kColorimetricView};
         MediaManifest manifest; MediaManifestEntry media; media.id="gray"; media.duration=0.25;

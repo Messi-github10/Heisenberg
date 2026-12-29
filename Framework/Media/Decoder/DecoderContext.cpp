@@ -139,6 +139,8 @@ int DecoderContext::open(const Stream& stream, const decoder::DecoderConfig& con
     }
 
     streamIndex_ = stream.index;
+    defaults_ = stream.codec.video.color;
+    defaults_.spec = stream.codec.video.spec;
     audio_ = stream.isAudio();
     if (audio_) {
         audioConverter_ = std::make_unique<AudioConverter>();
@@ -260,7 +262,9 @@ MediaFrame DecoderContext::pull(uint64_t generation) {
             }
             output = MediaFrame::audio(std::move(audioFrame), generation);
         } else {
-            output = MediaFrame::video(VideoFrame::wrap(frame), generation);
+            output = MediaFrame::video(
+                VideoFrame::decoded(frame, defaults_, streamIndex_, generation), generation
+            );
         }
         output.metadata.pts = frame->pts;
         output.metadata.duration = frame->duration;

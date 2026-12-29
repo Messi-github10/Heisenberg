@@ -19,7 +19,15 @@
 
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QPushButton>
 #include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QCheckBox>
+#include <QFontComboBox>
+#include <QColorDialog>
+#include <QPlainTextEdit>
+#include <QSpinBox>
+#include <RenderEngine/ColorManagement/Core/ColorConfiguration.hpp>
 #include <QFormLayout>
 #include <QTableWidget>
 #include <QHeaderView>
@@ -264,6 +272,19 @@ void MainWindow::setupUi() {
     auto* addAudioTrack = timelineMenu->addAction(tr("Add Audio Track"));
     addAudioTrack->setObjectName("addAudioTrack");
     timelineMenu->addSeparator();
+    auto* addTitle = timelineMenu->addAction(tr("Add Title…"));
+    auto* addCaption = timelineMenu->addAction(tr("Add Subtitle…"));
+    auto* changeText = timelineMenu->addAction(tr("Edit Selected Text…"));
+    auto* playback = timelineMenu->addAction(tr("Speed and Reverse…"));
+    addTitle->setObjectName("addTitle");
+    addCaption->setObjectName("addSubtitle");
+    changeText->setObjectName("editText");
+    playback->setObjectName("editPlayback");
+    connect(addTitle, &QAction::triggered, this, [this] { editTitle(false, false); });
+    connect(addCaption, &QAction::triggered, this, [this] { editTitle(true, false); });
+    connect(changeText, &QAction::triggered, this, [this] { editTitle(false, true); });
+    connect(playback, &QAction::triggered, this, &MainWindow::editPlayback);
+    timelineMenu->addSeparator();
     auto* zoomOutAction = timelineMenu->addAction(tr("Zoom Out"));
     zoomOutAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Minus));
     auto* zoomInAction = timelineMenu->addAction(tr("Zoom In"));
@@ -363,9 +384,30 @@ void MainWindow::setupUi() {
     playerTitle_->setObjectName("playerTitle");
     playerTitle_->setFixedHeight(42);
     playerTitle_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    previewLayout->addWidget(playerTitle_);
+    auto* playerHeader = new QHBoxLayout;
+    playerHeader->addWidget(playerTitle_, 1);
+    auto* monitorStatus = new QLabel(previewPanel);
+    monitorStatus->setObjectName("monitorStatus");
+    monitorStatus->setWordWrap(true);
+    monitorStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    playerHeader->addWidget(monitorStatus, 2);
+    auto* quality = new QComboBox(previewPanel);
+    quality->setObjectName("previewResolution");
+    quality->setToolTip(tr("Preview resolution"));
+    quality->addItems({tr("Full"), tr("1/2"), tr("1/4")});
+    playerHeader->addWidget(quality);
+    auto* monitorMode = new QComboBox(previewPanel);
+    monitorMode->setObjectName("monitorMode");
+    monitorMode->addItems({tr("Auto"),tr("SDR monitor"),tr("HDR monitor")});
+    playerHeader->addWidget(monitorMode);
+    previewLayout->addLayout(playerHeader);
     canvas_ = new PlayerCanvas(previewPanel);
     videoWidget_ = canvas_->video;
+    connect(quality, &QComboBox::currentIndexChanged, videoWidget_, [this](int index) {
+        if (index >= 0 && index < 3) emit videoWidget_->previewDivisorChanged(1u << index);
+    });
+    connect(monitorMode, &QComboBox::currentIndexChanged, videoWidget_, &VideoWidget::monitorModeChanged);
+    connect(videoWidget_, &VideoWidget::monitorStatusChanged, monitorStatus, &QLabel::setText);
     videoWidget_->setFocusPolicy(Qt::StrongFocus);
     previewLayout->addWidget(canvas_, 1);
 
@@ -514,6 +556,26 @@ void MainWindow::setupUi() {
         tracksPanel->setVisible(!expanded);
         expand->setIcon(editor_icons::glyph(expanded ? 0xe73f : 0xe740));
     });
+    auto* fullscreen = playbackMenu->addAction(tr("Full Screen Player"));
+    fullscreen->setObjectName("fullScreenPlayer");
+    fullscreen->setShortcut(QKeySequence(Qt::Key_F11));
+    fullscreen->setCheckable(true);
+    connect(fullscreen, &QAction::toggled, this, [this, expand, previous = Qt::WindowStates{}, expanded = false](bool active) mutable {
+        if (active) {
+            previous = windowState();
+            expanded = expand->isChecked();
+            expand->setChecked(true);
+            showFullScreen();
+        } else {
+            setWindowState(previous);
+            expand->setChecked(expanded);
+        }
+        emit videoWidget_->monitorProbeRequested();
+    });
+    auto* leaveFullScreen = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    leaveFullScreen->setEnabled(false);
+    connect(fullscreen, &QAction::toggled, leaveFullScreen, &QShortcut::setEnabled);
+    connect(leaveFullScreen, &QShortcut::activated, fullscreen, [fullscreen] { fullscreen->setChecked(false); });
     connect(deleteAction, &QAction::triggered, timelineWidget_, &TimelineWidget::removeSelectedClip);
     zoom->setValue(timelineWidget_->zoomPercent());
     connect(zoom, &QSlider::valueChanged, timelineWidget_, &TimelineWidget::setZoomPercent);
@@ -531,7 +593,7 @@ void MainWindow::setupUi() {
     connect(openVideoAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getOpenFileName(
             this, tr("Open Media"), QString(),
-            tr("Media Files (*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.mts *.m2ts *.mp3 *.wav *.aac *.m4a *.flac *.ogg);;"
+            tr("Media Files (*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.mts *.m2ts *.mp3 *.wav *.aac *.m4a *.flac *.ogg *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff *.exr);;"
                "Audio Files (*.mp3 *.wav *.aac *.m4a *.flac *.ogg);;All Files (*)"));
         if (!path.isEmpty()) {
             emit openFileRequested(path);
@@ -658,7 +720,7 @@ void MainWindow::focusColorGradePreview() {
     if (inspector_->currentWidget() != colorGrade_ || colorGrade_->clipId().isEmpty()) return;
     const auto* timeline = session_->editor().activeTimeline();
     const auto* clip = timeline ? timeline->clipById(colorGrade_->clipId().toStdString()) : nullptr;
-    if (!clip || clip->mediaType != heisenberg::ClipType::Video) return;
+    if (!clip || !heisenberg::isVisual(clip->mediaType)) return;
     const auto frame = timelineWidget_->currentFrame();
     if (!clip->contains(frame)) seekInspectorFrame(clip->startFrame);
     else if (sourcePreview_) seekInspectorFrame(frame);
@@ -871,6 +933,156 @@ void MainWindow::showFileInfo(const QString& path) {
     }));
 }
 
+namespace {
+bool editInputFields(QWidget* parent, heisenberg::InputColorOverride& input) {
+    QDialog dialog(parent);
+    dialog.setObjectName("inputColorFields");
+    dialog.setWindowTitle(QObject::tr("Source color metadata"));
+    auto* form = new QFormLayout(&dialog);
+    auto* hint = new QLabel(QObject::tr("Automatic uses frame metadata first, then stream defaults. An explicit input color space takes precedence over primaries and transfer."), &dialog);
+    hint->setWordWrap(true);
+    form->addRow(hint);
+    auto field = [&](const QString& name, int value, int automatic, std::initializer_list<std::pair<const char*, int>> choices) {
+        auto* box = new QComboBox(&dialog);
+        box->addItem(QObject::tr("Automatic"), automatic);
+        for (auto [label, id] : choices) box->addItem(QString::fromLatin1(label), id);
+        if (box->findData(value) < 0) box->addItem(QObject::tr("Saved value %1").arg(value), value);
+        box->setCurrentIndex(box->findData(value));
+        form->addRow(name, box);
+        return box;
+    };
+    auto* primaries = field(QObject::tr("Primaries"), input.primaries, AVCOL_PRI_UNSPECIFIED,
+        {{"BT.709", AVCOL_PRI_BT709}, {"BT.2020", AVCOL_PRI_BT2020}, {"P3-D65", AVCOL_PRI_SMPTE432}});
+    auto* transfer = field(QObject::tr("Transfer"), input.transfer, AVCOL_TRC_UNSPECIFIED,
+        {{"BT.709", AVCOL_TRC_BT709}, {"sRGB", AVCOL_TRC_IEC61966_2_1}, {"PQ", AVCOL_TRC_SMPTE2084},
+         {"HLG", AVCOL_TRC_ARIB_STD_B67}, {"Linear", AVCOL_TRC_LINEAR}});
+    auto* matrix = field(QObject::tr("Matrix"), input.matrix, AVCOL_SPC_UNSPECIFIED,
+        {{"BT.709", AVCOL_SPC_BT709}, {"BT.601", AVCOL_SPC_SMPTE170M}, {"BT.2020 NCL", AVCOL_SPC_BT2020_NCL}});
+    auto* range = field(QObject::tr("Range"), input.range, AVCOL_RANGE_UNSPECIFIED,
+        {{"Limited", AVCOL_RANGE_MPEG}, {"Full", AVCOL_RANGE_JPEG}});
+    range->setObjectName("inputRange");
+    auto* chroma = field(QObject::tr("Chroma location"), input.chroma, AVCHROMA_LOC_UNSPECIFIED,
+        {{"Left", AVCHROMA_LOC_LEFT}, {"Center", AVCHROMA_LOC_CENTER}, {"Top left", AVCHROMA_LOC_TOPLEFT},
+         {"Top", AVCHROMA_LOC_TOP}, {"Bottom left", AVCHROMA_LOC_BOTTOMLEFT}, {"Bottom", AVCHROMA_LOC_BOTTOM}});
+    using Reference = heisenberg::InputReference;
+    auto* reference = field(QObject::tr("Reference"), int(input.reference), int(Reference::Auto),
+        {{"Display", int(Reference::Display)}, {"Scene", int(Reference::Scene)}});
+    reference->setObjectName("inputReference");
+    auto* exposure = new QDoubleSpinBox(&dialog);
+    exposure->setObjectName("inputExposure");
+    exposure->setRange(-16, 16);
+    exposure->setSingleStep(0.25);
+    exposure->setValue(input.exposureStops);
+    form->addRow(QObject::tr("Exposure (stops)"), exposure);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return false;
+    input = {static_cast<AVColorPrimaries>(primaries->currentData().toInt()),
+             static_cast<AVColorTransferCharacteristic>(transfer->currentData().toInt()),
+             static_cast<AVColorSpace>(matrix->currentData().toInt()),
+             static_cast<AVColorRange>(range->currentData().toInt()),
+             static_cast<AVChromaLocation>(chroma->currentData().toInt()),
+             static_cast<Reference>(reference->currentData().toInt()), exposure->value()};
+    return true;
+}
+}
+
+void MainWindow::editTitle(bool subtitle, bool edit) {
+    finishInspectorEditing();
+    timelineWidget_->cancelInteraction();
+    const auto* timeline = session_->editor().activeTimeline();
+    if (!timeline) return;
+    const auto id = edit ? timelineWidget_->selectedClipId() : QString{};
+    const auto* clip = edit ? timeline->clipById(id.toStdString()) : nullptr;
+    if (edit && (!clip || !heisenberg::isTitle(clip->mediaType))) {
+        showError(tr("Select a title or subtitle to edit."));
+        return;
+    }
+    if (clip) subtitle = clip->mediaType == heisenberg::ClipType::Subtitle;
+    auto style = clip && clip->textStyle ? *clip->textStyle : heisenberg::JsonValue::object();
+    QDialog dialog(this);
+    dialog.setObjectName("titleDialog");
+    dialog.setWindowTitle(subtitle ? tr("Subtitle") : tr("Title"));
+    dialog.resize(440, 340);
+    auto* form = new QFormLayout(&dialog);
+    auto* text = new QPlainTextEdit(&dialog);
+    text->setObjectName("titleText");
+    if (clip && clip->textContent) text->setPlainText(QString::fromStdString(*clip->textContent));
+    form->addRow(tr("Text"), text);
+    auto* font = new QFontComboBox(&dialog);
+    font->setCurrentFont(QFont(QString::fromStdString(style.value("fontFamily", std::string("Microsoft YaHei UI")))));
+    form->addRow(tr("Font"), font);
+    auto* size = new QSpinBox(&dialog);
+    size->setObjectName("titleSize");
+    size->setRange(1, 16384);
+    size->setValue(style.value("fontSize", int(std::round(timeline->height * (subtitle ? .065 : .1)))));
+    form->addRow(tr("Size (px)"), size);
+    auto* color = new QPushButton(QString::fromStdString(style.value("color", std::string("#FFFFFF"))), &dialog);
+    color->setObjectName("titleColor");
+    connect(color, &QPushButton::clicked, &dialog, [color, &dialog] {
+        const auto value = QColorDialog::getColor(QColor(color->text()), &dialog);
+        if (value.isValid()) color->setText(value.name().toUpper());
+    });
+    form->addRow(tr("Color (sRGB)"), color);
+    auto* duration = new QDoubleSpinBox(&dialog);
+    duration->setObjectName("titleDuration");
+    duration->setRange(1. / timeline->fps, 86400);
+    duration->setDecimals(3);
+    duration->setValue(clip ? double(clip->durationFrames) / timeline->fps : 5);
+    duration->setEnabled(!edit);
+    form->addRow(tr("Duration (s)"), duration);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return;
+    style["fontFamily"] = font->currentFont().family().toStdString();
+    style["fontSize"] = size->value();
+    style["color"] = color->text().toStdString();
+    const auto result = session_->setTitle(id, text->toPlainText(), subtitle, timelineWidget_->currentFrame(),
+                                            std::max<qint64>(1, std::llround(duration->value() * timeline->fps)), std::move(style));
+    if (!result.changed() && !result.message.empty()) showError(QString::fromStdString(result.message));
+}
+
+void MainWindow::editPlayback() {
+    finishInspectorEditing();
+    const auto id = timelineWidget_->selectedClipId();
+    const auto* timeline = session_->editor().activeTimeline();
+    const auto* clip = timeline ? timeline->clipById(id.toStdString()) : nullptr;
+    if (!clip || heisenberg::isGraphic(clip->mediaType)) {
+        showError(tr("Select a video or audio clip."));
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setObjectName("playbackDialog");
+    dialog.setWindowTitle(tr("Speed and Reverse"));
+    auto* form = new QFormLayout(&dialog);
+    auto* speed = new QDoubleSpinBox(&dialog);
+    speed->setObjectName("playbackSpeed");
+    speed->setRange(0.01, 100);
+    speed->setSingleStep(0.25);
+    speed->setValue(clip->speed);
+    form->addRow(tr("Speed (×)"), speed);
+    auto* reverse = new QCheckBox(tr("Reverse"), &dialog);
+    reverse->setObjectName("reverseClip");
+    reverse->setChecked(clip->reverse);
+    form->addRow(reverse);
+    auto* blend = new QCheckBox(tr("Blend adjacent frames in linear light"), &dialog);
+    blend->setObjectName("blendFrames");
+    blend->setChecked(clip->blendFrames);
+    blend->setEnabled(clip->mediaType == heisenberg::ClipType::Video);
+    form->addRow(blend);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const auto result = session_->setPlayback(id, speed->value(), reverse->isChecked(), blend->isChecked());
+    if (!result.changed() && !result.message.empty()) showError(QString::fromStdString(result.message));
+}
+
 void MainWindow::showColorSettings() {
     finishInspectorEditing();
     auto settings = session_->editor().project().colorSettings;
@@ -886,8 +1098,10 @@ void MainWindow::showColorSettings() {
     config->setWordWrap(true); form->addRow(tr("Configuration"), config);
     auto* mode = new QComboBox(&dialog);
     mode->setObjectName("colorMode");
-    mode->addItem(tr("Ordinary SDR (preserve finished appearance)"), QStringLiteral("sdr"));
+    mode->addItem(tr("Managed video (SDR)"), QStringLiteral("sdr"));
     mode->addItem(tr("ACES rendering"), QStringLiteral("aces"));
+    mode->addItem(tr("Managed video (HDR)"), QStringLiteral("hdr"));
+    mode->addItem(tr("Legacy SDR (v2)"), QStringLiteral("v2"));
     const auto originalSettings = settings;
     const bool supported = heisenberg::supportedColorSettings(settings);
     const bool legacy = supported && settings.inputPolicyVersion == 1;
@@ -899,15 +1113,33 @@ void MainWindow::showColorSettings() {
         mode->addItem(tr("Legacy ACES (policy v1; preserved)"), QStringLiteral("legacy"));
         mode->setCurrentIndex(mode->count() - 1);
     } else if (supported && matchesOutputs("Un-tone-mapped")) {
-        mode->setCurrentIndex(0);
+        mode->setCurrentIndex(!settings.managedVideo() ? 3 :
+            settings.video.mode == heisenberg::ProjectMode::Hdr ? 2 : 0);
     } else if (supported && matchesOutputs("ACES 2.0 - SDR 100 nits (Rec.709)")) {
         mode->setCurrentIndex(1);
     } else {
         mode->addItem(tr("Preserved saved settings"), QStringLiteral("preserved"));
         mode->setCurrentIndex(mode->count() - 1);
     }
+    const int initialMode = mode->currentIndex();
     mode->setEnabled(supported);
     form->addRow(tr("Color mode"), mode);
+    auto* white = new QDoubleSpinBox(&dialog);
+    white->setObjectName("hdrReferenceWhite");
+    white->setRange(80,10000); white->setValue(settings.video.referenceWhite);
+    form->addRow(tr("Graphics white (nit)"), white);
+    auto* peak = new QDoubleSpinBox(&dialog);
+    peak->setObjectName("hdrPeak");
+    peak->setRange(80,10000); peak->setValue(settings.video.peakNits);
+    form->addRow(tr("PQ peak (nit)"),peak);
+    auto* standard = new QComboBox(&dialog);
+    standard->addItems({"PQ","HLG (1000 nit, γ 1.2)"});
+    standard->setCurrentIndex(settings.video.standard == heisenberg::HdrStandard::Pq ? 0 : 1);
+    form->addRow(tr("Default HDR export"),standard);
+    auto* curve = new QComboBox(&dialog);
+    curve->addItems({"Spline","BT.2390"});
+    curve->setCurrentIndex(settings.video.curve == heisenberg::ToneCurve::Spline ? 0 : 1);
+    form->addRow(tr("Tone mapping"),curve);
     auto* summary = new QLabel(&dialog);
     summary->setObjectName("colorModeSummary");
     summary->setWordWrap(true); form->addRow(summary);
@@ -917,22 +1149,28 @@ void MainWindow::showColorSettings() {
     exportOutput->setObjectName("exportColorOutput");
     form->addRow(tr("Preview output"), preview);
     form->addRow(tr("Export output (SDR)"), exportOutput);
-    auto* hint = new QLabel(tr("Working space: ACEScg. Ordinary SDR previews finished Rec.709 video without an extra display-gamma conversion; export remains Rec.709. ACES rendering applies the ACES view. Input overrides take priority in either mode and apply to every clip using that media. Automatic input keeps warnings for unknown metadata; select camera/log inputs explicitly."), &dialog);
+    auto* hint = new QLabel(tr("Working space: ACEScg. Input overrides apply to all clips using that media. Choose the input explicitly for camera or Log footage."), &dialog);
     hint->setWordWrap(true); form->addRow(hint);
     const auto assets = session_->editor().assets();
-    auto* table = new QTableWidget(static_cast<int>(assets.size()), 2, &dialog);
+    auto* table = new QTableWidget(static_cast<int>(assets.size()), 3, &dialog);
     table->setObjectName("inputColorSpaces");
-    table->setHorizontalHeaderLabels({tr("Media"), tr("Input color space")});
+    table->setHorizontalHeaderLabels({tr("Media"), tr("Input color space"), tr("Source metadata")});
+    auto overrides = settings.video.inputs;
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     std::vector<QComboBox*> inputs;
+    const auto spaces = heisenberg::renderer::color::ColorConfiguration{}.colorSpaces();
     for (size_t i = 0; i < assets.size(); ++i) {
         auto* item = new QTableWidgetItem(QString::fromUtf8(assets[i].name.c_str()));
         item->setFlags(item->flags() & ~Qt::ItemIsEditable); table->setItem(static_cast<int>(i), 0, item);
         auto* combo = new QComboBox(table);
         combo->setObjectName(QString("inputSpace_%1").arg(QString::fromStdString(assets[i].id)));
         combo->addItem(tr("Automatic (policy v%1)").arg(settings.inputPolicyVersion), QString());
-        for (const char* space : {"sRGB Encoded Rec.709 (sRGB)", "Rec.1886 Rec.709 - Display", "Camera Rec.709", "ACEScg", "ACES2065-1", "Raw"})
+        for (const char* space : {"Rec.2100-PQ - Display", "Rec.2100-HLG - Display", "sRGB - Display", "sRGB Encoded Rec.709 (sRGB)", "Rec.1886 Rec.709 - Display", "Camera Rec.709", "ACEScg", "ACES2065-1", "Raw"})
             combo->addItem(QString::fromLatin1(space), QString::fromLatin1(space));
+        for (const auto& space : spaces) {
+            const auto name = QString::fromStdString(space);
+            if (combo->findData(name) < 0) combo->addItem(name, name);
+        }
         const auto found = settings.inputColorSpaces.find(assets[i].id);
         if (found != settings.inputColorSpaces.end()) {
             const QString value = QString::fromUtf8(found->second.c_str());
@@ -940,16 +1178,38 @@ void MainWindow::showColorSettings() {
             if (index < 0) { combo->addItem(tr("Preserved: %1").arg(value), value); index = combo->count() - 1; }
             combo->setCurrentIndex(index);
         }
-        if (assets[i].type != heisenberg::ClipType::Video) combo->setEnabled(false);
+        if (!heisenberg::isVisual(assets[i].type)) combo->setEnabled(false);
         table->setCellWidget(static_cast<int>(i), 1, combo); inputs.push_back(combo);
+        if (heisenberg::isVisual(assets[i].type)) {
+            const auto id = assets[i].id;
+            auto* fields = new QPushButton(overrides.contains(id) ? tr("Overridden…") : tr("Automatic…"), table);
+            fields->setObjectName("editSourceMetadata");
+            table->setCellWidget(static_cast<int>(i), 2, fields);
+            connect(fields, &QPushButton::clicked, &dialog, [&, fields, id] {
+                auto value = overrides.contains(id) ? overrides.at(id) : heisenberg::InputColorOverride{};
+                if (!editInputFields(&dialog, value)) return;
+                if (value == heisenberg::InputColorOverride{}) overrides.erase(id);
+                else overrides[id] = value;
+                fields->setText(overrides.contains(id) ? tr("Overridden…") : tr("Automatic…"));
+            });
+        }
     }
     form->addRow(table);
     const auto updateMode = [&]() {
         const auto selected = mode->currentData().toString();
-        if (selected == QStringLiteral("sdr") || selected == QStringLiteral("aces")) {
+        const bool hdr = selected == "hdr";
+        const bool managed = hdr || selected == "sdr";
+        table->setColumnHidden(2, !managed);
+        white->setEnabled(hdr); peak->setEnabled(managed);
+        standard->setEnabled(hdr); curve->setEnabled(managed);
+        if (mode->currentIndex() == initialMode) {
+            settings = originalSettings;
+        } else if (managed || selected == "aces" || selected == "v2") {
             settings.inputPolicyVersion = 2;
-            settings.semanticsVersion = 2;
-            const char* view = selected == QStringLiteral("sdr") ? "Un-tone-mapped" : "ACES 2.0 - SDR 100 nits (Rec.709)";
+            settings.semanticsVersion = managed ? 3 : 2;
+            settings.video = managed ? originalSettings.video : heisenberg::VideoColorSettings{};
+            settings.video.mode = hdr ? heisenberg::ProjectMode::Hdr : heisenberg::ProjectMode::Sdr;
+            const char* view = selected == "aces" ? "ACES 2.0 - SDR 100 nits (Rec.709)" : "Un-tone-mapped";
             settings.previewOutput = {"sRGB - Display", view};
             settings.exportOutput = {"Rec.1886 Rec.709 - Display", view};
         } else {
@@ -958,6 +1218,7 @@ void MainWindow::showColorSettings() {
         summary->setText(!supported ? tr("Unsupported saved color settings are preserved and cannot be executed.") :
             settings.inputPolicyVersion == 1 ? tr("Legacy ACES: saved policy v1 / semantics v1. Choose a new mode to upgrade explicitly.") :
             selected == QStringLiteral("preserved") ? tr("Saved output selections are preserved. Choose a mode to replace them explicitly.") :
+            managed ? tr("Managed video v3. Preview and export share the same linear composite. Monitor mode is independent of delivery.") :
             selected == QStringLiteral("aces") ? tr("ACES rendering: finished SDR input policy v2 / semantics v2, with the ACES output view.") :
             tr("Ordinary SDR: code-preserving preview for finished Rec.709 video, without extra display-gamma conversion or tone mapping."));
         preview->setText(outputText(settings.previewOutput));
@@ -977,6 +1238,13 @@ void MainWindow::showColorSettings() {
         const auto value = inputs[i]->currentData().toString().toUtf8().toStdString();
         if (value.empty()) settings.inputColorSpaces.erase(assets[i].id);
         else settings.inputColorSpaces[assets[i].id] = value;
+    }
+    if (settings.managedVideo() && curve->isEnabled()) {
+        settings.video.inputs = std::move(overrides);
+        if (white->isEnabled() && white->value() != originalSettings.video.referenceWhite) settings.video.referenceWhite = white->value();
+        if (peak->value() != originalSettings.video.peakNits) settings.video.peakNits = peak->value();
+        settings.video.standard = standard->currentIndex() ? heisenberg::HdrStandard::Hlg : heisenberg::HdrStandard::Pq;
+        settings.video.curve = curve->currentIndex() ? heisenberg::ToneCurve::Bt2390 : heisenberg::ToneCurve::Spline;
     }
     const auto result = session_->setColorSettings(settings);
     if (!result.changed() && !result.message.empty()) showError(QString::fromUtf8(result.message.c_str()));

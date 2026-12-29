@@ -85,7 +85,7 @@ void ColorGradePanel::refresh() {
     if (updating_ || transaction_) return;
     const auto* timeline = session_->editor().activeTimeline();
     const auto* clip = timeline ? timeline->clipById(clipId_.toStdString()) : nullptr;
-    if (!clip || clip->mediaType != heisenberg::ClipType::Video) {
+    if (!clip || !heisenberg::isVisual(clip->mediaType)) {
         clearControls();
         title_->setText(tr("Color Grade"));
         hint_->setText(clip ? tr("Select a video clip to adjust its color.") : tr("Select a clip in the timeline to adjust its color."));

@@ -14,6 +14,18 @@ namespace heisenberg {
 using JsonValue = nlohmann::ordered_json;
 
 enum class ClipType { Video, Audio, Image, Text, Lottie, Sequence, Subtitle };
+constexpr bool isTitle(ClipType type) {
+    return type == ClipType::Text || type == ClipType::Subtitle;
+}
+constexpr bool isGraphic(ClipType type) {
+    return type == ClipType::Image || isTitle(type);
+}
+constexpr bool isVisual(ClipType type) {
+    return type == ClipType::Video || isGraphic(type);
+}
+constexpr ClipType owningTrack(ClipType type) {
+    return isVisual(type) ? ClipType::Video : type;
+}
 enum class Interpolation { Linear, Hold, Smooth };
 
 struct Transform {
@@ -86,6 +98,13 @@ struct Clip {
     std::optional<JsonValue> effects;
     std::optional<std::string> blendMode;
     AudioSelection audioSelection;
+    bool reverse = false;
+    bool blendFrames = false;
+    // Fractions are in source frames at the project time base. A speed change
+    // can leave a source interval too short to form another timeline frame.
+    double trimStartFraction = 0;
+    double trimEndFraction = 0;
+    double retimeRemainder = 0;
 
     int64_t endFrame() const;
     bool contains(int64_t timelineFrame) const;

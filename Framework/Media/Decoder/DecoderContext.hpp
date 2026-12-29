@@ -39,6 +39,7 @@ class DecoderContext {
 
     std::unique_ptr<IDecoder> decoder_;
     std::unique_ptr<AudioConverter> audioConverter_;
+    StreamColor defaults_;
     int streamIndex_ = -1;
     int lastError_ = 0;
     bool audio_ = false;
