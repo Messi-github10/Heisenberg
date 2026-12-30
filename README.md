@@ -180,7 +180,8 @@ fetch GoogleTest v1.15.2 on first configure. For an offline checkout, pass
 `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<local googletest source>` at configure time.
 
 ```powershell
-git lfs pull
+git submodule update --init --recursive
+git -C Dependence lfs pull
 cmake --list-presets
 cmake --preset cpu-debug
 cmake --build --preset cpu-debug
@@ -226,11 +227,14 @@ Keep Qt meta-object headers on `HeisenbergEditorUi` alongside their implementati
 
 ## Third-party dependencies
 
-Precompiled SDKs are managed under `Dependence/`, including
+The `Dependence/` Git submodule pins a revision of
+[Heisenberg-Dependence](https://github.com/Messi-github10/Heisenberg-Dependence).
+It contains precompiled SDKs, including
 [OpenColorIO](Dependence/OpenColorIO/README.md) and
 [shaderc](Dependence/Shaderc/README.md), with separate Debug/Release libraries and
 runtime files. No external vcpkg installation is required for those dependencies.
-Fetch binary contents with Git LFS after cloning, and verify the snapshots with
+Initialize the submodule and fetch its binaries using the commands above after
+cloning or updating the pinned revision. Verify the snapshots with
 `python Scripts/verify_dependency_snapshots.py`. [VulkanTools](Dependence/VulkanTools/README.md)
 provides the shader compiler and validator. [SPIRVCross](Dependence/SPIRVCross/README.md)
 provides the reflection library. Building does not require a system Vulkan SDK.
