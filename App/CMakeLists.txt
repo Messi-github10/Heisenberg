@@ -50,18 +50,5 @@ foreach(target HeisenbergEditorUi MainApp)
 endforeach()
 
 if(WIN32)
-    if(NOT TARGET Qt6::windeployqt)
-        message(FATAL_ERROR "The selected Qt installation must provide windeployqt to deploy MainApp.")
-    endif()
-    heisenberg_deploy_runtime(MainApp)
-    add_custom_command(TARGET MainApp POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/Dependence/FFmpeg/windows/bin/ffmpeg.exe"
-            "$<TARGET_FILE:Qt6::Concurrent>"
-            "$<TARGET_FILE_DIR:MainApp>"
-        COMMAND "$<TARGET_FILE:Qt6::windeployqt>"
-            "$<TARGET_FILE:MainApp>" --no-translations
-        COMMENT "Deploying Qt6 DLLs..."
-        VERBATIM
-    )
+    heisenberg_deploy_editor_runtime(MainApp)
 endif()

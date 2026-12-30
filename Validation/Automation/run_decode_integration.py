@@ -15,6 +15,11 @@ import io
 import time
 import xml.etree.ElementTree as ET
 
+if __package__:
+    from . import build_paths
+else:
+    import build_paths
+
 
 # Optional external input. The relay forwards each chunk as it arrives over
 # HTTPS, adding reproducible stalls without modifying system network settings.
@@ -83,15 +88,16 @@ def check_jitter(exe, out, trial, online):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", type=Path, default=Path("cmake-build-release"))
+    build_paths.add_build_arguments(parser)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--online", action="store_true", help="relay a pinned external WAV over HTTPS")
     parser.add_argument("--gpu", action="store_true")
     parser.add_argument("--rounds", default=5, type=int)
     args = parser.parse_args()
-    tests = args.build.resolve() / "Tests"
+    paths = build_paths.BuildPaths(args.build, args.config)
+    benchmark = paths.decode / "DecodeBenchmark.exe"
     memory = io.BytesIO()
-    with wave.open(str(tests / "Framework/media/audio_long.wav")) as original, wave.open(memory, "wb") as output:
+    with wave.open(str(paths.media / "audio_long.wav")) as original, wave.open(memory, "wb") as output:
         output.setparams(original.getparams())
         output.writeframes(original.readframes(original.getnframes()) * 4)
     media = memory.getvalue()
@@ -120,22 +126,22 @@ def main():
         try:
             for trial in range(args.rounds + 1):
                 url = f"http://127.0.0.1:{server.server_port}/slow.wav"
-                probe = subprocess.check_output([tests / "Performance/DecodeBenchmark.exe",
+                probe = subprocess.check_output([benchmark,
                                                  url, "0", "http"], timeout=10)
                 row = {"http_cancel_us": int(probe.split(b"cancel_us,")[1].splitlines()[0])}
-                row.update(check_jitter(tests / "Performance/DecodeBenchmark.exe", args.out, trial, args.online))
+                row.update(check_jitter(benchmark, args.out, trial, args.online))
                 if args.gpu:
-                    device = subprocess.check_output([tests / "Performance/DecodeBenchmark.exe",
-                        tests / "Framework/media/executor_24fps_bframes_10s.mp4", "0", "restart"], timeout=15)
+                    device = subprocess.check_output([benchmark,
+                        paths.decode_fixture, "0", "restart"], timeout=15)
                     create, recover = device.split(b"restart_us,")[1].splitlines()[0].split(b",")
                     row.update(recreate_device_us=int(create), recover_two_frames_us=int(recover))
-                    removal = subprocess.check_output([tests / "Performance/DecodeBenchmark.exe",
-                        tests / "Framework/media/executor_24fps_bframes_10s.mp4", "0", "removed"], timeout=15)
+                    removal = subprocess.check_output([benchmark,
+                        paths.decode_fixture, "0", "removed"], timeout=15)
                     elapsed, reason = removal.split(b"removed_us,")[1].splitlines()[0].split(b",")
                     row.update(removed_us=int(elapsed), removed_hresult=int(reason))
                 path = args.out.resolve() / f"integration-{trial}.xml"
                 with path.with_suffix(".log").open("wb") as log:
-                    subprocess.run([tests / "Framework/HeisenbergFrameworkTests.exe",
+                    subprocess.run([paths.framework / "HeisenbergFrameworkTests.exe",
                                     "--gtest_filter=NativePreviewTest.RealWindowPresentsSourceAndTimelineOnRenderWorker:"
                                     "ExportEngineTest.H264AndH265ExportAndFullyDecode",
                                     f"--gtest_output=xml:{path}"], check=True, timeout=75,

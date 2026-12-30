@@ -14,8 +14,11 @@ import struct
 import subprocess
 from tempfile import TemporaryDirectory
 
-ROOT = next((p for p in Path(__file__).resolve().parents
-             if (p / "Framework/RenderEngine/ColorManagement").is_dir()), Path.cwd())
+if __package__:
+    from . import build_paths
+else:
+    import build_paths
+
 TAGS = ("pix_fmt", "color_primaries", "color_transfer", "color_space", "color_range")
 SDR = ("yuv420p", "bt709", "bt709", "bt709", "tv")
 PQ = ("yuv420p10le", "bt2020", "smpte2084", "bt2020nc", "tv")
@@ -33,8 +36,9 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def generate(out, build, hardware):
+def generate(out, build, hardware, config=None):
     """Only collect files belonging to this invocation, even with a shared build."""
+    paths = build_paths.BuildPaths(build, config)
     out.mkdir(parents=True, exist_ok=False)
     with TemporaryDirectory(dir=out) as temp:
         def run(target, tests):
@@ -44,7 +48,7 @@ def generate(out, build, hardware):
                 env["BERG_TEST_HDR_HW"] = "1"
             else:
                 env.pop("BERG_TEST_HDR_HW", None)
-            exe = build / "Tests/Framework" / f"Heisenberg{target}Tests.exe"
+            exe = paths.framework / f"Heisenberg{target}Tests.exe"
             with (out / f"{target}.log").open("wb") as log:
                 subprocess.run([exe, "--gtest_filter=" + ":".join(tests)], cwd=build,
                                env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
@@ -58,7 +62,7 @@ def generate(out, build, hardware):
         inputs = out / "Inputs"
         inputs.mkdir()
         if hardware:
-            shutil.copy2(build / "Tests/Framework/media/pq-ramp.mp4", inputs)
+            shutil.copy2(paths.media / "pq-ramp.mp4", inputs)
         for name in ["source0.mp4", "source1.mp4", "Vivid-HLG.mp4", "Bframes.mp4"]:
             shutil.copy2(next(root.glob("*/" + name)), inputs / name)
         multi = next(root.glob("*/3.mp4")).parent
@@ -202,12 +206,12 @@ def main():
     cli.add_argument("--generate", action="store_true", help="Run the regression fixtures first")
     cli.add_argument("--hardware", action="store_true",
                      help="Require NVENC and AMF outputs. With --generate also require D3D11VA for Mixed.")
-    cli.add_argument("--build", type=Path, default=ROOT / "cmake-build-release")
-    cli.add_argument("--tools", type=Path, default=ROOT / "Dependence/FFmpeg/windows/bin")
+    build_paths.add_build_arguments(cli)
+    cli.add_argument("--tools", type=Path, default=build_paths.ROOT / "Dependence/FFmpeg/windows/bin")
     args = cli.parse_args()
     out = args.samples.resolve()
     if args.generate:
-        generate(out, args.build.resolve(), args.hardware)
+        generate(out, args.build.resolve(), args.hardware, args.config)
     required = ["SDR", "PQ", "HLG", "HDR10", "Retimed-SDR", "Retimed-PQ",
                 "Mixed-SDR", "Mixed-PQ", "Mixed-HLG"]
     if args.hardware:

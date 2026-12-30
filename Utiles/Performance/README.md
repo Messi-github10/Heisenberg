@@ -18,19 +18,21 @@ ctest --test-dir build/perf-on -C RelWithDebInfo -R '^Performance[.]' --output-o
 
 ## 查看结果
 
-CTest 在 `build/perf-on/Tests/Performance/Captures` 保留独立的 CPU、GPU 和合并录制文件。校验器通过 TracyServer 回读事件，只有测试工具链接该库。支持 Vulkan 1.1、时间戳和有效设备 LUID 的 Windows 机器可执行完整测试。缺少这些条件时检查 CTest 的跳过项。
+CTest 在 `build/perf-on/Validation/UnitTests/Utiles/Captures` 保留独立的 CPU、GPU 和合并录制文件。校验器通过 TracyServer 回读事件，只有测试工具链接该库。支持 Vulkan 1.1、时间戳和有效设备 LUID 的 Windows 机器可执行完整测试。缺少这些条件时检查 CTest 的跳过项。
 
 构建 `PerformanceTest` 时还会生成仅供故障测试使用的 `PerformanceCaptureStub`。它能模拟进程启动后不连接，以及让真实采集工具在应用退出前主动断开。其他用例覆盖重复注册、GPU 作用域提前释放、拒绝覆盖已有文件、无效输出目录和录制结束时写盘失败。运行这些用例时出现对应的标准错误输出是预期行为。
 
 也可在以下目录手动运行，输出文件需使用新名称。
 
 ```powershell
-Set-Location build/perf-on/Tests/Performance/RelWithDebInfo
+Set-Location build/perf-on/Validation/UnitTests/Utiles/RelWithDebInfo
 ./PerformanceTest.exe --PerformanceAnalyze --out=sample.tracy
 ./PerformanceVerify.exe sample.tracy all
 ```
 
 ## 模块与生命周期
+
+[Benchmark.hpp](Benchmark.hpp) 为独立基准程序提供同步测量。`BenchmarkTimer` 使用单调时钟，`lapUs()` 让相邻区间共享同一计时边界。`processMetrics()` 返回当前进程的 CPU 时间、峰值工作集、私有提交和句柄数。`localVideoBytes()` 查询指定 D3D11 设备的 DXGI 本地段用量。两项查询失败时返回空值。基准程序可在 Tracy 录制开关关闭时使用这些接口。
 
 业务目标链接 `Performance`，包含 `<Utiles/Performance/IPerformance.hpp>`。启用分析的可执行程序需要在同目录部署客户端 DLL 和采集程序。只有后端目标 `PerformanceTracy` 编译 `TracyContext.cpp` 时需要 Tracy SDK。测试校验器单独使用 TracyServer。
 

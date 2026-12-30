@@ -2,7 +2,6 @@
 import argparse
 import csv
 from collections import defaultdict
-import ctypes as ct
 import hashlib
 import json
 import math
@@ -11,7 +10,18 @@ from pathlib import Path
 import platform
 import subprocess
 
-ROOT = Path(__file__).resolve().parents[2]
+if __package__:
+    from . import build_paths
+else:
+    import build_paths
+
+ROOT = build_paths.ROOT
+SOFTWARE_MODES = ("default", "cache", "skip", "prefetch", "shared", "native")
+GPU_MODES = ("gpu", "direct")
+SEQUENTIAL = 300
+FIXED_SEEKS = (240, 30, 31, 30, 299, 0, 59, 60, 61)
+RANDOM_SEEKS = 200
+SEEKS = len(FIXED_SEEKS) + RANDOM_SEEKS
 
 
 def digest(path):
@@ -20,7 +30,7 @@ def digest(path):
 
 def version(path):
     def git(*args):
-        return subprocess.check_output(["git", "-C", path, *args])
+        return subprocess.check_output(["git", "-C", path, "-c", "core.safecrlf=false", *args], timeout=60)
     changes = git("diff", "--binary", "HEAD")
     for name in git("ls-files", "--others", "--exclude-standard", "-z").split(b"\0"):
         if name:
@@ -38,36 +48,32 @@ def fnv(data):
 
 def oracle(exe, media):
     def decode(args, count, size):
-        raw = subprocess.check_output([exe, "-v", "error", "-threads", "1", "-i", media, *args, "-"])
+        raw = subprocess.check_output([exe, "-v", "error", "-threads", "1", "-i", media, *args, "-"],
+                                      timeout=60)
         if len(raw) < count * size:
             raise RuntimeError("fixture shorter than the expected timeline")
         return [fnv(raw[i * size:(i + 1) * size]) for i in range(count)]
     frames = decode(["-an", "-fps_mode", "passthrough", "-pix_fmt", "yuv420p", "-f", "rawvideo"],
                     240, 160 * 90 * 3 // 2)
-    audio = decode(["-vn", "-ac", "1", "-ar", "44100", "-f", "f32le"], 300, 1470 * 4)
+    audio = decode(["-vn", "-ac", "1", "-ar", "44100", "-f", "f32le"], SEQUENTIAL, 1470 * 4)
     return frames, audio
 
 
 def execute(command, path, env):
+    metrics = path.with_suffix(".metrics.json")
+    metrics.unlink(missing_ok=True)
     with path.open("wb") as output, path.with_suffix(".log").open("wb") as log:
-        with subprocess.Popen(command, stdout=output, stderr=log, env=env) as proc:
-            if proc.wait():
-                raise RuntimeError(f"decode failed, see {path} and {log.name}")
-            if os.name != "nt":
-                return {}
-            # The Windows process handle remains valid after exit until closed.
-            handle = ct.c_void_p(int(proc._handle))
-            times = [ct.c_uint64() for _ in range(4)]
-            if not ct.windll.kernel32.GetProcessTimes(handle, *map(ct.byref, times)):
-                raise ct.WinError()
-            class Counters(ct.Structure):
-                _fields_ = [("cb", ct.c_uint32), ("faults", ct.c_uint32),
-                            ("peak", ct.c_size_t), ("remaining", ct.c_size_t * 7)]
-            mem = Counters()
-            mem.cb = ct.sizeof(mem)
-            if not ct.windll.psapi.GetProcessMemoryInfo(handle, ct.byref(mem), mem.cb):
-                raise ct.WinError()
-            return dict(cpu_ms=(times[2].value + times[3].value) / 10000, peak_bytes=mem.peak)
+        proc = subprocess.run([*command, "--metrics", metrics.name], cwd=path.parent,
+                              stdout=output, stderr=log, env=env, timeout=120)
+    if proc.returncode:
+        message = f"decode exited with {proc.returncode}, see {path} and {log.name}"
+        if proc.returncode == 1:
+            raise RuntimeError(message)
+        raise OSError(message)
+    if not metrics.is_file():
+        raise OSError(f"Missing {metrics}. Rebuild {command[0].stem} with Performance metrics.")
+    resources = json.loads(metrics.read_text(encoding="utf-8"))
+    return dict(cpu_ms=resources["cpu_ms"], peak_bytes=resources["peak_bytes"])
 
 
 def report(rows, frames, audio, mode):
@@ -80,6 +86,8 @@ def report(rows, frames, audio, mode):
     exact = later = pcm = 0
     for r in rows:
         i = int(r["target"])
+        if not 0 <= i < len(audio):
+            raise ValueError(f"Invalid decode target {i}")
         target = i * 24 // 30
         image = int(r["image_hash"])
         if image == frames[target]:
@@ -88,9 +96,11 @@ def report(rows, frames, audio, mode):
             later += 1
         pcm += int(r["audio_hash"]) == audio[i]
         if int(r["valid"]) != 1:
-            raise ValueError(f"{mode} failed at {i}")
+            raise RuntimeError(f"{mode} failed at {i}")
     if mode not in ("mlt", "mlt-cache") and (exact != len(rows) or mode == "native" and pcm != len(rows)):
-        raise ValueError(f"{mode} differs from FFmpeg, matched {exact} pictures and {pcm} native audio blocks")
+        raise RuntimeError(f"{mode} differs from FFmpeg, matched {exact} pictures and {pcm} native audio blocks")
+    if sum(combined) <= 0 or min(videos) < 0 or min(sounds) < 0:
+        raise ValueError(f"Invalid timing data for {mode}")
     return dict(n=len(rows), video_us=quantiles(videos), audio_us=quantiles(sounds),
                 total_us=quantiles(combined), fps=round(len(rows) * 1e6 / sum(combined), 2),
                 first_us=combined[0], pictures=exact, one_later=later,
@@ -101,7 +111,7 @@ def report(rows, frames, audio, mode):
                         "packet_stalls", "packet_wait_ns") if k in rows[-1]})
 
 
-def batches(rows, frames):
+def batch_report(rows, frames):
     groups = defaultdict(list)
     for row in rows:
         i = int(row["actual"])
@@ -114,7 +124,7 @@ def batches(rows, frames):
     for key, layers in groups.items():
         requests = [row for row in layers if row["layer"] == "0"]
         scrub = key.startswith("scrub")
-        if len(requests) != (11 if scrub else 209) or len(layers) != len(requests) * int(layers[0]["layers"]):
+        if len(requests) != (11 if scrub else SEEKS) or len(layers) != len(requests) * int(layers[0]["layers"]):
             raise ValueError(f"incomplete {key}")
         values = sorted(int(r["video_us"]) for r in requests)
         results[key] = dict(n=len(values), video_us=[values[math.ceil(len(values) * q / 100) - 1]
@@ -159,9 +169,22 @@ def overlap(rows, frames, timeline):
     return reports
 
 
+def reference_hash(rows):
+    sequential, seek = rows[:SEQUENTIAL], rows[SEQUENTIAL:]
+    if any(row["phase"] != "sequential" or int(row["target"]) != i for i, row in enumerate(sequential)):
+        raise RuntimeError("Unexpected sequential decode requests")
+    if (any(row["phase"] != "seek" for row in seek) or
+            any(int(row["target"]) != target for row, target in zip(seek, FIXED_SEEKS))):
+        raise RuntimeError("Unexpected seek requests")
+    # Include the decoded A/V in the comparison, but exclude all timings.
+    fields = ("phase", "target", "expected", "actual", "begin", "end", "image_hash", "audio_hash")
+    requests = [tuple(row[key] for key in fields) for row in rows]
+    return hashlib.sha256(json.dumps(requests).encode()).hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", type=Path, default=ROOT / "cmake-build-release")
+    build_paths.add_build_arguments(parser)
     parser.add_argument("--mlt-build", type=Path)
     parser.add_argument("--mlt-source", type=Path)
     parser.add_argument("--out", type=Path, required=True)
@@ -169,81 +192,94 @@ def main():
     parser.add_argument("--gpu", action="store_true", help="require D3D11VA and measure direct delivery and CPU readback separately")
     parser.add_argument("--batches", action="store_true", help="include same-source layers and scrub")
     args = parser.parse_args()
-    args.out.mkdir(parents=True, exist_ok=True)
-    tests = args.build.resolve() / "Tests"
-    media = tests / "Framework/media/executor_24fps_bframes_10s.mp4"
-    perf = tests / "Performance"
+    if args.rounds < 1:
+        parser.error("--rounds must be positive")
+    run(**vars(args))
+
+
+def run(*, build, out, rounds, config=None, gpu=False, batches=False, mlt_build=None, mlt_source=None):
+    out.mkdir(parents=True, exist_ok=True)
+    paths = build_paths.BuildPaths(build, config)
+    media = paths.decode_fixture
+    perf = paths.decode
     ff = ROOT / "Dependence/FFmpeg/windows/bin"
     exe = ff / "ffmpeg.exe"
     env = os.environ.copy()
-    modes = ["default", "cache", "skip", "prefetch", "shared", "native"]
+    modes = list(SOFTWARE_MODES)
     meta = dict(source=version(ROOT), fixture=digest(media), platform=platform.platform(),
-                processor=platform.processor(), seed=42, random=200, warmup=1,
-                ffmpeg=subprocess.check_output([exe, "-version"], text=True).splitlines()[0],
+                processor=platform.processor(), seed=42, random=RANDOM_SEEKS, warmup=1,
+                ffmpeg=subprocess.check_output([exe, "-version"], text=True, timeout=15).splitlines()[0],
                 binary=digest(perf / "DecodeBenchmark.exe"))
-    for dll in ff.glob("*.dll"):
-        if digest(dll) != digest(perf / dll.name):
-            raise ValueError(f"FFmpeg mismatch for {dll.name}")
-    if args.mlt_build:
-        mlt = args.mlt_build.resolve() / "out"
+    meta["ffmpeg_dlls"] = {dll.name: digest(dll) for dll in ff.glob("*.dll")}
+    for name, checksum in meta["ffmpeg_dlls"].items():
+        if checksum != digest(perf / name):
+            raise ValueError(f"FFmpeg mismatch for {name}")
+    if mlt_build:
+        mlt = mlt_build.resolve() / "out"
         env["MLT_DATA"] = str(mlt / "share/mlt")
         env["MLT_REPOSITORY"] = str(mlt / "lib/mlt")
         env["PATH"] = os.pathsep.join([str(mlt), str(ff), env["PATH"]])
-        meta["mlt"] = version(args.mlt_source) if args.mlt_source else {}
+        meta["mlt"] = version(mlt_source) if mlt_source else {}
         meta["mlt"].update(producer_cache=8, image_caches=[0, 16], threads=1, seek_threshold=64,
                            mute_on_pause=0, speed=1, scrub_keyframe=0, colorspace="BT.601")
         meta["mlt"]["module"] = digest(mlt / "lib/mlt/mltavformat.dll")
         modes.extend(["mlt", "mlt-cache"])
-    if args.gpu:
-        modes.extend(["gpu", "direct"])
-    if args.batches:
+    if gpu:
+        modes.extend(GPU_MODES)
+    if batches:
         modes.append("batches")
-        if args.mlt_build:
+        if mlt_build:
             modes.append("overlap")
-    (args.out / "environment.json").write_text(json.dumps(meta, indent=2))
+    meta.update(modes=modes, rounds=rounds)
+    (out / "environment.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     images, audio = oracle(exe, media)
     baseline = None
     reports = []
-    for trial in range(args.rounds + 1):
+    for trial in range(rounds + 1):
         for mode in modes:
             exe = perf / ("DecodeMLT.exe" if mode in ("mlt", "mlt-cache", "overlap") else "DecodeBenchmark.exe")
-            path = args.out / f"{mode}-{trial}.csv"
-            resources = execute([exe, media, "200", mode], path, env)
+            path = out / f"{mode}-{trial}.csv"
+            resources = execute([exe, media, str(RANDOM_SEEKS), mode], path, env)
             with path.open(newline="") as data:
                 rows = list(csv.DictReader(line for line in data if not line.startswith("[")))
             if mode in ("batches", "overlap"):
-                result = batches(rows, images) if mode == "batches" else overlap(rows, images, baseline[300:])
+                result = batch_report(rows, images) if mode == "batches" else overlap(rows, images, baseline[SEQUENTIAL:])
                 if trial:
                     reports.append(dict(mode=mode, trial=trial, **resources, groups=result))
                 continue
-            if len(rows) != 509:
+            if len(rows) != SEQUENTIAL + SEEKS:
                 raise ValueError(f"incomplete run {path}")
             if baseline is None:
                 baseline = rows
+                meta["output_hash"] = reference_hash(rows)
+                (out / "environment.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+            fields = ["phase", "target"]
+            if mode not in ("mlt", "mlt-cache", "native"):
+                fields += ["image_hash", "audio_hash", "begin", "end"]
             for a, b in zip(baseline, rows):
-                fields = ["phase", "target"]
-                if mode not in ("mlt", "mlt-cache", "native"):
-                    fields += ["image_hash", "audio_hash", "begin", "end"]
                 if any(a[k] != b[k] for k in fields):
-                    raise ValueError(f"{path} differs from default at {a['target']}")
+                    raise RuntimeError(f"{path} differs from default at {a['target']}")
             result = dict(mode=mode, trial=trial, **resources,
-                          sequential=report(rows[:300], images, audio, mode),
-                          seek=report(rows[300:], images, audio, mode))
-            steady = rows[1:300]
+                          sequential=report(rows[:SEQUENTIAL], images, audio, mode),
+                          seek=report(rows[SEQUENTIAL:], images, audio, mode))
+            steady = rows[1:SEQUENTIAL]
             video = sum(int(r["video_us"]) for r in steady)
             sound = sum(int(r["audio_us"]) for r in steady)
+            if video + sound <= 0:
+                raise ValueError(f"Invalid steady-state timing in {path}")
             result["sequential"].update(steady_video_us=video, steady_audio_us=sound,
                                         steady_fps=round(len(steady) * 1e6 / (video + sound), 2))
             if mode in ("gpu", "direct"):
                 if any(int(row["fallbacks"]) for row in rows):
-                    raise ValueError(f"unexpected GPU fallback {path}")
+                    raise RuntimeError(f"unexpected GPU fallback {path}")
                 result["readback_bytes"] = sum(int(row["readback_bytes"]) for row in rows)
                 for key in ("surfaces", "pool_bytes", "dxgi_local_bytes"):
                     result[key] = max(int(row[key]) for row in rows)
             if trial:
                 reports.append(result)
                 print(trial, mode, result["seek"]["total_us"], flush=True)
-        (args.out / "summary.json").write_text(json.dumps(reports, indent=2))
+        (out / "summary.json").write_text(json.dumps(reports, indent=2), encoding="utf-8")
+    return meta, reports
 
 
 if __name__ == "__main__":

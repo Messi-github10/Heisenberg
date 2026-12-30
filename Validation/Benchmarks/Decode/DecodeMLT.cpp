@@ -1,6 +1,6 @@
 #include "DecodeScenarios.hpp"
 #include <framework/mlt.h>
-#include <chrono>
+#include <Utiles/Performance/Benchmark.hpp>
 #include <iostream>
 #include <memory>
 #include <cstdlib>
@@ -9,8 +9,6 @@
 #include <string_view>
 
 namespace {
-using Clock = std::chrono::steady_clock;
-
 void configure(mlt_producer producer, int cache = 0) {
     auto properties = MLT_PRODUCER_PROPERTIES(producer);
     mlt_service_cache_set_size(MLT_PRODUCER_SERVICE(producer), "producer_avformat", 8);
@@ -64,7 +62,7 @@ int overlap(mlt_profile profile, const char* path, int count) {
             std::array<uint8_t*, 8> pixels{};
             std::vector<Frame> held;
             held.reserve(layers);
-            auto start = Clock::now();
+            Performance::BenchmarkTimer timer;
             for (int i = 0; i < layers; ++i) {
                 auto cut = cuts[i].get();
                 if (mlt_producer_position(cut) != target && mlt_producer_seek(cut, target)) return 1;
@@ -81,7 +79,7 @@ int overlap(mlt_profile profile, const char* path, int count) {
                     mlt_properties_get_int(props, "get_image_error") || mlt_properties_get_int(props, "test_image") ||
                     mlt_properties_get_int(props, "avformat.conceal_error")) return 1;
             }
-            const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
+            const auto us = timer.elapsedUs();
             for (int i = 0; i < layers; ++i)
                 std::cout << layers << ',' << n << ',' << target << ',' << i << ',' << clones[i] << ','
                           << us << ',' << checksum(pixels[i], 160 * 90 * 3 / 2) << '\n';
@@ -95,7 +93,7 @@ struct Factory {
 };
 }
 
-int main(int argc, char** argv) {
+int runDecode(int argc, char** argv) {
     if (argc < 2 || !mlt_factory_init(std::getenv("MLT_REPOSITORY"))) return 2;
     Factory factory;
     std::unique_ptr<mlt_profile_s, decltype(&mlt_profile_close)> profile(
@@ -123,7 +121,7 @@ int main(int argc, char** argv) {
             for (int i = 0; i < 300; ++i) targets.push_back(i);
         }
         for (int i : targets) {
-            auto start = Clock::now();
+            Performance::BenchmarkTimer timer;
             if (mlt_producer_position(producer.get()) != i && mlt_producer_seek(producer.get(), i)) return 1;
             mlt_frame raw = nullptr;
             const int status = mlt_service_get_frame(MLT_PRODUCER_SERVICE(producer.get()), &raw, 0);
@@ -135,12 +133,12 @@ int main(int argc, char** argv) {
             mlt_image_format format = mlt_image_yuv420p;
             uint8_t* image = nullptr;
             const int imageError = mlt_frame_get_image(raw, &image, &format, &width, &height, 0);
-            auto middle = Clock::now();
+            const auto videoUs = timer.lapUs();
             int rate = 44100, channels = 1, samples = 1470;
             void* audio = nullptr;
             mlt_audio_format type = mlt_audio_f32le;
             const int audioError = mlt_frame_get_audio(raw, &audio, &type, &rate, &channels, &samples);
-            auto stop = Clock::now();
+            const auto audioUs = timer.elapsedUs();
             bool ok = !imageError && image && width == 160 && height == 90 && format == mlt_image_yuv420p
                 && !audioError && audio && samples == 1470 && channels == 1 && rate == 44100
                 && (type == mlt_audio_f32le || type == mlt_audio_float)
@@ -150,8 +148,7 @@ int main(int argc, char** argv) {
                 && !mlt_properties_get_int(props, "avformat.conceal_error");
             if (!ok) ++failures;
             std::cout << (sequential ? "sequential" : "seek") << ',' << i << ','
-                      << std::chrono::duration_cast<std::chrono::microseconds>(middle - start).count() << ','
-                      << std::chrono::duration_cast<std::chrono::microseconds>(stop - middle).count() << ','
+                      << videoUs << ',' << audioUs << ','
                       << (ok ? checksum(image, width * height * 3 / 2) : 0) << ',' << rate << ','
                       << channels << ',' << samples << ',' << type << ','
                       << (ok

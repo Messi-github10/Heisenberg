@@ -9,7 +9,7 @@
 #include <d3d11.h>
 #include <d3d12.h>
 #include <fstream>
-#include <psapi.h>
+#include <Utiles/Performance/Benchmark.hpp>
 #include <Media/MediaSource/DecoderSession.hpp>
 #include <dxgi1_4.h>
 #include <Media/MediaSource/MediaSourceFactory.hpp>
@@ -33,18 +33,9 @@ static auto decoderContext() {
 
 // Measure DXGI process residency separately from estimated pool capacity.
 static uint64_t localVideoBytes() {
-    using Microsoft::WRL::ComPtr;
     auto owner = decoderContext();
     if (!owner) return 0;
-    auto device = owner->acquireDevice();
-    ComPtr<IDXGIDevice> dxgi;
-    ComPtr<IDXGIAdapter> adapter;
-    ComPtr<IDXGIAdapter3> memory;
-    DXGI_QUERY_VIDEO_MEMORY_INFO usage{};
-    if (!device || FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) ||
-        FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter.As(&memory)) ||
-        FAILED(memory->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &usage))) return 0;
-    return usage.CurrentUsage;
+    return Performance::localVideoBytes(owner->acquireDevice().get()).value_or(0);
 }
 
 // Deliver irregular requests across transport boundaries, including the final
@@ -109,7 +100,7 @@ static int removedDevice(const char* path) {
     for (auto* session : {&recover, &strict}) {
         if (!session->videoFrame({}, {}) || session->info().backend != Backend::D3D11VA) return 1;
     }
-    const auto start = Clock::now();
+    Performance::BenchmarkTimer timer;
     probe->RemoveDevice();
     const auto reason = probe->GetDeviceRemovedReason();
     if (SUCCEEDED(reason) || !device.identity().valid) return 1;
@@ -133,8 +124,7 @@ static int removedDevice(const char* path) {
     recover.close();
     const auto usage = HardwareDecodeBudget::usage();
     if (usage.pools || usage.reservedBytes || usage.surfaces) return 1;
-    std::cout << "removed_us," << std::chrono::duration_cast<std::chrono::microseconds>(
-        Clock::now() - start).count() << ',' << reason << std::endl;
+    std::cout << "removed_us," << timer.elapsedUs() << ',' << reason << std::endl;
     return 0;
 }
 
@@ -152,9 +142,10 @@ static int interruptedHttp(const char* path) {
         return 1;
     }
     deadline = Clock::now() + std::chrono::milliseconds(200);
+    const Performance::BenchmarkTimer cancellation(deadline);
     const auto blocked = source->audioSamples(1024, 500000, context);
     source->close();
-    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - deadline).count();
+    const auto us = cancellation.elapsedUs();
     if (blocked.status != Status::Cancelled || us < 0 || us > 1000000) {
         std::cerr << "HTTP cancellation failed: " << blocked.error << " elapsed " << us << std::endl;
         return 1;
@@ -195,7 +186,7 @@ static int restartDevice(const char* path) {
         !exporting->audioSamples(0, 8192) || HardwareDecodeBudget::usage().pools != 3) return 1;
     const auto generation = device.identity().generation;
     const auto audio = exporting->statistics().audioFrames;
-    const auto start = Clock::now();
+    Performance::BenchmarkTimer timer;
     auto& resources = resource::applicationResources();
     auto old = resources.videoDevice(resource::Api::D3D11);
     if (!old || !resources.reportFailure(old.value.key(), DXGI_ERROR_DEVICE_REMOVED, "restart")) return 1;
@@ -203,7 +194,7 @@ static int restartDevice(const char* path) {
     if (!replacement) return 1;
     if (!replacement->identity().valid || generation == replacement->identity().generation ||
         replacement->device() == prior.get()) return 1;
-    const auto restored = Clock::now();
+    const auto restartUs = timer.lapUs();
     for (int i = 0; i < 2; ++i) {
         const MediaTime target{192 + i, {1, 24}};
         auto output = exporting->videoFrame(target);
@@ -218,7 +209,7 @@ static int restartDevice(const char* path) {
                 if (std::memcmp(actual->data[plane] + y * actual->linesize[plane],
                                 wanted->data[plane] + y * wanted->linesize[plane], plane ? 80 : 160)) return 1;
     }
-    const auto delivered = Clock::now();
+    const auto recoveryUs = timer.elapsedUs();
     if (!exporting->audioSamples(0, 8192) || exporting->statistics().audioFrames != audio ||
         live->videoFrame({1, {1, 24}}).reason != Reason::Unreachable ||
         !preview->videoFrame({31, {1, 24}}) || preview->statistics().fallbacks != 1) return 1;
@@ -234,8 +225,7 @@ static int restartDevice(const char* path) {
     held = {};
     const auto usage = HardwareDecodeBudget::usage();
     if (usage.pools || usage.reservedBytes || usage.surfaces) return 1;
-    std::cout << "restart_us," << std::chrono::duration_cast<std::chrono::microseconds>(restored - start).count()
-              << ',' << std::chrono::duration_cast<std::chrono::microseconds>(delivered - restored).count() << std::endl;
+    std::cout << "restart_us," << restartUs << ',' << recoveryUs << std::endl;
     return 0;
 }
 
@@ -271,9 +261,9 @@ int batches(const CompositionPlan& base, int randomCount) {
         for (size_t j = 0; j < targets.size(); ++j) {
             if (scrub) std::this_thread::sleep_until(submit + std::chrono::milliseconds(8 * j));
             auto tolerance = scrub && j + 1 < targets.size() ? 0.25 : 0.0;
-            auto start = Clock::now();
+            Performance::BenchmarkTimer timer;
             auto video = executor.videoFrame(targets[j], {j + 1, {}, tolerance});
-            auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
+            const auto elapsed = timer.elapsedUs();
             if (!video || video.value.layers.size() != count || video.value.degraded ||
                 video.value.maxSourceErrorSeconds > tolerance) return false;
             for (int i = 0; i < count; ++i) {
@@ -308,9 +298,9 @@ int batches(const CompositionPlan& base, int randomCount) {
     return 0;
 }
 
-// Fixed fixture from HeisenbergFrameworkTestMedia. Measure through delivery,
+// Fixed fixture from HeisenbergDecodeFixture. Measure through delivery,
 // then validate the entire visible picture and all PCM outside the timer.
-int main(int argc, char** argv) {
+int runDecode(int argc, char** argv) {
     if (argc < 2) {
         std::cerr << "Usage: DecodeBenchmark executor_24fps_bframes_10s.mp4 [random-count] [default|native|prefetch|cache|shared|skip|batches|gpu|direct|restart|removed|http|jitter|soak|soak-gpu] [pcm-output]\n";
         return 2;
@@ -356,7 +346,7 @@ int main(int argc, char** argv) {
     if (soak)
         std::cout << "cycle,elapsed_ms,private_bytes,handles,video_bytes,surfaces,pool_bytes,opens,reopens,fallbacks\n";
     else std::cout << "phase,target,expected,actual,begin,end,video_us,audio_us,opens,reopens,seeks,flushes,video_frames,skip_packets,prefetched,retries,surfaces,pool_bytes,image_hash,audio_hash,valid,video_hits,audio_reused,audio_replays,audio_seeks,peak_packet_bytes,fallbacks,read_packets,packet_stalls,packet_wait_ns,dxgi_local_bytes,readback_bytes\n";
-    const auto started = Clock::now();
+    Performance::BenchmarkTimer soakTimer;
     CompositionExecutor executor;
     for (int pass = 0; pass < (soak ? cycles : 2); ++pass) {
         const bool sequential = pass == 0;
@@ -369,11 +359,11 @@ int main(int argc, char** argv) {
         for (int i : targets) {
             auto begin = plan.settings.audioSamplePosition(i);
             auto end = plan.settings.audioSamplePosition(i + 1);
-            auto start = Clock::now();
+            Performance::BenchmarkTimer timer;
             auto video = executor.videoFrame(i);
             auto freeFrame = [](AVFrame* f) { av_frame_free(&f); };
             std::unique_ptr<AVFrame, decltype(freeFrame)> staging(nullptr, freeFrame);
-            auto ready = Clock::now();
+            std::int64_t readyUs = 0;
             if (options.hardwareDecode && video && !video.value.layers.empty()) {
                 if (completion) {
                     // Include completion of previously issued GPU work. The
@@ -387,11 +377,11 @@ int main(int argc, char** argv) {
                     HRESULT status;
                     while ((status = context->GetData(completion.Get(), nullptr, 0,
                                                       D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE) {
-                        if (Clock::now() - start > std::chrono::seconds(3)) return 1;
+                        if (timer.elapsedUs() > 3'000'000) return 1;
                         std::this_thread::yield();
                     }
                     if (FAILED(status)) return 1;
-                    ready = Clock::now();
+                    readyUs = timer.elapsedUs();
                 }
                 auto* hw = video.value.layers.front().frame->get();
                 staging.reset(av_frame_alloc());
@@ -399,9 +389,9 @@ int main(int argc, char** argv) {
                     av_hwframe_transfer_data(staging.get(), hw, 0) < 0 ||
                     staging->format != AV_PIX_FMT_NV12 || staging->width != 160 || staging->height != 90) return 1;
             }
-            auto middle = Clock::now();
+            const auto videoUs = timer.lapUs();
             auto audio = executor.audioSamples(begin, end);
-            auto stop = Clock::now();
+            const auto audioUs = timer.elapsedUs();
             if (!video || video.value.layers.empty() || video.value.degraded || !audio || audio.degraded || !audio.value) {
                 std::cerr << i << ' ' << video.error << ' ' << audio.error << '\n';
                 return 1;
@@ -435,8 +425,7 @@ int main(int argc, char** argv) {
             const auto stats = executor.statistics();
             std::cout << (sequential ? "sequential" : "seek") << ',' << i << ',' << i * 24 / 30
                       << ',' << actual << ',' << begin << ',' << end << ','
-                      << std::chrono::duration_cast<std::chrono::microseconds>((completion ? ready : middle) - start).count() << ','
-                      << std::chrono::duration_cast<std::chrono::microseconds>(stop - middle).count()
+                      << (completion ? readyUs : videoUs) << ',' << audioUs
                       << ',' << stats.opens << ',' << stats.reopens
                       << ',' << stats.seeks << ',' << stats.flushes
                       << ',' << stats.videoFrames << ','
@@ -454,15 +443,13 @@ int main(int argc, char** argv) {
             if (!ok) return 1;
         }
         if (soak) {
-            PROCESS_MEMORY_COUNTERS_EX memory{};
-            DWORD handles = 0;
-            if (!GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory),
-                                      sizeof(memory)) || !GetProcessHandleCount(GetCurrentProcess(), &handles)) return 1;
+            const auto metrics = Performance::processMetrics();
+            if (!metrics) return 1;
             const auto usage = media_source::HardwareDecodeBudget::usage();
             const auto stats = executor.statistics();
             if (stats.fallbacks || (options.hardwareDecode && !usage.pools)) return 1;
-            std::cout << pass + 1 << ',' << std::chrono::duration_cast<std::chrono::milliseconds>(
-                Clock::now() - started).count() << ',' << memory.PrivateUsage << ',' << handles << ','
+            std::cout << pass + 1 << ',' << soakTimer.elapsedUs() / 1000 << ','
+                << metrics->privateBytes << ',' << metrics->handles << ','
                 << (options.hardwareDecode ? localVideoBytes() : 0) << ',' << usage.surfaces << ','
                 << usage.reservedBytes << ',' << stats.opens << ',' << stats.reopens << ','
                 << stats.fallbacks << std::endl;

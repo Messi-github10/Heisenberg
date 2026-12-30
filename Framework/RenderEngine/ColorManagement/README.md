@@ -35,7 +35,7 @@
 
 [PacketMetadata](../../Media/Decoder/PacketMetadata.cpp) 按编码访问单元跟踪标记，避免 B 帧重排或某帧缺失附加数据时沿用上帧标记。缓存命中后绑定当前素材版本和请求代次。倒放、变速、插帧和转场按实际采样帧分别解释输入，合成后清除源动态信息。[MetadataResolver](DynamicMetadata/MetadataResolver.cpp) 仅允许可独立解释的基础层并报告降级。缺少可靠基础层或要求生成 HDR10+、HDR Vivid、Dolby Vision 时拒绝任务。
 
-[测试素材生成器](../../../Tests/Framework/HdrMotionFixture.hpp) 在无损 HEVC 中写入可区分的逐帧 SEI，并故意留空一帧。标记识别对应 FFmpeg 的 [ITU-T T.35 解析](https://ffmpeg.org/doxygen/trunk/itut35_8c_source.html) 和 [HDR Vivid 解析](https://ffmpeg.org/doxygen/trunk/dynamic__hdr__vivid_8c_source.html)。这组测试不覆盖专用 Dolby 重建或动态格式创作。
+[测试素材生成器](../../../Validation/Fixtures/HdrMotionFixture.hpp) 在无损 HEVC 中写入可区分的逐帧 SEI，并故意留空一帧。标记识别对应 FFmpeg 的 [ITU-T T.35 解析](https://ffmpeg.org/doxygen/trunk/itut35_8c_source.html) 和 [HDR Vivid 解析](https://ffmpeg.org/doxygen/trunk/dynamic__hdr__vivid_8c_source.html)。这组测试不覆盖专用 Dolby 重建或动态格式创作。
 
 ## Windows 监看
 
@@ -48,10 +48,10 @@
 在仓库根目录使用已构建的 Release 测试程序。以下脚本要求 Python 3.10 或更新版本及仓库中的 FFmpeg。生成目录必须是新目录。仅检查现有样片时去掉 `--generate`。生成时指定 `--hardware` 会要求混剪使用 D3D11VA 硬解，并生成 NVENC 和 AMF 两套硬编样片。缺少对应设备时可去掉 `--hardware` 生成软件交付样片。仅检查现有样片时，该选项要求两套硬编文件齐全，无需本机安装两种显卡。
 
 ```powershell
-python Tests/Framework/verify_hdr_outputs.py cmake-build-release/HDR-Check --generate --hardware
+python Validation/Automation/verify_hdr_outputs.py --build cmake-build-release cmake-build-release/HDR-Check --generate --hardware
 ```
 
-- [框架测试](../../../Tests/Framework/hdr_test.cpp)覆盖工程保存重开、灰阶、图形、调色曝光、变速、时间线和多目标输出。`Mixed.berg` 是可整体移动的 9 秒工程，包含相对路径素材、文字、反向画中画和两段交叉淡化。
-- [像素回读](../../../Tests/Framework/video_presenter_test.cpp)比较 16 个独立冻结的 D65 参考色块和 6 个宽色域回归色块。比较预览和编码前平面前先还原范围、矩阵和传递函数。
-- [设备测试](../../../Tests/Framework/ResourceSystem/DeviceInteropTests.cpp)核对软硬解、跨设备传输、P010 共享、零像素回读和失败回退。独立脚本解析 MP4 的 `nclx`、`mdcv`、`clli`，再对 MP4 和抽出的 Annex B 码流逐帧解码。结果写入 `verification.json`。
+- [框架测试](../../../Validation/UnitTests/Framework/hdr_test.cpp)覆盖工程保存重开、灰阶、图形、调色曝光、变速、时间线和多目标输出。`Mixed.berg` 是可整体移动的 9 秒工程，包含相对路径素材、文字、反向画中画和两段交叉淡化。
+- [像素回读](../../../Validation/UnitTests/Framework/video_presenter_test.cpp)比较 16 个独立冻结的 D65 参考色块和 6 个宽色域回归色块。比较预览和编码前平面前先还原范围、矩阵和传递函数。
+- [设备测试](../../../Validation/UnitTests/Framework/ResourceSystem/DeviceInteropTests.cpp)核对软硬解、跨设备传输、P010 共享、零像素回读和失败回退。独立脚本解析 MP4 的 `nclx`、`mdcv`、`clli`，再对 MP4 和抽出的 Annex B 码流逐帧解码。结果写入 `verification.json`。
 - 实屏验收需在已经启用 HDR 的显示器上核对实际路径、参考白和高光。另需在播放与暂停状态下跨 HDR / SDR 双屏、切换全屏和系统 HDR、热插拔，核对实际路径、播放位置、画面恢复及相同输出设置下的文件。离屏读数仅验证信号，不能代替实屏亮度测量。

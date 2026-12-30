@@ -55,7 +55,7 @@ CPU 池默认上限 2 GiB，最多缓存 128 MiB 空闲块，30 秒后可回收�
 | ResourceBenchmark | 记录当前进程第一次申请、并发借还、CPU 池复用与直接分配、采样耗时和压力回收 |
 | ResourcePlayback | 1080p 与 4K 多轨预览、定位、并发导出及单进程长稳测试 |
 
-从构建目录的 `Tests/Performance` 运行 `.\ResourceBenchmark.exe samples.csv`。每个并发度下每线程借还 10,000 次。冷启动从首次请求计时，包含枚举、创建设备与分配器。热样本按已知设备 ID 申请，不包含角色排序。验证 Vulkan 时设置 `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` 并检查验证层日志。
+从构建目录的 `Validation/Benchmarks/Resources` 运行 `.\ResourceBenchmark.exe samples.csv`。每个并发度下每线程借还 10,000 次。冷启动从首次请求计时，包含枚举、创建设备与分配器。热样本按已知设备 ID 申请，不包含角色排序。验证 Vulkan 时设置 `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` 并检查验证层日志。
 
 ## 并发与长稳复测
 
@@ -63,7 +63,7 @@ CPU 池默认上限 2 GiB，最多缓存 128 MiB 空闲块，30 秒后可回收�
 
 ```powershell
 cmake --build cmake-build-release --target ResourcePlayback ResourceBenchmark
-python Tests/Performance/run_resource_playback.py cmake-build-release/Tests/Performance/ResourcePlayback.exe cmake-build-release/playback-run
+python Validation/Automation/run_resource_playback.py cmake-build-release/Validation/Benchmarks/Resources/ResourcePlayback.exe cmake-build-release/playback-run
 ```
 
 可追加 `--baseline <旧版可执行文件>`。旧版需要用同一份 ResourcePlayback.cpp 链接旧版 HeisenbergFramework，定义 RESOURCE_BASELINE，使用相同构建选项并部署运行库。脚本默认交替执行五轮。每轮将输出逐帧解码并保存校验值，检查帧数、重复帧和相同参数下的多次输出一致性。基线或候选任一失败，整组脚本以非零退出。
@@ -71,7 +71,7 @@ python Tests/Performance/run_resource_playback.py cmake-build-release/Tests/Perf
 在同一个进程中持续测试时，第五个参数指定秒数，以下示例为八小时。每轮关闭执行器、预览和导出，保留资源服务。等待 250 ms 后记录句柄、工作集、私有字节、空闲 CPU 容量、账本及 DXGI 本地用量。每轮保留预览原始数据，删除本轮临时导出视频。最后检查关闭报告和账本。
 
 ```powershell
-.\cmake-build-release\Tests\Performance\ResourcePlayback.exe cmake-build-release/playback-run/resource-1080.mp4 1080 4 cmake-build-release/playback-run/soak 28800
+.\cmake-build-release\Validation\Benchmarks\Resources\ResourcePlayback.exe cmake-build-release/playback-run/resource-1080.mp4 1080 4 cmake-build-release/playback-run/soak 28800
 ```
 
 [本机验证范围与结果](VALIDATION.md)

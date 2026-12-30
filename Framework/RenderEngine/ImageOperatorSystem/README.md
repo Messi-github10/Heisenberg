@@ -27,7 +27,7 @@ auto outputs = op.expand(frame, {graph, request.parameters, inputs, specs.output
 graph.output(outputs.front()); // 只对需要交付的结果调用
 ```
 
-展开时写入每个 Pass 的处理尺寸和常量。提交前，后端根据 `pass.descriptor.program` 创建或复用管线，将抽象句柄填入 `request.parameters.at(pass.id).pipeline`。同一图结构可复用编译计划，帧参数和管线不进入计划缓存。完整接线见 [GPU 回读测试](../../../Tests/Framework/RenderHardwareInterface/VulkanDriver/ImageOperatorDeviceTests.cpp)。
+展开时写入每个 Pass 的处理尺寸和常量。提交前，后端根据 `pass.descriptor.program` 创建或复用管线，将抽象句柄填入 `request.parameters.at(pass.id).pipeline`。同一图结构可复用编译计划，帧参数和管线不进入计划缓存。完整接线见 [GPU 回读测试](../../../Validation/UnitTests/Framework/RenderHardwareInterface/VulkanDriver/ImageOperatorDeviceTests.cpp)。
 
 ## 独立验证
 

@@ -30,7 +30,7 @@ NV12 或 P010 硬件导出在一次 Vulkan 复制提交中等待源图像归还�
 
 ## 复测
 
-在构建目录的 `Tests/Framework` 下执行。计时使用关闭 Vulkan 验证层的独立运行。排查同步错误时再启用 `VK_LAYER_KHRONOS_validation` 和同步验证。
+在构建目录的 `Validation/UnitTests/Framework` 下执行。计时使用关闭 Vulkan 验证层的独立运行。排查同步错误时再启用 `VK_LAYER_KHRONOS_validation` 和同步验证。
 
 ```powershell
 .\HeisenbergFrameworkTests.exe '--gtest_filter=Placebo*.*:MixedResolutionInteropTest.*'

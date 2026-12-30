@@ -1,42 +1,9 @@
-add_executable(ResourcePlayback EXCLUDE_FROM_ALL ResourcePlayback.cpp)
-target_link_libraries(ResourcePlayback PRIVATE HeisenbergFramework)
-heisenberg_deploy_runtime(ResourcePlayback)
-
-add_executable(ResourceBenchmark EXCLUDE_FROM_ALL ResourceSystem.cpp)
-target_link_libraries(ResourceBenchmark PRIVATE HeisenbergGpuRuntime)
-heisenberg_deploy_runtime(ResourceBenchmark)
-
-add_executable(ExportBenchmark EXCLUDE_FROM_ALL Export/ExportBenchmark.cpp)
-target_link_libraries(ExportBenchmark PRIVATE HeisenbergFramework)
-heisenberg_deploy_runtime(ExportBenchmark)
-
-add_executable(DecodeBenchmark EXCLUDE_FROM_ALL DecodeBenchmark.cpp)
-target_link_libraries(DecodeBenchmark PRIVATE HeisenbergFramework d3d12 d3d11 dxgi)
-target_compile_definitions(DecodeBenchmark PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-heisenberg_deploy_runtime(DecodeBenchmark)
-
-# Point at an out-of-tree MLT build. No MLT dependency enters the application.
-set(DECODE_MLT_SOURCE "" CACHE PATH "Optional MLT checkout for DecodeMLT")
-set(DECODE_MLT_BUILD "" CACHE PATH "MLT binary directory for DecodeMLT")
-if(DECODE_MLT_SOURCE AND DECODE_MLT_BUILD)
-    find_library(DECODE_MLT_LIBRARY NAMES mlt-7 PATHS "${DECODE_MLT_BUILD}/out/lib" NO_DEFAULT_PATH REQUIRED)
-    if(MSVC)
-        find_path(DECODE_PTHREAD_INCLUDE pthread.h REQUIRED)
-    endif()
-    add_executable(DecodeMLT EXCLUDE_FROM_ALL DecodeMLT.cpp)
-    target_include_directories(DecodeMLT PRIVATE ${DECODE_PTHREAD_INCLUDE} "${DECODE_MLT_SOURCE}/src"
-        "${DECODE_MLT_BUILD}/src/framework" "${DECODE_MLT_BUILD}/src")
-    target_link_libraries(DecodeMLT PRIVATE "${DECODE_MLT_LIBRARY}")
-    add_executable(ExportMLT EXCLUDE_FROM_ALL Export/MltExportAdapter.cpp)
-    target_include_directories(ExportMLT PRIVATE ${DECODE_PTHREAD_INCLUDE} "${DECODE_MLT_SOURCE}/src"
-        "${DECODE_MLT_BUILD}/src/framework" "${DECODE_MLT_BUILD}/src")
-    target_link_libraries(ExportMLT PRIVATE "${DECODE_MLT_LIBRARY}")
-endif()
-
-add_executable(PerformanceTest Test.cpp)
+add_executable(PerformanceTest Test.cpp BenchmarkTests.cpp)
 target_link_libraries(PerformanceTest PRIVATE Performance GTest::gtest)
 add_test(NAME Performance.Inactive COMMAND PerformanceTest)
 add_test(NAME Performance.Interface COMMAND PerformanceTest --interface)
+add_test(NAME Performance.BenchmarkWithoutRecording COMMAND PerformanceTest
+    --gtest_filter=Performance.BenchmarkWithoutRecording)
 if(NOT HEISENBERG_ENABLE_PERFORMANCE)
     add_test(NAME Performance.DisabledRequest COMMAND PerformanceTest --PerformanceAnalyze)
     set_tests_properties(Performance.DisabledRequest PROPERTIES WILL_FAIL TRUE)

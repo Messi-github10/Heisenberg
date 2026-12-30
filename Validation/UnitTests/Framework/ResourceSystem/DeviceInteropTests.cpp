@@ -1,4 +1,4 @@
-#include "../HdrMotionFixture.hpp"
+#include "HdrMotionFixture.hpp"
 #include <RenderEngine/Backend/RenderBackendAccess.hpp>
 #include <iostream>
 #include <cmath>

@@ -1,6 +1,8 @@
 # Media pool validation
 
-Build `MainApp` and `HeisenbergEditorUiTests`, then run CTest from the build directory.
+Build `HeisenbergEditorUiTests`, then run CTest from the build directory.
+The test executable and its Qt runtime are deployed to `Validation/UnitTests/App`
+inside that build. Build `MainApp` separately for the manual checks below.
 The Qt tests use the offscreen platform, generated 24 fps video with audio, MP3
 and longer WAV audio fixtures, and the bundled FFmpeg executable; no user media
 or GPU renderer is needed. The test runner

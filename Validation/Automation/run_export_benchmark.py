@@ -11,6 +11,11 @@ import statistics
 import subprocess
 import time
 
+if __package__:
+    from . import build_paths
+else:
+    import build_paths
+
 
 def capture(*args, **kw):
     return subprocess.check_output(args, timeout=180, **kw)
@@ -102,7 +107,7 @@ def verify(path, w, h, n):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--build", type=Path, default=Path("cmake-build-release"))
+    build_paths.add_build_arguments(parser)
     parser.add_argument("--mlt-build", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--rounds", type=int, default=5)
@@ -115,7 +120,7 @@ def main():
         parser.error("Use positive rounds, seconds and even dimensions >= 64")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    perf = args.build.resolve() / "Tests/Performance"
+    perf = build_paths.BuildPaths(args.build, args.config).export
     source = out / "input.mov"
     fixture(source, w, h, n)
     modes = {"A": 1, "B": 2}

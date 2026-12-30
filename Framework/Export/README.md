@@ -59,11 +59,11 @@ session.wait();
 
 框架测试中的 `ExportTimelineTest`、`ExportSessionTest`、`ExportEngineTest`、`EncodingTest` 以及多轨和调色测试覆盖输出边界。桌面测试见 `ExportUiTest`。
 
-基准程序在 [Tests/Performance/Export](../../Tests/Performance/Export)。可独立构建 `ExportBenchmark`。配置 CMake 的 `DECODE_MLT_SOURCE` 和 `DECODE_MLT_BUILD` 后可额外构建 `ExportMLT`。产品不链接 MLT。以下示例需 FFmpeg 和 ffprobe，输出目录应尚未创建。
+基准程序在 [Validation/Benchmarks/Export](../../Validation/Benchmarks/Export)。可独立构建 `ExportBenchmark`。配置 CMake 的 `DECODE_MLT_SOURCE` 和 `DECODE_MLT_BUILD` 后可额外构建 `ExportMLT`。产品不链接 MLT。以下示例需 FFmpeg 和 ffprobe，输出目录应尚未创建。
 
 ```powershell
 cmake --build cmake-build-release --target ExportBenchmark ExportMLT
-python Tests/Performance/Export/run_benchmark.py --size 1920x1080 --rounds 5 --out cmake-build-release/export-comparison --mlt-build build-decode/mlt
+python Validation/Automation/run_export_benchmark.py --build cmake-build-release --size 1920x1080 --rounds 5 --out cmake-build-release/export-comparison --mlt-build build-decode/mlt
 ```
 
 省略 `--mlt-build` 可单独运行 Heisenberg。A 为同步单帧，B 为异步双槽。C、C0、C2 分别使用 MLT 的 -1、0、-2 调度。脚本热身后交错运行，保存配置、原始耗时、日志、成片和 `report.json`。独立回读核对帧号、时间戳、音频有效时长、声道脉冲及 A/B 解码结果。成片条件或颜色路径不等价时不计算跨引擎提速。

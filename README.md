@@ -221,6 +221,10 @@ cmake --preset framework-debug -B build/check-no-tests -DBUILD_TESTING=OFF
 cmake --build build/check-no-tests
 ```
 
+For [Validation](Validation/README.md), build the tests and the optional
+`DecodeBenchmark` target. Run `python validate.py all` to produce a CTest
+summary, verified decode metrics and a comparison with the last compatible run.
+
 Register each handwritten `.cpp` explicitly in the owning module's
 `CMakeLists.txt`. For shared framework targets use `target_sources(... PRIVATE ...)`.
 Keep Qt meta-object headers on `HeisenbergEditorUi` alongside their implementations.

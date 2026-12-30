@@ -32,5 +32,5 @@ endif()
 
 if(BUILD_TESTING)
     include(CMake/GoogleTestDependency.cmake)
-    add_subdirectory(Tests)
+    add_subdirectory(Validation)
 endif()

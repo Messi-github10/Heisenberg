@@ -1,0 +1,15 @@
+if(HEISENBERG_IMAGE_OPERATORS_ONLY)
+    add_subdirectory(UnitTests/Framework/ImageOperatorSystem)
+    return()
+endif()
+
+set(VALIDATION_FIXTURES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures")
+set(VALIDATION_FIXTURES_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/Fixtures")
+include(Fixtures/Media.cmake)
+
+add_subdirectory(UnitTests/Framework)
+add_subdirectory(UnitTests/Utiles)
+if(HEISENBERG_BUILD_UI)
+    add_subdirectory(UnitTests/App)
+endif()
+add_subdirectory(Benchmarks)

@@ -2,14 +2,16 @@
 
 ## 复现
 
+统一运行入口见 [Validation](../../README.md)。更新后请重新构建 `DecodeBenchmark` 和使用中的 `DecodeMLT`。脚本通过 `--metrics` 接收 C++ Performance 在场景退出前写出的进程 CPU 时间和峰值工作集，保留原有逐请求 CSV。
+
 在仓库根目录使用已配置的 MSVC x64 Release 构建目录。MLT 只供单独的 DecodeMLT 使用。本机从 D:/Code/Github/mlt 在 build-decode/mlt 中构建了 framework、core、avformat，使用工程自带的 FFmpeg。其他机器需替换这两个路径和 pthread 依赖的位置。
 
 ```powershell
 $env:Path = "$PWD\build-decode\mlt-deps\x64-windows\bin;$env:Path"
 cmake -S . -B cmake-build-release -DDECODE_MLT_SOURCE=D:/Code/Github/mlt "-DDECODE_MLT_BUILD=$PWD/build-decode/mlt" "-DDECODE_PTHREAD_INCLUDE=$PWD/build-decode/mlt-deps/x64-windows/include"
 cmake --build cmake-build-release --target HeisenbergFrameworkTests DecodeBenchmark DecodeMLT
-python Tests/Performance/run_decode_benchmark.py --mlt-source D:/Code/Github/mlt --mlt-build build-decode/mlt --gpu --batches --out build-decode/runs
-python Tests/Performance/run_decode_integration.py --gpu --out build-decode/runs
+python Validation/Automation/run_decode_benchmark.py --build cmake-build-release --mlt-source D:/Code/Github/mlt --mlt-build build-decode/mlt --gpu --batches --out build-decode/runs
+python Validation/Automation/run_decode_integration.py --build cmake-build-release --gpu --out build-decode/runs
 ```
 
 只跑软件回归时，省略 MLT 的 CMake 参数、DecodeMLT 目标和脚本的两个 MLT 参数及 `--gpu`。脚本默认预热一轮，每个模式再独立启动五次。第 0 轮只作预热。输出目录保留环境和二进制摘要、逐请求 CSV、各进程的标准错误及 summary.json。汇总的分位数采用最近秩，表中取五轮各自统计量的中位数，内存列取五轮最大值。
@@ -41,7 +43,7 @@ python Tests/Performance/run_decode_integration.py --gpu --out build-decode/runs
 复现分步对照需要在各阶段保留独立命名的程序。脚本从构建目录加载同一套运行库，输出原始 CSV、程序 SHA-256 及各轮结果。
 
 ```powershell
-python Tests/Performance/compare_decode_throughput.py build-decode/acceptance/pre.exe build-decode/acceptance/mix.exe build-decode/acceptance/planes.exe --out build-decode/acceptance/paired
+python Validation/Automation/compare_decode_throughput.py --build cmake-build-release build-decode/acceptance/pre.exe build-decode/acceptance/mix.exe build-decode/acceptance/planes.exe --out build-decode/acceptance/paired
 ```
 
 ## 优化后五轮验收
@@ -135,7 +137,7 @@ MLT 组使用同一父 Producer 创建重叠 Cut，挂到 Tractor 上，运行 `
 优化前 Release 通过框架 463 项、界面 198 项、线程 9 项、多线程渲染 14 项、图像算子 15 项，共 699 项。另将媒体源和预览控制的 45 项用例打乱顺序连续运行 100 轮，4500 次全部通过。可在仓库根目录复现。
 
 ```powershell
-& ./cmake-build-release/Tests/Framework/HeisenbergFrameworkTests.exe '--gtest_filter=MediaSourceTest.*:VideoEngineTransportTest.*' --gtest_repeat=100 --gtest_shuffle --gtest_random_seed=42
+& ./cmake-build-release/Validation/UnitTests/Framework/HeisenbergFrameworkTests.exe '--gtest_filter=MediaSourceTest.*:VideoEngineTransportTest.*' --gtest_repeat=100 --gtest_shuffle --gtest_random_seed=42
 ```
 
 下表保留上轮 33 项媒体源用例的压力测试记录。每组启动一个独立进程，使用 `--gtest_shuffle --gtest_random_seed=42`，通过 `--gtest_repeat` 在同一进程内循环。约每 140 ms 采集一次进程私有字节数和句柄数。按采样次序分成十段，表中给出分段中位数。硬解相关组选择名称包含 D3D11、SurfacePressure、DeviceGeneration 或 NoHardware 的用例，软件组运行其余媒体源用例。
@@ -153,11 +155,11 @@ MLT 组使用同一父 Producer 创建重叠 Cut，挂到 Tractor 上，运行 `
 Release 框架 465 项、界面 198 项、线程 9 项、多线程渲染 14 项、图像算子 15 项，共 701 项全部通过。500 轮乱序重复 48 项，共 24000 次全部通过。测试进程持续约 343 秒，每 500 ms 采样一次。按时间分十段，私有内存首段和末段中位数为 151.53、171.22 MiB，采样峰值 172.27 MiB。句柄中位数由 417.5 增至 430，混合压力下仍有波动，不能据此排除长期泄漏。
 
 ```powershell
-& ./cmake-build-release/Tests/Framework/HeisenbergFrameworkTests.exe '--gtest_filter=MediaSourceTest.*:VideoEngineTransportTest.*:AudioResamplerTest.*:CompositionExecutorTest.IntegerMix*' --gtest_repeat=500 --gtest_shuffle --gtest_random_seed=42
-$clip = "$PWD/cmake-build-release/Tests/Framework/media/executor_24fps_bframes_10s.mp4"
-& ./cmake-build-release/Tests/Performance/DecodeBenchmark.exe $clip 3600 soak
-& ./cmake-build-release/Tests/Performance/DecodeBenchmark.exe $clip 360 soak-gpu
-python Tests/Performance/run_decode_integration.py --gpu --online --out build-decode/tuned-runs
+& ./cmake-build-release/Validation/UnitTests/Framework/HeisenbergFrameworkTests.exe '--gtest_filter=MediaSourceTest.*:VideoEngineTransportTest.*:AudioResamplerTest.*:CompositionExecutorTest.IntegerMix*' --gtest_repeat=500 --gtest_shuffle --gtest_random_seed=42
+$clip = "$PWD/cmake-build-release/Validation/Fixtures/media/executor_24fps_bframes_10s.mp4"
+& ./cmake-build-release/Validation/Benchmarks/Decode/DecodeBenchmark.exe $clip 3600 soak
+& ./cmake-build-release/Validation/Benchmarks/Decode/DecodeBenchmark.exe $clip 360 soak-gpu
+python Validation/Automation/run_decode_integration.py --build cmake-build-release --gpu --online --out build-decode/tuned-runs
 ```
 
 同一执行器循环回到开头，每轮比对 300 个目标的 PTS、完整可见像素与全部 PCM，逐轮记录资源。两个进程均仅打开两个输入，无重开、无回退、无差异。关闭后硬解池、表面与预留字节归零。下表为加速回放的媒体时长，实际耗时另列。

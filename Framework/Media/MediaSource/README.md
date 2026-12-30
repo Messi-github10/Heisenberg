@@ -34,7 +34,7 @@
 
 这些额度只覆盖对应资源。驱动分配、编解码器内部缓冲和调用方保留的独立软件图像会增加实际内存占用。硬解表面不进入历史缓存。
 
-正确性用例见 [media_source_test.cpp](../../../Tests/Framework/media_source_test.cpp)，跑法与测量限制见 [解码基准](../../../Tests/Performance/DecodeBenchmark.md)。
+正确性用例见 [media_source_test.cpp](../../../Validation/UnitTests/Framework/media_source_test.cpp)，跑法与测量限制见 [解码基准](../../../Validation/Benchmarks/Decode/DecodeBenchmark.md)。
 
 ## 设计文档逐项核对
 

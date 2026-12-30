@@ -66,3 +66,20 @@ function(heisenberg_deploy_runtime target)
         VERBATIM
     )
 endfunction()
+
+function(heisenberg_deploy_editor_runtime target)
+    if(NOT TARGET Qt6::windeployqt)
+        message(FATAL_ERROR "The selected Qt installation must provide windeployqt to deploy ${target}.")
+    endif()
+    heisenberg_deploy_runtime(${target})
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/Dependence/FFmpeg/windows/bin/ffmpeg.exe"
+            "$<TARGET_FILE:Qt6::Concurrent>"
+            "$<TARGET_FILE_DIR:${target}>"
+        COMMAND "$<TARGET_FILE:Qt6::windeployqt>"
+            "$<TARGET_FILE:${target}>" --no-translations
+        COMMENT "Deploying Qt6 DLLs for ${target}"
+        VERBATIM
+    )
+endfunction()

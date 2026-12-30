@@ -17,25 +17,23 @@ add_executable(HeisenbergEditorUiTests
     clip_properties_workflow_test.cpp
     auto_track_drop_test.cpp
 )
-set_target_properties(HeisenbergEditorUiTests PROPERTIES
-    AUTOMOC ON
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/App"
-)
-add_dependencies(HeisenbergEditorUiTests MainApp HeisenbergFrameworkTestMedia)
+set_target_properties(HeisenbergEditorUiTests PROPERTIES AUTOMOC ON)
+add_dependencies(HeisenbergEditorUiTests HeisenbergFrameworkTestMedia)
 target_link_libraries(HeisenbergEditorUiTests PRIVATE
     HeisenbergEditorUi
     GTest::gtest
 )
 target_compile_definitions(HeisenbergEditorUiTests PRIVATE
-    HEISENBERG_TEST_MEDIA="${CMAKE_BINARY_DIR}/Tests/Framework/media/playlist_clip_a.mp4"
-    HEISENBERG_TEST_MP3="${CMAKE_BINARY_DIR}/Tests/Framework/media/audio_44100_mono.mp3"
-    HEISENBERG_TEST_WAV="${CMAKE_BINARY_DIR}/Tests/Framework/media/audio_44100_mono.wav"
-    HEISENBERG_TEST_LONG_AUDIO="${CMAKE_BINARY_DIR}/Tests/Framework/media/audio_long.wav"
-    HEISENBERG_TEST_COVER_MP3="${CMAKE_BINARY_DIR}/Tests/Framework/media/audio_cover.mp3")
+    HEISENBERG_TEST_MEDIA="${FRAMEWORK_TEST_CLIP_A}"
+    HEISENBERG_TEST_MP3="${FRAMEWORK_TEST_MP3}"
+    HEISENBERG_TEST_WAV="${FRAMEWORK_TEST_WAV}"
+    HEISENBERG_TEST_LONG_AUDIO="${FRAMEWORK_TEST_LONG_AUDIO}"
+    HEISENBERG_TEST_COVER_MP3="${FRAMEWORK_TEST_COVER_MP3}")
 if(MSVC)
     target_compile_options(HeisenbergEditorUiTests PRIVATE /utf-8)
 endif()
 if(WIN32)
+    heisenberg_deploy_editor_runtime(HeisenbergEditorUiTests)
     if(NOT TARGET Qt6::QOffscreenIntegrationPlugin)
         message(FATAL_ERROR "The Qt offscreen platform plugin is required by the UI tests.")
     endif()

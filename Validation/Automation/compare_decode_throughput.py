@@ -8,17 +8,22 @@ from pathlib import Path
 from statistics import median
 import subprocess
 
+if __package__:
+    from . import build_paths
+else:
+    import build_paths
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executables", nargs="+", type=Path)
-    parser.add_argument("--build", type=Path, default=Path("cmake-build-release"))
+    build_paths.add_build_arguments(parser)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=18)
     args = parser.parse_args()
-    tests = args.build.resolve() / "Tests"
-    media = tests / "Framework/media/executor_24fps_bframes_10s.mp4"
-    env = dict(os.environ, PATH=str(tests / "Performance") + os.pathsep + os.environ["PATH"])
+    paths = build_paths.BuildPaths(args.build, args.config)
+    media = paths.decode_fixture
+    env = dict(os.environ, PATH=str(paths.decode) + os.pathsep + os.environ["PATH"])
     args.out.mkdir(parents=True, exist_ok=True)
     programs = [p.resolve() for p in args.executables]
     if len({p.stem for p in programs}) != len(programs) or args.rounds < 1:
