@@ -214,6 +214,9 @@ class Previewer final : public IPreviewer {
         }
         render_.post([this, path, settings, mediaRef] {
             if (playback_) {
+                // Drop the paused source before opening another decoder pool.
+                lastPacket_.reset();
+                lastRendered_ = {};
                 playback_->open(path);
             }
             sourceColorSettings_ = settings;
@@ -807,7 +810,8 @@ class Previewer final : public IPreviewer {
         std::vector<std::string> diagnostics;
         request.diagnostics = &diagnostics;
         std::string error;
-        lastRendered_ = {};
+        renderer::RenderRequest::PreviewStatus preview;
+        request.preview = &preview;
         renderer::ColorOutputRequest output;
         if (request.plan) {
             output = renderer::color::videoOutput(request.plan->colorSettings, true);
@@ -815,11 +819,16 @@ class Previewer final : public IPreviewer {
             output.intent = renderer::ColorOutputIntent::CodePreserving;
         }
         auto renderStart = Clock::now();
-        lastRendered_ = renderEngine_->renderOutput(request, output, &error);
+        auto rendered = renderEngine_->renderOutput(request, output, &error);
         if (!playback_->isCurrentFrame(packet)) {
             return;
         }
         double renderMs = elapsedMs(renderStart);
+        if (!rendered && preview.resourceBusy && lastRendered_) {
+            recordPlaybackTiming(packet, renderMs, -1.0, -1.0, elapsedMs(totalStart), false, false);
+            return;
+        }
+        lastRendered_ = std::move(rendered);
         bool fallback = false;
         CompositionPlan fallbackPlan;
         if (!lastRendered_) {

@@ -18,6 +18,8 @@ extern "C" {
 }
 
 #include <cstring>
+#include <thread>
+#include <chrono>
 #include <algorithm>
 
 namespace heisenberg::decoder {
@@ -57,7 +59,7 @@ void avframeDeleter(AVFrame* frame) {
 }
 
 struct HardwareSetup {
-    uint64_t adapter{};
+    const resource::DeviceLease* lease{};
     uint64_t limit = 0;
     int error = 0;
 };
@@ -80,23 +82,19 @@ AVPixelFormat selectD3D11Format(AVCodecContext* ctx, const AVPixelFormat* format
             av_buffer_unref(&ref);
             break;
         }
-        // Grow the pool toward 48 slices for frame retention, but keep the
-        // single D3D11 texture array below the driver's ~4 GB resource cap.
-        // An 8K P010 slice is ~100 MB, so 48 slices (~4.8 GB) cannot be
-        // allocated and D3D11VA fails with E_OUTOFMEMORY.
-        const uint64_t row =
-            (static_cast<uint64_t>(frames->width) * (frames->sw_format == AV_PIX_FMT_P010 ? 2 : 1) + 255) &
-            ~uint64_t{255};
-        const uint64_t sliceBytes =
-            row * ((static_cast<uint64_t>(frames->height) + 31) & ~uint64_t{31}) * 3 / 2;
-        const int budgetSlices =
-            static_cast<int>(std::min<uint64_t>((3ull << 30) / std::max<uint64_t>(sliceBytes, 1), 1024));
-        frames->initial_pool_size = std::min(
-            std::max(frames->initial_pool_size, 48),
-            std::max(frames->initial_pool_size, std::max(budgetSlices, 1))
-        );
         video_device::configureDecodePool(*frames);
-        if (!media_source::HardwareDecodeBudget::reserve(*frames, setup.limit, setup.adapter)) {
+        using Budget = media_source::HardwareDecodeBudget;
+        bool reserved = false;
+        for (int attempt = 0; attempt < 3 && !reserved; ++attempt) {
+            if (attempt) {
+                // A released array can remain in DXGI's usage sample for a short time.
+                std::this_thread::sleep_for(std::chrono::milliseconds(4 * attempt));
+                resource::applicationResources().sample();
+            }
+            setup.limit = video_device::decodeLimit(*setup.lease, Budget::usage().reservedBytes);
+            reserved = Budget::reserve(*frames, setup.limit, setup.lease->key().id);
+        }
+        if (!reserved) {
             av_buffer_unref(&ref);
             setup.error = AVERROR(ENOBUFS);
             break;
@@ -229,10 +227,7 @@ int D3D11Decoder::open(const Stream& stream) {
         impl_->ctx->extradata_size = stream.codec.extradataSize();
     }
 
-    const auto limit =
-        video_device::decodeLimit(impl_->lease, media_source::HardwareDecodeBudget::usage().reservedBytes);
-    impl_->setup.adapter = impl_->lease.key().id;
-    impl_->setup.limit = limit;
+    impl_->setup.lease = &impl_->lease;
     impl_->ctx->opaque = &impl_->setup;
     impl_->ctx->get_format = selectD3D11Format;
     impl_->ctx->hw_device_ctx = av_buffer_ref(impl_->hwDeviceCtx);

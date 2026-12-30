@@ -1,3 +1,4 @@
+#include <Resources/ResourceBusy.hpp>
 #include <Resources/Runtime/LibPlacebo/PlaceboSession.hpp>
 #include <RenderEngine/Interop/FrameAccess.hpp>
 #include <RenderEngine/Interop/TextureTransferRegistry.hpp>
@@ -384,6 +385,9 @@ RenderedFrame RenderEngine::renderFrame(
         if (error) {
             error->clear();
         }
+        if (submitted.preview) {
+            submitted.preview->resourceBusy = false;
+        }
         auto normalized = submitted;
         // The public renderer saturates finite opacity. Snapshots themselves
         // always contain normalized values and reject NaN/Inf.
@@ -592,7 +596,17 @@ RenderedFrame RenderEngine::renderFrame(
                 throw std::runtime_error("Resolve input color space before export: " + media);
             }
             const auto* av = layer.pixels.get();
-            auto input = impl_->textures->toVulkan(av, impl_->renderLease, request.targetFrame, timeBase);
+            VkExtent2D preview{};
+            // A blend needs matching sample extents. Keep source pixels for
+            // transformed layers and masks expressed in source coordinates.
+            if ((submitted.preview || request.previewDivisor > 1) && !submitted.requireResolvedInput &&
+                contribution.layer.nextWeight == 0 && contribution.appearance.transform == Transform{} &&
+                contribution.appearance.crop == Crop{} &&
+                (!clip || (!clip->visualSnapshot.edgeRounding && !clip->visualSnapshot.edgeSoftness))) {
+                preview = canvas;
+            }
+            auto input =
+                impl_->textures->toVulkan(av, impl_->renderLease, request.targetFrame, timeBase, preview);
             impl_->checkCancellation();
             if (input.host) {
                 av = input.host.get();
@@ -747,11 +761,13 @@ RenderedFrame RenderEngine::renderFrame(
             const bool affine = t != Transform{} || crop != Crop{} || rounding || softness ||
                                 w != canvas.width || h != canvas.height || sar != 1.0;
             if (affine) {
-                const double halfW = w * (1 - crop.left - crop.right) * 0.5;
-                const double halfH = h * (1 - crop.top - crop.bottom) * 0.5;
+                const auto size = graph.spec(layer).texture.size;
+                const double halfW = size.width * (1 - crop.left - crop.right) * 0.5;
+                const double halfH = size.height * (1 - crop.top - crop.bottom) * 0.5;
                 const double edge = std::min(halfW, halfH);
                 ops::LayerMask mask{
-                    {float(w * crop.left + halfW), float(h * crop.top + halfH), float(halfW), float(halfH)},
+                    {float(size.width * crop.left + halfW), float(size.height * crop.top + halfH),
+                     float(halfW), float(halfH)},
                     float(rounding * edge),
                     float(softness * edge)
                 };
@@ -818,6 +834,15 @@ RenderedFrame RenderEngine::renderFrame(
             impl_->reportColorPath(composite.metadata().inputPath, composite.metadata().outputSelection);
         }
         return composite;
+    } catch (const resource::ResourceBusy& e) {
+        impl_->textures->finishFrame();
+        if (submitted.preview) {
+            submitted.preview->resourceBusy = true;
+        }
+        if (error) {
+            *error = e.what();
+        }
+        return {};
     } catch (const std::exception& e) {
         if (error) {
             *error = e.what();

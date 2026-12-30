@@ -3,6 +3,7 @@
 #include <Utiles/Logger/Logger.hpp>
 
 #include <array>
+#include <algorithm>
 
 #include <Resources/ResourceSystem.hpp>
 
@@ -66,11 +67,29 @@ bool HardwareDecodeBudget::reserve(AVHWFramesContext& pool, uint64_t byteLimit, 
     }
     // Conservative row alignment for admission. Driver allocation may differ.
     const uint64_t row = (pool.width * (pool.sw_format == AV_PIX_FMT_P010 ? 2 : 1) + 255) & ~255;
-    const uint64_t bytes = row * ((pool.height + 31) & ~31) * 3 / 2 * pool.initial_pool_size;
+    const uint64_t slice = row * ((pool.height + 31) & ~31) * 3 / 2;
     resource::Domain gpu{resource::Kind::Local, adapter};
     resource::Domain slotsDomain{resource::Kind::DecodeSlots, adapter};
-    auto count = static_cast<uint64_t>(pool.initial_pool_size);
-    auto room = resource::applicationResources().reserve({{gpu, bytes}, {slotsDomain, count}}, {"D3D11VA"});
+    auto& resources = resource::applicationResources();
+    const auto reserved = usage().reservedBytes;
+    auto accounts = resources.snapshot().accounts;
+    uint64_t available = byteLimit - std::min(byteLimit, reserved);
+    if (accounts.contains(gpu)) {
+        available = std::min(available, accounts.at(gpu).headroom());
+    }
+    // Keep room for a second 8K array during media switches. FFmpeg's
+    // reference requirements always take precedence over our retention target.
+    const uint64_t target = uint64_t(pool.width) * pool.height >= 7680ull * 4320 ? 16 : 48;
+    const auto minimum = static_cast<uint64_t>(pool.initial_pool_size);
+    auto count = std::min({std::max(minimum, target), available / slice, (uint64_t{3} << 30) / slice});
+    if (accounts.contains(slotsDomain)) {
+        count = std::min(count, accounts.at(slotsDomain).headroom());
+    }
+    if (count < minimum) {
+        return false;
+    }
+    const auto bytes = slice * count;
+    auto room = resources.reserve({{gpu, bytes}, {slotsDomain, count}}, {"D3D11VA"});
     if (!room) {
         return false;
     }
@@ -80,7 +99,7 @@ bool HardwareDecodeBudget::reserve(AVHWFramesContext& pool, uint64_t byteLimit, 
     if (used.pools >= 8 || used.reservedBytes + bytes > byteLimit) {
         LOG_WARN(
             "HardwareDecodeBudget: rejected {}x{} {}surface pool ({} bytes; limit {} bytes, pools {}, reserved {} bytes)",
-            pool.width, pool.height, pool.initial_pool_size, bytes, byteLimit, used.pools, used.reservedBytes
+            pool.width, pool.height, count, bytes, byteLimit, used.pools, used.reservedBytes
         );
         return false;
     }
@@ -90,6 +109,7 @@ bool HardwareDecodeBudget::reserve(AVHWFramesContext& pool, uint64_t byteLimit, 
     }
     ++used.pools;
     used.reservedBytes += bytes;
+    pool.initial_pool_size = static_cast<int>(count);
     pool.user_opaque = ticket;
     pool.free = releasePool;
     return true;

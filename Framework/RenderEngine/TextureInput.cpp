@@ -1,3 +1,4 @@
+#include <Resources/ResourceBusy.hpp>
 #include "TextureInput.hpp"
 #include "Interop/TextureTransferRegistry.hpp"
 
@@ -12,6 +13,7 @@
 #include <wrl/client.h>
 #include <d3d11.h>
 
+#include <algorithm>
 #include <map>
 #include <set>
 extern "C" {
@@ -151,7 +153,8 @@ struct TextureInput::Impl {
         const AVFrame* av,
         const resource::DeviceLease& renderLease,
         int64_t position,
-        AVRational timeBase
+        AVRational timeBase,
+        VkExtent2D preview
     ) {
         const rhi::TextureDescriptor desc{
             {uint32_t(av->width), uint32_t(av->height), 1}, rhi::Format::RGBA16F, rhi::Usage::Sampled
@@ -179,12 +182,24 @@ struct TextureInput::Impl {
         if (av->format == AV_PIX_FMT_D3D11 && !hostTransfer) {
             require(d3dDevice && d3dContext, "D3D11 source needs interop device");
             require(av->data[0] != nullptr, "D3D11 source needs a texture");
-            const auto index = extentUses[{av->width, av->height}]++;
-            const InteropKey key{av->width, av->height, index / interop::ITextureImport::poolSize};
+            int width = av->width, height = av->height;
+            if (preview.width && preview.height) {
+                D3D11_TEXTURE2D_DESC source{};
+                reinterpret_cast<ID3D11Texture2D*>(av->data[0])->GetDesc(&source);
+                if (source.Format == DXGI_FORMAT_NV12 || source.Format == DXGI_FORMAT_P010) {
+                    width = std::min(width, int(preview.width));
+                    height = std::min(height, int(preview.height));
+                }
+            }
+            const auto index = extentUses[{width, height}]++;
+            const InteropKey key{width, height, index / interop::ITextureImport::poolSize};
             activeInterops.insert(key);
             auto interop = interopFor(key);
             interop::ITextureImport::ImportedFrame frame;
             if (!interop || !interop->importFrame(av, frame)) {
+                if (frame.temporary) {
+                    throw resource::ResourceBusy("D3D11/Vulkan shared texture temporarily unavailable");
+                }
                 interops.erase(key);
                 throw std::runtime_error("Same-device D3D11/Vulkan texture sharing failed");
             } else {
@@ -265,9 +280,10 @@ TextureInput::Input TextureInput::toVulkan(
     const AVFrame* av,
     const resource::DeviceLease& device,
     int64_t position,
-    AVRational timeBase
+    AVRational timeBase,
+    VkExtent2D preview
 ) {
-    return impl_->importFrame(av, device, position, timeBase);
+    return impl_->importFrame(av, device, position, timeBase, preview);
 }
 
 void TextureInput::finishFrame() {

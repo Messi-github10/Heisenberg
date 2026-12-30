@@ -1,3 +1,4 @@
+#include <Resources/ResourceBusy.hpp>
 #include "MemoryAllocator.hpp"
 
 #include <vk_mem_alloc.h>
@@ -227,8 +228,12 @@ MemoryAllocator::Block MemoryAllocator::image(const VkImageCreateInfo& info, VkI
     if (dedicated) {
         request.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
     }
-    if (vmaCreateImage(block->allocator, &info, &request, &block->image, &block->memory, nullptr) !=
-        VK_SUCCESS) {
+    const auto result =
+        vmaCreateImage(block->allocator, &info, &request, &block->image, &block->memory, nullptr);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY) {
+        throw resource::ResourceBusy("VMA image allocation failed");
+    }
+    if (result != VK_SUCCESS) {
         throw std::runtime_error("VMA image allocation failed");
     }
     image = block->image;

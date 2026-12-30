@@ -2,10 +2,15 @@
 #include <RenderEngine/Interop/FrameAccess.hpp>
 #include <RenderEngine/RenderEngine.hpp>
 #include <Resources/Runtime/D3D11/D3D11Context.hpp>
+#include <Resources/ResourceSystem.hpp>
 #include <Resources/Runtime/LibPlacebo/PlaceboGpuContext.hpp>
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <Utiles/Logger/Logger.hpp>
 #include <gtest/gtest.h>
+#include <Media/MediaSource/HardwareDecodeBudget.hpp>
+#include <Media/MediaSource/MediaSourceFactory.hpp>
+#include <cstdlib>
+#include <thread>
 #include <spdlog/sinks/base_sink.h>
 #include <d3d11.h>
 
@@ -75,13 +80,15 @@ public:
         logger_->set_level(previousLevel_);
     }
     ResourceCounts counts() const { return sink_->counts(); }
-    void expect(const char* phase, size_t initializations, size_t imports) const {
+    void expect(const char* phase, size_t initializations, size_t maxImports) const {
         const auto value = counts();
         std::cout << "[interop resources] " << phase << ": initializations="
                   << value.initializations << " shared_import_successes=" << value.imports << '\n';
         // Deliberately nonfatal: the pre-cache renderer must still emit timing.
         EXPECT_EQ(value.initializations,initializations) << phase;
-        EXPECT_EQ(value.imports,imports) << phase;
+        // GPU completion determines how many slots a warm pool needs.
+        EXPECT_GE(value.imports,initializations) << phase;
+        EXPECT_LE(value.imports,maxImports) << phase;
     }
 private:
     spdlog::logger* logger_ = nullptr;
@@ -271,6 +278,87 @@ protected:
     }
 };
 
+TEST_F(MixedResolutionInteropTest, PausedPreviewReleasesDecoderPoolBeforeNextImport) {
+    using namespace heisenberg::media_source;
+    auto& resources = resource::applicationResources();
+    auto lease = resources.videoDevice(resource::Api::D3D11).value;
+    auto native = lease.context<D3D11Context>();
+    ASSERT_TRUE(native);
+    renderer->shutdown();
+    ASSERT_TRUE(heisenberg::renderer::RenderBackendAccess::initialize(
+        *renderer, gpu->plGpu(), gpu->plVulkan(), native->device(), native->context(), &error)) << error;
+    SourceConfig config;
+    const auto* fixture = std::getenv("HEISENBERG_TEST_REOPEN_VIDEO");
+    config.path = fixture ? fixture : HEISENBERG_TEST_EXECUTOR_LOOKAHEAD;
+    config.hardware = true;
+    config.allowFallback = false;
+    const auto before = HardwareDecodeBudget::usage();
+    auto source = createMediaSource();
+    CaptureInteropLogs logs;
+    const resource::Domain local{resource::Kind::Local, lease.key().id};
+    for (int pass = 0; pass < 2; ++pass) {
+        resource::Reservation competing;
+        if (pass) {
+            // Reproduce the reported headroom during decoder negotiation.
+            constexpr uint64_t remaining = 1715ull << 20;
+            const auto room = resources.snapshot().accounts.at(local).headroom();
+            if (room > remaining) {
+                auto pressure = resources.reserve({{local, room - remaining}}, {"decoder reopen test"});
+                ASSERT_TRUE(pressure);
+                competing = std::move(pressure.value);
+            }
+        }
+        ASSERT_TRUE(source->open(config));
+        for (int i = 0; i < (pass ? 10 : 1); ++i) {
+            auto picture = source->videoFrame({i, {1, 24}});
+            ASSERT_TRUE(picture) << picture.error;
+            ASSERT_EQ(source->info().backend, Backend::D3D11VA);
+            competing = {};
+            RenderRequest request;
+            request.source = picture.value.frame;
+            request.sourceMode = true;
+            request.previewDivisor = 4;
+            if (!pass) {
+                std::cout << "Decoder pool MiB: "
+                          << ((HardwareDecodeBudget::usage().reservedBytes - before.reservedBytes) >> 20) << '\n';
+                // Simulate competing reservations without allocating GPU memory.
+                const auto room = resources.snapshot().accounts.at(local).headroom();
+                auto pressure = resources.reserve({{local, room}}, {"interop pressure test"});
+                ASSERT_TRUE(pressure);
+                RenderRequest::PreviewStatus preview;
+                request.preview = &preview;
+                EXPECT_FALSE(renderer->render(request, &error));
+                EXPECT_TRUE(preview.resourceBusy) << error;
+                request.preview = nullptr;
+            }
+            ASSERT_TRUE(run(request,1));
+            if (!pass) EXPECT_EQ(logs.counts().imports,1u);
+        }
+        EXPECT_EQ(source->statistics().fallbacks,0u);
+        source->close();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (HardwareDecodeBudget::usage().pools > before.pools &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        EXPECT_EQ(HardwareDecodeBudget::usage().reservedBytes,before.reservedBytes);
+        EXPECT_EQ(HardwareDecodeBudget::usage().surfaces,before.surfaces);
+    }
+    logs.expect("same preview pool after reopening",1,kPoolSlots);
+    ASSERT_TRUE(source->open(config));
+    for (int i = 0; i < 10; ++i) {
+        auto picture = source->videoFrame({i, {1, 24}});
+        ASSERT_TRUE(picture) << picture.error;
+        RenderRequest request;
+        request.source = picture.value.frame;
+        request.sourceMode = true;
+        ASSERT_TRUE(run(request,1));
+    }
+    EXPECT_EQ(source->statistics().fallbacks,0u);
+    source->close();
+    logs.expect("full resolution uses a separate extent",2,2*kPoolSlots);
+}
+
 TEST_F(MixedResolutionInteropTest, HdAndTwo768LayersStayWarmAcrossOneThreeOneAndReentry) {
     CaptureInteropLogs logs;
     logs.expect("fresh test",0,0);
@@ -284,12 +372,12 @@ TEST_F(MixedResolutionInteropTest, HdAndTwo768LayersStayWarmAcrossOneThreeOneAnd
     const auto one = requestFor(single,1920,1080), three = requestFor(mixed,1920,1080);
 
     ASSERT_TRUE(run(one,kPoolSlots));
-    logs.expect("single prewarm: six slots",1,kPoolSlots);
+    logs.expect("single prewarm",1,kPoolSlots);
     ASSERT_TRUE(timed("1 layer 1920x1080",one));
     logs.expect("single warm",1,kPoolSlots);
     ASSERT_TRUE(run(three,kPoolSlots));
     // The two distinct 768x432 textures must share ONE extent cache and its
-    // six slots. The HD cache remains alive: two initializations, twelve imports.
+    // bounded slots. The HD cache remains alive.
     logs.expect("mixed prewarm: two extents",2,2*kPoolSlots);
     ASSERT_TRUE(timed("3 layers 1920x1080 + 768x432 + 768x432",three));
     logs.expect("mixed warm",2,2*kPoolSlots);
@@ -297,7 +385,7 @@ TEST_F(MixedResolutionInteropTest, HdAndTwo768LayersStayWarmAcrossOneThreeOneAnd
     logs.expect("returned single warm",2,2*kPoolSlots);
     ASSERT_TRUE(run(three,kPoolSlots));
     // Leaving an extent retires its cache. Reentry may create exactly one new
-    // six-slot small pool, while the continuously active HD pool stays warm.
+    // small pool, while the continuously active HD pool stays warm.
     logs.expect("mixed dimensions reentered",3,3*kPoolSlots);
     snapshot(mixed); snapshot(single);
     logs.expect("small pixel snapshots",3,3*kPoolSlots);
@@ -347,6 +435,7 @@ TEST_F(MixedResolutionInteropTest, CancellationDrainsMixedExtentsAndShutdownAllo
     EXPECT_FALSE(renderer->render(request,&error));
     EXPECT_NE(error.find("cancelled"),std::string::npos) << error;
     logs.expect("entry cancellation creates no resources",beforeCancel.initializations,beforeCancel.imports);
+    EXPECT_EQ(logs.counts().imports,beforeCancel.imports);
     renderer->setCancellation({});
     // Permit work to start, then cancel at a later stage/polled wait. Avoid a
     // wall-clock race: callbacks are evaluated synchronously on this worker.

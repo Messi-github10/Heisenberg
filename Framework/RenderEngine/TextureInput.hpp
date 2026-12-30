@@ -25,7 +25,13 @@ class TextureInput {
         int dxgiFormat{};
     };
 
-    Input toVulkan(const AVFrame*, const resource::DeviceLease&, int64_t position, AVRational);
+    Input toVulkan(
+        const AVFrame*,
+        const resource::DeviceLease&,
+        int64_t position,
+        AVRational,
+        VkExtent2D preview = {}
+    );
     void finishFrame();
 
   private:

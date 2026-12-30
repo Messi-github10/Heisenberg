@@ -29,6 +29,12 @@ struct RenderRequest {
     bool requireResolvedInput = false;
     // An ephemeral render choice. Never mutate timeline or export settings.
     unsigned previewDivisor = 1;
+
+    struct PreviewStatus {
+        bool resourceBusy = false;
+    };
+
+    PreviewStatus* preview = nullptr;
 };
 
 } // namespace heisenberg::renderer

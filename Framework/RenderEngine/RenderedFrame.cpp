@@ -1,3 +1,4 @@
+#include <Resources/ResourceBusy.hpp>
 #include "Interop/FrameAccess.hpp"
 
 #include <Resources/ResourceSystem.hpp>
@@ -53,7 +54,10 @@ struct RenderedFrame::Storage {
     explicit Storage(VulkanImageContext ctx) : context(ctx), resource(ctx) {
         resource::Domain domain{resource::Kind::RenderSlots};
         auto ticket = resource::applicationResources().reserve({{domain, 1}}, {"rendered frame"});
-        require(bool(ticket), "Render slot limit reached");
+        if (ticket.error == resource::Error::WouldBlock) {
+            throw resource::ResourceBusy("Render slot limit reached");
+        }
+        require(bool(ticket), "Cannot reserve render slot");
         slot = ticket.value.commit(domain, 1);
         VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
         type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;

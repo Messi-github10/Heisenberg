@@ -171,6 +171,30 @@ struct D3D11ToVulkanPool::Impl {
         // A command submission does not release a decoder slice. Hold the
         // AVBufferRef ticket until the D3D read signals this slot's fence.
         std::shared_ptr<AVFrame> input;
+        HANDLE completed{};
+        PTP_WAIT wait{};
+
+        // Slots have stable addresses until shutdown. Drain callbacks before
+        // rearming the event or touching the retained frame on this thread.
+        void drain() {
+            if (wait) {
+                SetThreadpoolWait(wait, nullptr, nullptr);
+                WaitForThreadpoolWaitCallbacks(wait, TRUE);
+                input.reset();
+            }
+        }
+
+        void retireInput() {
+            if (!input) {
+                return;
+            }
+            ResetEvent(completed);
+            if (SUCCEEDED(d3dFence->SetEventOnCompletion(fenceValue, completed))) {
+                SetThreadpoolWait(wait, completed, nullptr);
+            }
+            // If registration fails, acquireSlot still checks the fence
+            // before draining this slot. Never block the render thread here.
+        }
 
         VkSemaphore reuseSemaphore = VK_NULL_HANDLE;
         uint64_t reuseValue = 0;
@@ -202,51 +226,76 @@ struct D3D11ToVulkanPool::Impl {
     VkSemaphore readySemaphore = VK_NULL_HANDLE;
     uint64_t readyValue = 0;
 
-    FrameResource* acquireSlot() {
-        if (frames.empty()) {
-            return nullptr;
-        }
+    bool temporary = false;
 
-        for (auto& previous : frames) {
-            if (!previous.input) {
+    void classifyFailure(VkResult result) {
+        temporary = result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY;
+        if (result == VK_ERROR_DEVICE_LOST) {
+            resource::applicationResources().reportVulkanLoss(result, "D3D11 texture import");
+        }
+    }
+
+    FrameResource* acquireSlot() {
+        FrameResource* unused = nullptr;
+        FrameResource* pending = nullptr;
+        for (size_t i = 0; i < frames.size(); ++i) {
+            auto& frame = frames[(nextSlot + i) % frames.size()];
+            if (!frame.sharedTexture) {
+                if (!unused) {
+                    unused = &frame;
+                }
                 continue;
             }
-            const auto completed = previous.d3dFence->GetCompletedValue();
-            if (completed == UINT64_MAX) {
-                return nullptr;
+            if (frame.borrowedGeneration) {
+                continue;
             }
-            if (completed >= previous.fenceValue) {
-                previous.input.reset();
-            }
-        }
-        FrameResource& frame = frames[nextSlot];
-        nextSlot = (nextSlot + 1) % frames.size();
-        if (frame.borrowedGeneration) {
-            return nullptr;
-        }
-        if (frame.reuseValue != 0) {
-            uint64_t completed{};
-            if (vkGetSemaphoreCounterValue(vkDevice, frame.reuseSemaphore, &completed) != VK_SUCCESS) {
-                return nullptr;
-            }
-            if (completed < frame.reuseValue) {
-                VkSemaphoreWaitInfo waitInfo{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
-                waitInfo.semaphoreCount = 1;
-                waitInfo.pSemaphores = &frame.reuseSemaphore;
-                waitInfo.pValues = &frame.reuseValue;
-                if (vkWaitSemaphores(vkDevice, &waitInfo, 2000000000ull) != VK_SUCCESS) {
-                    return nullptr;
+            if (frame.reuseValue) {
+                uint64_t completed{};
+                interop::check(
+                    vkGetSemaphoreCounterValue(vkDevice, frame.reuseSemaphore, &completed),
+                    "Cannot query shared texture timeline"
+                );
+                if (completed < frame.reuseValue) {
+                    if (!pending) {
+                        pending = &frame;
+                    }
+                    continue;
                 }
             }
+            if (frame.fenceValue && frame.d3dFence->GetCompletedValue() < frame.fenceValue) {
+                continue;
+            }
+            frame.drain();
+            nextSlot = (&frame - frames.data() + 1) % frames.size();
+            return &frame;
         }
-        if (frame.input) {
-            const auto completed = frame.d3dFence->GetCompletedValue();
-            if (completed == UINT64_MAX || completed < frame.fenceValue) {
+
+        if (unused) {
+            if (createSharedTexture(*unused) && createFence(*unused) && importVulkanImage(*unused)) {
+                return unused;
+            }
+            destroyFrame(*unused);
+            if (!temporary) {
                 return nullptr;
             }
-            frame.input.reset();
         }
-        return &frame;
+        // Under pressure prefer waiting for an existing submission to
+        // evicting the whole pool or dropping a frame during export.
+        if (pending) {
+            VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+            info.semaphoreCount = 1;
+            info.pSemaphores = &pending->reuseSemaphore;
+            info.pValues = &pending->reuseValue;
+            const auto status = vkWaitSemaphores(vkDevice, &info, 2000000000ull);
+            if (status != VK_TIMEOUT) {
+                interop::check(status, "Cannot wait for shared texture");
+                pending->drain();
+                temporary = false;
+                return pending;
+            }
+        }
+        temporary = true;
+        return nullptr;
     }
 
     bool exportToVulkan(FrameResource& frame, vulkan::VulkanImageRef& outputImage) {
@@ -255,10 +304,7 @@ struct D3D11ToVulkanPool::Impl {
             return false;
         }
 
-        if (!importVulkanImage(frame)) {
-            LOG_ERROR("D3D11ToVulkanPool: failed to import shared RGBA texture into Vulkan");
-            return false;
-        }
+        frame.retireInput();
 
         const auto acquireCommand = frame.acquireCommand;
         if (vkResetCommandBuffer(acquireCommand, 0) != VK_SUCCESS) {
@@ -310,7 +356,9 @@ struct D3D11ToVulkanPool::Impl {
         submitInfo.signalSemaphoreCount = 1;
         submitInfo.pSignalSemaphores = &readySemaphore;
 
-        if (synchronizedQueueSubmit(graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE) != VK_SUCCESS) {
+        const auto result = synchronizedQueueSubmit(graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE);
+        if (result != VK_SUCCESS) {
+            classifyFailure(result);
             return false;
         }
 
@@ -349,10 +397,12 @@ struct D3D11ToVulkanPool::Impl {
         const auto bytes = uint64_t(width) * height * 8;
         auto room = resource::applicationResources().reserve({{local, bytes}}, {"D3D11 shared RGBA"});
         if (!room) {
+            temporary = room.error == resource::Error::WouldBlock;
             return false;
         }
         const HRESULT hr = d3dDevice->CreateTexture2D(&desc, nullptr, &frame.sharedTexture);
         if (FAILED(hr)) {
+            temporary = hr == E_OUTOFMEMORY;
             LOG_ERROR("D3D11ToVulkanPool: CreateTexture2D failed (0x{:08x})", static_cast<unsigned>(hr));
             return false;
         }
@@ -361,6 +411,19 @@ struct D3D11ToVulkanPool::Impl {
     }
 
     bool createFence(FrameResource& frame) {
+        frame.completed = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+        frame.wait = CreateThreadpoolWait(
+            [](PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT, TP_WAIT_RESULT) {
+                auto& slot = *static_cast<FrameResource*>(context);
+                if (slot.d3dFence->GetCompletedValue() >= slot.fenceValue) {
+                    slot.input.reset();
+                }
+            },
+            &frame, nullptr
+        );
+        if (!frame.completed || !frame.wait) {
+            return false;
+        }
         const auto importSemaphore = reinterpret_cast<PFN_vkImportSemaphoreWin32HandleKHR>(
             vkGetDeviceProcAddr(vkDevice, "vkImportSemaphoreWin32HandleKHR")
         );
@@ -482,6 +545,7 @@ struct D3D11ToVulkanPool::Impl {
         imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         const VkResult createImageResult = vkCreateImage(vkDevice, &imageInfo, nullptr, &frame.image);
         if (createImageResult != VK_SUCCESS) {
+            classifyFailure(createImageResult);
             LOG_ERROR("D3D11ToVulkanPool: vkCreateImage failed ({})", static_cast<int>(createImageResult));
             destroyVulkan(frame);
             return false;
@@ -493,6 +557,7 @@ struct D3D11ToVulkanPool::Impl {
             const auto extra = requirements.size - frame.textureBytes->bytes;
             auto room = resource::applicationResources().reserve({{local, extra}}, {"RGBA alignment"});
             if (!room) {
+                temporary = room.error == resource::Error::WouldBlock;
                 return false;
             }
             frame.alignmentBytes = room.value.commit(local, extra);
@@ -541,12 +606,14 @@ struct D3D11ToVulkanPool::Impl {
         allocation.memoryTypeIndex = memoryType;
         const VkResult allocateResult = vkAllocateMemory(vkDevice, &allocation, nullptr, &frame.memory);
         if (allocateResult != VK_SUCCESS) {
+            classifyFailure(allocateResult);
             LOG_ERROR("D3D11ToVulkanPool: vkAllocateMemory failed ({})", static_cast<int>(allocateResult));
             destroyVulkan(frame);
             return false;
         }
         const VkResult bindResult = vkBindImageMemory(vkDevice, frame.image, frame.memory, 0);
         if (bindResult != VK_SUCCESS) {
+            classifyFailure(bindResult);
             LOG_ERROR("D3D11ToVulkanPool: vkBindImageMemory failed ({})", static_cast<int>(bindResult));
             destroyVulkan(frame);
             return false;
@@ -564,6 +631,7 @@ struct D3D11ToVulkanPool::Impl {
         viewInfo.subresourceRange.layerCount = 1;
         const VkResult viewResult = vkCreateImageView(vkDevice, &viewInfo, nullptr, &frame.view);
         if (viewResult != VK_SUCCESS) {
+            classifyFailure(viewResult);
             LOG_ERROR("D3D11ToVulkanPool: vkCreateImageView failed ({})", static_cast<int>(viewResult));
             destroyVulkan(frame);
             return false;
@@ -597,6 +665,15 @@ struct D3D11ToVulkanPool::Impl {
     }
 
     void destroyFrame(FrameResource& frame) {
+        frame.drain();
+        if (frame.wait) {
+            CloseThreadpoolWait(frame.wait);
+        }
+        if (frame.completed) {
+            CloseHandle(frame.completed);
+        }
+        frame.wait = nullptr;
+        frame.completed = nullptr;
         destroyVulkan(frame);
         if (frame.reuseSemaphore) {
             vkDestroySemaphore(vkDevice, frame.reuseSemaphore, nullptr);
@@ -759,10 +836,6 @@ bool D3D11ToVulkanPool::init(
         auto& frame = impl_->frames[i];
         frame.acquireCommand = commands[2 * i];
         frame.releaseCommand = commands[2 * i + 1];
-        if (!impl_->createSharedTexture(frame) || !impl_->createFence(frame)) {
-            shutdown();
-            return false;
-        }
     }
 
     LOG_INFO("D3D11ToVulkanPool: initialized {}x{} (pool {})", width, height, kFramePoolSize);
@@ -841,7 +914,10 @@ bool D3D11ToVulkanPool::importFrame(const AVFrame* frame, ImportedFrame& out) {
     const bool rgb = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
     out.dxgiFormat = static_cast<int>(desc.Format);
     out.gpuCopy = rgb || desc.Width != UINT(frame->width) || desc.Height != UINT(frame->height);
-    return rgb ? processRgbFrame(frame, out.image) : processFrame(frame, out.image);
+    impl_->temporary = false;
+    const bool ok = rgb ? processRgbFrame(frame, out.image) : processFrame(frame, out.image);
+    out.temporary = impl_->temporary && SUCCEEDED(impl_->d3dDevice->GetDeviceRemovedReason());
+    return ok;
 }
 
 bool D3D11ToVulkanPool::processFrame(const AVFrame* hwFrame, vulkan::VulkanImageRef& out) {
@@ -892,7 +968,6 @@ bool D3D11ToVulkanPool::processFrame(const AVFrame* hwFrame, vulkan::VulkanImage
             static_cast<int>(hwFrame->chroma_location)
         );
         logTextureDesc("decoder", decoderTexture);
-        logTextureDesc("shared-target", impl_->frames[impl_->nextSlot].sharedTexture);
     }
 
     Impl::FrameResource* slot = impl_->acquireSlot();
@@ -907,7 +982,7 @@ bool D3D11ToVulkanPool::processFrame(const AVFrame* hwFrame, vulkan::VulkanImage
     std::unique_lock renderLock(D3D11Context::access(impl_->d3dDevice));
     // Normalized shader coordinates address the full D3D resource, including
     // decoder padding. Use a visible-size surface to clamp chroma at the edges.
-    const UINT w = impl_->width, h = impl_->height;
+    const UINT w = hwFrame->width, h = hwFrame->height;
     if (decoderDesc.Width != w || decoderDesc.Height != h) {
         if ((w | h) & 1 || w > decoderDesc.Width || h > decoderDesc.Height) {
             return false;
@@ -916,7 +991,7 @@ bool D3D11ToVulkanPool::processFrame(const AVFrame* hwFrame, vulkan::VulkanImage
         if (frame.crop) {
             frame.crop->GetDesc(&desc);
         }
-        if (desc.Format != decoderDesc.Format) {
+        if (desc.Format != decoderDesc.Format || desc.Width != w || desc.Height != h) {
             frame.crop.Reset();
             frame.cropBytes.reset();
             desc = decoderDesc;
@@ -927,7 +1002,13 @@ bool D3D11ToVulkanPool::processFrame(const AVFrame* hwFrame, vulkan::VulkanImage
             desc.MiscFlags = 0;
             const auto bytes = uint64_t(w) * h * 3 / (is10Bit ? 1 : 2);
             auto ticket = resource::applicationResources().reserve({{impl_->local, bytes}}, {"D3D11 crop"});
-            if (!ticket || FAILED(impl_->d3dDevice->CreateTexture2D(&desc, nullptr, &frame.crop))) {
+            if (!ticket) {
+                impl_->temporary = ticket.error == resource::Error::WouldBlock;
+                return false;
+            }
+            const auto status = impl_->d3dDevice->CreateTexture2D(&desc, nullptr, &frame.crop);
+            if (FAILED(status)) {
+                impl_->temporary = status == E_OUTOFMEMORY;
                 return false;
             }
             frame.cropBytes = ticket.value.commit(impl_->local, bytes);
@@ -939,14 +1020,14 @@ bool D3D11ToVulkanPool::processFrame(const AVFrame* hwFrame, vulkan::VulkanImage
         decoderTexture = frame.crop.Get();
         arraySlice = 0;
     }
-    const int uvWidth = (impl_->width + 1) / 2;
-    const int uvHeight = (impl_->height + 1) / 2;
+    const int uvWidth = (hwFrame->width + 1) / 2;
+    const int uvHeight = (hwFrame->height + 1) / 2;
     pl_d3d11_wrap_params yParams{};
     yParams.tex = decoderTexture;
     yParams.array_slice = arraySlice;
     yParams.fmt = is10Bit ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
-    yParams.w = impl_->width;
-    yParams.h = impl_->height;
+    yParams.w = hwFrame->width;
+    yParams.h = hwFrame->height;
     pl_tex yTexture = pl_d3d11_wrap(impl_->gpu, &yParams);
     if (!yTexture) {
         LOG_ERROR("D3D11ToVulkanPool: failed to wrap decoder Y plane");
@@ -968,7 +1049,7 @@ bool D3D11ToVulkanPool::processFrame(const AVFrame* hwFrame, vulkan::VulkanImage
 
     pl_frame source{};
     source.color = colorSpaceFromAvFrame(hwFrame);
-    source.crop = {0, 0, static_cast<float>(impl_->width), static_cast<float>(impl_->height)};
+    source.crop = {0, 0, static_cast<float>(hwFrame->width), static_cast<float>(hwFrame->height)};
     source.repr.sys = colorSystemFromAvFrame(hwFrame);
     source.repr.levels =
         hwFrame->color_range == AVCOL_RANGE_JPEG ? PL_COLOR_LEVELS_FULL : PL_COLOR_LEVELS_LIMITED;

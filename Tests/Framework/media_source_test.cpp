@@ -9,6 +9,9 @@
 #include <Models/ProjectCodec.hpp>
 #include <Composition/CompositionBuilder.hpp>
 #include <gtest/gtest.h>
+extern "C" {
+#include <libavutil/hwcontext.h>
+}
 #include <cstring>
 #include <atomic>
 #include <thread>
@@ -206,6 +209,29 @@ TEST(MediaSourceTest, NoHardwareOnAudioAndSingleFallbackOnUnsupportedVideo) {
     EXPECT_EQ(source->videoFrame({}).reason, Reason::Backend);
     EXPECT_EQ(source->statistics().fallbacks, 0u);
     ASSERT_TRUE(source->audioSamples(0, 9600));
+}
+
+TEST(MediaSourceTest, EightKPoolRespectsMinimumAndAvailableBudget) {
+    const auto before = HardwareDecodeBudget::usage();
+    const auto check = [&](int minimum, int available, int expected) {
+        AVHWFramesContext pool{};
+        pool.width = 7680;
+        pool.height = 4320;
+        pool.sw_format = AV_PIX_FMT_P010;
+        pool.initial_pool_size = minimum;
+        constexpr uint64_t sliceBytes = 7680ull * 4320 * 3;
+        const auto limit = before.reservedBytes + sliceBytes * available;
+        const bool admitted = HardwareDecodeBudget::reserve(pool, limit);
+        EXPECT_EQ(admitted, expected != 0);
+        EXPECT_EQ(pool.initial_pool_size, expected ? expected : minimum);
+        EXPECT_EQ(HardwareDecodeBudget::usage().reservedBytes, before.reservedBytes + sliceBytes * expected);
+        if (admitted) pool.free(&pool);
+        EXPECT_EQ(HardwareDecodeBudget::usage().reservedBytes, before.reservedBytes);
+    };
+    check(10, 32, 16);
+    check(17, 32, 17);
+    check(10, 12, 12);
+    check(17, 16, 0);
 }
 
 TEST(MediaSourceTest, ConfirmsD3D11OnlyOnValidSurface) {

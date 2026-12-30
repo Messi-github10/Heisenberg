@@ -1,3 +1,4 @@
+#include <Resources/ResourceBusy.hpp>
 #include <Resources/Runtime/Vulkan/VulkanContext.hpp>
 #include <Resources/Runtime/Vulkan/MemoryAllocator/MemoryAllocator.hpp>
 
@@ -52,6 +53,8 @@ bool VulkanImageResource::ensure(
             return false;
         }
         allocation_ = owner->allocator().image(imageInfo, image_, false);
+    } catch (const resource::ResourceBusy&) {
+        throw;
     } catch (const std::exception& error) {
         LOG_ERROR("Vulkan image allocation failed: {}", error.what());
         return false;

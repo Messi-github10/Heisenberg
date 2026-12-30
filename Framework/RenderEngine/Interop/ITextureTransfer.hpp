@@ -35,6 +35,7 @@ struct ITextureImport : ITextureTransfer {
         vulkan::VulkanImageRef image;
         int dxgiFormat{};
         bool gpuCopy{};
+        bool temporary{};
     };
 
     static constexpr size_t poolSize = 6;
