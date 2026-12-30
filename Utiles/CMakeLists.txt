@@ -11,7 +11,7 @@ target_include_directories(HeisenbergUtiles PUBLIC
 
 target_link_libraries(HeisenbergUtiles PUBLIC spdlog)
 
-target_compile_definitions(HeisenbergUtiles PUBLIC
+target_compile_definitions(HeisenbergUtiles PRIVATE
     HEISENBERG_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 

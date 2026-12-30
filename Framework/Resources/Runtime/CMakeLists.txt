@@ -1,12 +1,17 @@
 add_library(HeisenbergGpuRuntime STATIC
-    LibPlacebo/PlaceboGpuContext.cpp LibPlacebo/PlaceboLog.cpp LibPlacebo/PlaceboSession.cpp
+    LibPlacebo/PlaceboGpuContext.cpp
+    LibPlacebo/PlaceboLog.cpp
+    LibPlacebo/PlaceboSession.cpp
     LibPlacebo/PlaceboShaderCache.cpp
-    GpuRuntime.cpp DXGI/DXGIAdapterEnumerator.cpp
+    GpuRuntime.cpp
+    DXGI/DXGIAdapterEnumerator.cpp
     D3D11/D3D11Context.cpp
-    Vulkan/VulkanContext.cpp Vulkan/AmfVulkanDevice.cpp
+    Vulkan/VulkanContext.cpp
+    Vulkan/AmfVulkanDevice.cpp
     Vulkan/MemoryAllocator/AllocationStats.cpp
     Vulkan/MemoryAllocator/MemoryAllocator.cpp
-    Vulkan/MemoryAllocator/VmaImplementation.cpp)
+    Vulkan/MemoryAllocator/VmaImplementation.cpp
+)
 target_include_directories(HeisenbergGpuRuntime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 target_link_libraries(HeisenbergGpuRuntime PUBLIC HeisenbergResourceSystem
     PRIVATE HeisenbergUtiles libplacebo volk VulkanMemoryAllocator d3d11 dxgi)

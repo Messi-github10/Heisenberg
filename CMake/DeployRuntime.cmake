@@ -46,7 +46,7 @@ function(heisenberg_deploy_runtime target)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/LICENSE"
             "$<TARGET_FILE_DIR:${target}>/licenses/heisenberg/LICENSE"
         VERBATIM)
-    foreach(dependency OpenColorIO::OpenColorIO heisenberg_shaderc)
+    foreach(dependency OpenColorIO::OpenColorIO heisenberg_shaderc Heisenberg::SpirvCrossCore)
         get_target_property(license_directory ${dependency} HEISENBERG_LICENSE_DIRECTORY)
         if(NOT IS_DIRECTORY "${license_directory}")
             message(FATAL_ERROR "Dependency license directory is missing: ${license_directory}")

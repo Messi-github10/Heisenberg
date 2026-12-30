@@ -8,3 +8,6 @@ Dependence/**/*.pdb filter=lfs diff=lfs merge=lfs -text
 # Preserve upstream SDK snapshots byte-for-byte for SHA-256 verification.
 Dependence/OpenColorIO/** -text
 Dependence/Shaderc/** -text
+Dependence/Shaderc/manifest.json whitespace=cr-at-eol
+Dependence/VulkanTools/** -text
+Dependence/SPIRVCross/** -text

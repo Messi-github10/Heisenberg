@@ -135,8 +135,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 1589,
-      "sha256": "ef9f2d599a4ac2db88bc4e98488b560ab3b126a8d1705f5a9044a8fbee69c3f3"
+      "bytes": 1597,
+      "sha256": "0713a5af5dcf8262ece19b134c4ca80deeb0960468bdb838553e85f8788a622f"
     },
     {
       "path": "windows/bin/shaderc_shared.dll",

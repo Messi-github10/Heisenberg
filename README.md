@@ -172,6 +172,58 @@ HSV substitution. These formulas and the opacity graph follow Palmier's named
 Core Image operations, but pixel-identical Core Image behavior is not claimed:
 Palmier delegates those kernels to Apple and uses a different color pipeline.
 
+## Windows builds
+
+Use an x64 MSVC developer shell with CMake 3.21 or later, Ninja, Git and
+Git LFS. Run the following commands at the repository root. Test builds
+fetch GoogleTest v1.15.2 on first configure. For an offline checkout, pass
+`-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<local googletest source>` at configure time.
+
+```powershell
+git lfs pull
+cmake --list-presets
+cmake --preset cpu-debug
+cmake --build --preset cpu-debug
+ctest --preset cpu-debug
+```
+
+Use the same preset name for configure, build and test. Ninja writes each
+configuration to its own `build/<preset>` directory.
+
+| Preset | Targets | Qt |
+| --- | --- | --- |
+| `cpu-debug` | Device-independent image operators and effect graph | No |
+| `framework-debug` | Full framework and non-UI tests | No |
+| `debug` | Desktop application and tests, Debug | Yes |
+| `release` | Desktop application and tests, Release | Yes |
+
+For desktop builds, copy `CMakeUserPresets.json.example` to
+`CMakeUserPresets.json` once. In `local-base`, set `Qt6_ROOT` to the Qt 6 MSVC
+x64 installation prefix containing `lib/cmake/Qt6/Qt6Config.cmake`, or leave
+the template unchanged and set the `Qt6_ROOT` environment variable. Both local
+presets inherit that setting. Keep the personal file out of version control.
+When switching Qt installations, use a new build directory to avoid stale
+package paths.
+
+```powershell
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug
+```
+
+For the application alone, build with `cmake --build --preset debug --target MainApp`.
+The executable and its runtime dependencies are in `build/debug/App`. To build
+the framework without test dependencies, use a separate build directory.
+
+```powershell
+cmake --preset framework-debug -B build/check-no-tests -DBUILD_TESTING=OFF
+cmake --build build/check-no-tests
+```
+
+Register each handwritten `.cpp` explicitly in the owning module's
+`CMakeLists.txt`. For shared framework targets use `target_sources(... PRIVATE ...)`.
+Keep Qt meta-object headers on `HeisenbergEditorUi` alongside their implementations.
+
 ## Third-party dependencies
 
 Precompiled SDKs are managed under `Dependence/`, including
@@ -179,8 +231,10 @@ Precompiled SDKs are managed under `Dependence/`, including
 [shaderc](Dependence/Shaderc/README.md), with separate Debug/Release libraries and
 runtime files. No external vcpkg installation is required for those dependencies.
 Fetch binary contents with Git LFS after cloning, and verify the snapshots with
-`python Scripts/verify_dependency_snapshots.py`. Qt, MSVC and Vulkan shader build
-tools remain development prerequisites.
+`python Scripts/verify_dependency_snapshots.py`. [VulkanTools](Dependence/VulkanTools/README.md)
+provides the shader compiler and validator. [SPIRVCross](Dependence/SPIRVCross/README.md)
+provides the reflection library. Building does not require a system Vulkan SDK.
+Running device tests requires compatible graphics drivers.
 
 ## Verification
 

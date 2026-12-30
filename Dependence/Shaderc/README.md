@@ -22,9 +22,9 @@ search the installed Vulkan SDK. glslang and SPIR-V compiler components are embe
 in these DLLs; no separate glslang/SPIRV-Tools runtime DLLs are required. Matching
 MSVC Release/Debug CRT rules apply.
 
-The application still needs Vulkan SDK **build tools** (`glslangValidator`,
-`spirv-val`, `spirv-cross`) to compile and validate its static shaders. Those tools
-are distinct from this vendored runtime compiler dependency.
+The offline compiler and validator are provided by [VulkanTools](../VulkanTools/README.md).
+[SPIRVCross](../SPIRVCross/README.md) provides the reflection library. These
+build dependencies are separate from this runtime compiler.
 
 DLL/LIB files use the existing Git LFS rules. Update the SDK as one matched
 Debug/Release snapshot and regenerate the manifest after updating notices.

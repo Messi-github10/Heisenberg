@@ -368,6 +368,7 @@ set_property(SOURCE gpu_program_graph_test.cpp multitrack_renderer_test.cpp APPE
 add_dependencies(HeisenbergFrameworkTests HeisenbergFrameworkTestMedia)
 target_link_libraries(HeisenbergFrameworkTests PRIVATE
     HeisenbergFramework
+    HeisenbergUtiles
     GTest::gtest_main
 )
 target_compile_definitions(HeisenbergFrameworkTests PRIVATE

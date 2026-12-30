@@ -44,6 +44,9 @@ if(NOT HEISENBERG_ENABLE_PERFORMANCE)
 endif()
 
 # Use the same Tracy revision as Dependence/Tracy. Allow a local checkout for offline builds.
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 include(FetchContent)
 FetchContent_Declare(PPQSort
     URL https://codeload.github.com/GabTux/PPQSort/tar.gz/refs/tags/v1.0.6
@@ -65,6 +68,8 @@ FetchContent_Declare(tracy_tools
     SOURCE_SUBDIR capture)
 set(NO_ISA_EXTENSIONS ON CACHE BOOL "Portable capture tools")
 set(NO_LTO ON CACHE BOOL "Avoid toolchain-specific IPO")
+# Tracy excludes zstd's executables from the build. Keep their tests out of CTest too.
+set(ZSTD_BUILD_TESTS OFF)
 # The capture target doesn't use the GUI's json dependency. Reuse the bundled headers.
 set(CPM_json_SOURCE "${CMAKE_SOURCE_DIR}/Dependence/nlohmann_json/include")
 FetchContent_MakeAvailable(tracy_tools)
@@ -73,7 +78,11 @@ add_executable(PerformanceVerify Verify.cpp)
 target_link_libraries(PerformanceVerify PRIVATE TracyServer)
 add_executable(PerformanceCaptureStub CaptureStub.cpp)
 add_dependencies(PerformanceTest PerformanceCaptureStub)
-target_sources(PerformanceTest PRIVATE Vulkan.cpp Registry.cpp Lifecycle.cpp)
+target_sources(PerformanceTest PRIVATE
+    Vulkan.cpp
+    Registry.cpp
+    Lifecycle.cpp
+)
 add_test(NAME Performance.Registry COMMAND PerformanceTest --registry)
 foreach(scenario GpuScopeLifetime DuplicateInitialization CaptureConnectionTimeout
                  CaptureDisconnected SaveFailure)

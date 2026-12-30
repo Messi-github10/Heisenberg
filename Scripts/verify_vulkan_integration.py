@@ -5,7 +5,13 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 configuration = sys.argv[1] if len(sys.argv) > 1 else "Release"
-program = root / "build" / "Tests" / "Framework" / configuration / "HeisenbergFrameworkTests.exe"
+preset = configuration.lower()
+program = root / "build" / preset / "Tests" / "Framework" / "HeisenbergFrameworkTests.exe"
+if not program.is_file():
+    # Preserve the original multi-configuration build layout.
+    program = root / "build" / "Tests" / "Framework" / configuration / "HeisenbergFrameworkTests.exe"
+if not program.is_file():
+    raise SystemExit(f"Build HeisenbergFrameworkTests first: cmake --build --preset {preset} --target HeisenbergFrameworkTests")
 log = root / "build" / "aces-vulkan-validation.log"
 environment = os.environ.copy()
 environment["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation"

@@ -1,3 +1,8 @@
+if(HEISENBERG_IMAGE_OPERATORS_ONLY)
+    add_subdirectory(Framework/ImageOperatorSystem)
+    return()
+endif()
+
 add_subdirectory(Framework)
 add_subdirectory(Performance)
 if(HEISENBERG_BUILD_UI)

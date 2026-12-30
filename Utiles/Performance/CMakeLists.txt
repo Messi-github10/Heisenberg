@@ -7,8 +7,12 @@ if(HEISENBERG_ENABLE_PERFORMANCE)
     add_library(PerformanceTracy STATIC TracyContext.cpp)
     target_link_libraries(PerformanceTracy PRIVATE Tracy::TracyClient volk)
     target_compile_definitions(PerformanceTracy PRIVATE HB_PERFORMANCE_ENABLED NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_sources(Performance PRIVATE CpuPerformance.cpp GpuPerformance.cpp
-        MemoryPerformance.cpp VideoMemoryPerformance.cpp)
+    target_sources(Performance PRIVATE
+        CpuPerformance.cpp
+        GpuPerformance.cpp
+        MemoryPerformance.cpp
+        VideoMemoryPerformance.cpp
+    )
     target_link_libraries(Performance PRIVATE PerformanceTracy volk dxgi psapi)
     target_compile_definitions(Performance PUBLIC HB_PERFORMANCE_ENABLED PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()

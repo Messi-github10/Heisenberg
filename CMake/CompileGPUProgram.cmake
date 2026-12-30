@@ -2,9 +2,11 @@
 function(heisenberg_compile_shader source binary)
     set(shader "${CMAKE_SOURCE_DIR}/Framework/RenderEngine/GPUPrograms/${source}.comp")
     add_custom_command(OUTPUT "${binary}"
-        COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.2 ${ARGN} "${shader}" -o "${binary}"
-        COMMAND "${SPIRV_VAL}" --target-env vulkan1.2 "${binary}"
-        DEPENDS "${shader}" VERBATIM)
+        COMMAND Heisenberg::glslangValidator -V --target-env vulkan1.2 ${ARGN} "${shader}" -o "${binary}"
+        COMMAND Heisenberg::spirv-val --target-env vulkan1.2 "${binary}"
+        DEPENDS "${shader}" Heisenberg::glslangValidator Heisenberg::spirv-val
+        VERBATIM
+    )
 endfunction()
 
 function(heisenberg_embed_shader target name source)

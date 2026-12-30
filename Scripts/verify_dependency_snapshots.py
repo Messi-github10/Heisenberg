@@ -1,11 +1,11 @@
-"""Verify the repository-owned OCIO and shaderc SDK snapshots without loading DLLs."""
+"""Verify the repository-owned SDK snapshots without executing their binaries."""
 import hashlib
 import json
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 errors = []
-for name in ("OpenColorIO", "Shaderc"):
+for name in ("OpenColorIO", "Shaderc", "SPIRVCross", "VulkanTools"):
     directory = root / "Dependence" / name
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     listed = set()

@@ -8,7 +8,7 @@ must be allowed to launch FFmpeg and create temporary project packages.
 
 ## Manual smoke test
 
-1. Launch `cmake-build-debug/App/MainApp.exe`.
+1. Launch `build/debug/App/MainApp.exe` after building the `debug` preset.
 2. Use **Ctrl+I** or **Import...** to import video or audio (multiple selection is
    supported), or drop local files into the media pool. Audio filters include MP3,
    WAV, AAC, M4A, FLAC and OGG.

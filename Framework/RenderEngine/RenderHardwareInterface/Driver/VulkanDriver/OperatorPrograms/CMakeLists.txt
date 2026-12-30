@@ -1,11 +1,20 @@
-add_library(HeisenbergImageOperatorPrograms STATIC OperatorPrograms.cpp ColorProgram.cpp ProgramReflection.cpp)
-find_path(OPERATOR_REFLECT_INCLUDE spirv_cross/spirv_cross.hpp HINTS "$ENV{VULKAN_SDK}/Include" "${VULKAN_SDK_PATH}/Include" REQUIRED)
-find_library(OPERATOR_REFLECT_RELEASE NAMES spirv-cross-core HINTS "$ENV{VULKAN_SDK}/Lib" "${VULKAN_SDK_PATH}/Lib" REQUIRED)
-find_library(OPERATOR_REFLECT_DEBUG NAMES spirv-cross-cored spirv-cross-core HINTS "$ENV{VULKAN_SDK}/Lib" "${VULKAN_SDK_PATH}/Lib" REQUIRED)
-target_include_directories(HeisenbergImageOperatorPrograms SYSTEM PRIVATE "${OPERATOR_REFLECT_INCLUDE}")
-target_link_libraries(HeisenbergImageOperatorPrograms PRIVATE heisenberg_shaderc nlohmann_json
-    debug "${OPERATOR_REFLECT_DEBUG}" optimized "${OPERATOR_REFLECT_RELEASE}")
-target_include_directories(HeisenbergImageOperatorPrograms PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/Framework")
+add_library(HeisenbergImageOperatorPrograms STATIC
+    OperatorPrograms.cpp
+    ColorProgram.cpp
+    ProgramReflection.cpp
+)
+target_link_libraries(HeisenbergImageOperatorPrograms PRIVATE
+    heisenberg_shaderc
+    Heisenberg::SpirvCrossCore
+    nlohmann_json
+)
+target_include_directories(HeisenbergImageOperatorPrograms PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}"
+    "${CMAKE_SOURCE_DIR}/Framework"
+)
+if(MSVC)
+    target_compile_options(HeisenbergImageOperatorPrograms PRIVATE /utf-8)
+endif()
 
 function(compile_operator name source)
     heisenberg_embed_shader(HeisenbergImageOperatorPrograms "${name}" "Operators/${source}" ${ARGN})

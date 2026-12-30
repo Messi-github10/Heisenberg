@@ -31,6 +31,7 @@
 #include <QToolButton>
 #include <QTemporaryDir>
 #include <QThread>
+#include <filesystem>
 #include <functional>
 #include <cmath>
 
@@ -107,6 +108,8 @@ std::unique_ptr<QMimeData> payload(EditorSession& session, const QString& ref) {
 TEST(ProjectPackageUiTest, SaveDialogUsesBergDefaultsAndAvoidsDuplicateUppercaseSuffix) {
     QTemporaryDir directory;
     ASSERT_TRUE(directory.isValid());
+    // Use the same Windows directory spelling as ProjectPackageCoordinator.
+    const auto root = std::filesystem::canonical(directory.path().toStdWString());
     EditorSession session;
     MainWindow window(&session);
     const auto options = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
@@ -128,7 +131,7 @@ TEST(ProjectPackageUiTest, SaveDialogUsesBergDefaultsAndAvoidsDuplicateUppercase
         EXPECT_TRUE(QFileInfo::exists(expected + "/project.json"));
         EXPECT_TRUE(QFileInfo::exists(expected + "/media.json"));
         EXPECT_FALSE(QFileInfo::exists(expected + ".berg"));
-        EXPECT_EQ(QDir(QString::fromStdString(session.editor().projectDir())).absolutePath(), QDir(expected).absolutePath());
+        EXPECT_EQ(std::filesystem::u8path(session.editor().projectDir()), root / QFileInfo(expected).fileName().toStdWString());
         EditorSession reopened;
         QString error;
         EXPECT_TRUE(reopened.loadPackage(expected, &error)) << error.toStdString();

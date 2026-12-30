@@ -21,7 +21,8 @@ std::string utf8(const std::filesystem::path& path) {
 }
 
 std::filesystem::path tempPackage(const std::string& suffix) {
-    return std::filesystem::temp_directory_path() /
+    // Windows TEMP may use different casing from the resolved package directory.
+    return std::filesystem::canonical(std::filesystem::temp_directory_path()) /
            std::filesystem::u8path("heisenberg-" + suffix + "-" + heisenberg::makeUuid() + ".berg");
 }
 
